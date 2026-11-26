@@ -76,6 +76,7 @@ struct ToolSseStream {
     collected: Vec<u8>,
     status: u16,
     chunk_index: usize,
+    cache_status: &'static str,
     id: Value,
     key: CacheKey,
     cached: Arc<CachedApp>,
@@ -128,10 +129,11 @@ impl ToolSseStream {
             self.state.healing.submit(event);
         }
         upstream.result.cache_hint = Some(hint(Duration::ZERO, app_scope(&self.cached)));
-        let result = upstream
+        let mut result = upstream
             .result
             .into_mcp_value()
             .expect("captured JSON serializes");
+        result["_meta"]["reify/cache"] = json!(self.cache_status);
         let (body, _) = rpc_body(self.id.clone(), Ok(result));
         crate::wire::sse_message(&body)
     }
@@ -538,12 +540,14 @@ pub(crate) async fn handle(
                         }
                         Err(_) => return tool_failure_sse(id, "Upstream invocation failed"),
                     };
+                    let cache_status = upstream.cache_status.as_str();
                     let stream = stream::unfold(
                         ToolSseStream {
                             chunks: upstream.chunks,
                             collected: Vec::new(),
                             status: upstream.status,
                             chunk_index: 0,
+                            cache_status,
                             id,
                             key,
                             cached: Arc::clone(cached),
@@ -552,7 +556,10 @@ pub(crate) async fn handle(
                         },
                         |state| state.next(),
                     );
-                    return crate::wire::sse_response(stream, Duration::ZERO, app_scope(cached));
+                    return cache_header(
+                        crate::wire::sse_response(stream, Duration::ZERO, app_scope(cached)),
+                        cache_status,
+                    );
                 }
                 let mut upstream = match proxy
                     .execute_prepared(tool, renderer, &arguments, &cached.auth, auth_headers)
@@ -586,22 +593,30 @@ pub(crate) async fn handle(
                 {
                     state.healing.submit(event);
                 }
-                // Mutations and authenticated responses are not cached as reusable data.
-                // Hint freshness describes only the compiled mount.
-                upstream.result.cache_hint = Some(hint(Duration::ZERO, app_scope(cached)));
-                let result = upstream
+                let cache_status = upstream.cache_status.as_str();
+                if upstream.result.cache_hint.is_none() {
+                    upstream.result.cache_hint = Some(hint(Duration::ZERO, app_scope(cached)));
+                }
+                let mut result = upstream
                     .result
                     .into_mcp_value()
                     .expect("captured JSON serializes");
+                result["_meta"]["reify/cache"] = json!(cache_status);
                 if stream_response {
                     let (body, _) = rpc_body(id, Ok(result));
-                    return crate::wire::sse_response(
-                        stream::iter([Ok(crate::wire::sse_message(&body))]),
-                        Duration::ZERO,
-                        app_scope(cached),
+                    return cache_header(
+                        crate::wire::sse_response(
+                            stream::iter([Ok(crate::wire::sse_message(&body))]),
+                            Duration::ZERO,
+                            app_scope(cached),
+                        ),
+                        cache_status,
                     );
                 }
-                response(StatusCode::OK, id, Ok(result), Duration::ZERO)
+                cache_header(
+                    response(StatusCode::OK, id, Ok(result), Duration::ZERO),
+                    cache_status,
+                )
             }
         }
         _ => error(StatusCode::NOT_FOUND, id, -32601, "Method not found"),
@@ -647,4 +662,11 @@ fn tool_failure_result(message: &str) -> Value {
     }
     .into_mcp_value()
     .expect("text result serializes")
+}
+
+fn cache_header(mut response: Response, status: &'static str) -> Response {
+    response
+        .headers_mut()
+        .insert("x-reify-cache", http::HeaderValue::from_static(status));
+    response
 }

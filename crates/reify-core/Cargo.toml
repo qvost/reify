@@ -20,3 +20,4 @@ scraper = { version = "0.29", default-features = false }
 ego-tree = "0.11"
 percent-encoding = "2"
 regex = "1.11"
+httpdate = "1"

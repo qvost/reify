@@ -52,3 +52,6 @@ impl fmt::Display for CacheKey {
         write!(f, "{}", blake3::Hash::from_bytes(self.0).to_hex())
     }
 }
+
+/// HTTP response cache policy and execution indicators.
+pub mod http;

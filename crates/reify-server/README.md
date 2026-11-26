@@ -149,8 +149,43 @@ Responses are bounded to 4 MiB, read incrementally, and decoded as JSON when
 possible, otherwise UTF-8 text with replacement for invalid sequences. Empty/204
 responses become empty text. Upstream failures are tool-level `isError` results;
 transport/configuration failures are sanitized tool failures. Core's wire projection
-publishes internal JSON blocks as portable text blocks. Agent invocation results
-are never stored or reused by the server.
+publishes internal JSON blocks as portable text blocks. Anonymous GET responses with explicit upstream cache policy can be reused by the response cache described below.
+
+## HTTP response cache
+
+Each upstream proxy owns a concurrent Moka TinyLFU cache with a 64 MiB weighted
+capacity target and a 24-hour retention ceiling. Entries store immutable `Bytes`;
+document readers, link extractors, and contact extractors share the fetched HTML.
+Wire and document requests have separate keys because their Accept headers differ.
+Full URLs, including query strings, distinguish representations.
+
+Only anonymous, bodyless GET requests without required credentials are eligible.
+Bridge-backed requests and requests with custom/auth headers always bypass storage.
+Responses must be HTTP 200 and carry explicit `max-age`, `s-maxage`, or a valid
+ETag. `private`, `no-store`, `Set-Cookie`, all `Vary` responses, malformed policies,
+and unsupported cache extensions bypass admission. This deliberately supports a
+conservative subset of RFC 9111 rather than claiming complete HTTP cache coverage.
+`Age`, apparent age from `Date`, and request delay reduce freshness. `no-cache`
+always validates; `must-revalidate`, `proxy-revalidate`, and `s-maxage` disable SWR.
+
+Inside an explicit `stale-while-revalidate` window, callers receive stored bytes
+while one background request refreshes that entry. An atomic guard suppresses
+simultaneous refreshes and releases on cancellation. ETags become `If-None-Match`;
+a matching 304 retains the body and merges policy headers. Failed refreshes never
+extend the stale window. Successful mutations invalidate the cache and fence late
+fills from requests started before the mutation.
+
+Compiled calls publish `X-Reify-Cache: HIT | MISS | STALE` and result metadata
+`_meta["reify/cache"]`. A synchronously validated 304 reports HIT. Cold wire SSE
+requests remain incremental and admit their bodies only after successful bounded
+completion; interrupted or oversized streams are never admitted. The MCP HTTP
+envelope itself remains non-cacheable by external caches.
+
+Run `scripts/verify-roadmap.sh` from the workspace to reproduce workspace tests,
+Clippy, and the release benchmark with Fat LTO. The benchmark measures a warmed
+lookup using a precomputed key, Arc/Bytes clones, and freshness calculation for a
+4 KiB body. It excludes rendering, JSON serialization, HTML extraction, scheduling,
+and HTTP transport; its timing is not end-to-end MCP invocation latency.
 
 ## Recovery state machine
 

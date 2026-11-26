@@ -37,10 +37,7 @@ async fn mounts_a_goal_matched_profile_without_chromium_in_under_one_millisecond
     } else {
         Duration::from_millis(1)
     };
-    assert!(
-        elapsed < threshold,
-        "profile mount took {elapsed:?}"
-    );
+    assert!(elapsed < threshold, "profile mount took {elapsed:?}");
     assert_eq!(mounted.app.tools.len(), 1);
     assert_eq!(mounted.app.tools[0].definition.name, "search_stories");
     assert_eq!(

@@ -25,3 +25,4 @@ http.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 url.workspace = true
+moka = { version = "0.12", default-features = false, features = ["sync"] }

@@ -1,3 +1,25 @@
+# Current verification (2026-11-26)
+
+The HTTP response-cache implementation passes `cargo test --workspace`: **169
+tests passed**, with the explicit release microbenchmark excluded from the
+normal debug run. The baseline contained 154 passing tests; none were removed.
+`cargo clippy --workspace --all-targets -- -D warnings` passes with zero warnings.
+Loopback integration fixtures run successfully in the current environment.
+
+New cases cover freshness/SWR boundaries, restrictive and malformed policies,
+Age correction, credential and variant isolation, ETag/304 reuse and mismatch,
+single-flight refresh guards, timeout rejection, mutation generation fencing,
+bounded bodies, JSON/SSE indicators, and retention after a failed refresh.
+The release microbenchmark uses the workspace Fat LTO profile; see
+[PERFORMANCE.md](PERFORMANCE.md) for measurement scope and results.
+
+Run `scripts/verify-roadmap.sh` to reproduce tests, Clippy, and the benchmark.
+
+---
+
+The following record describes an earlier restricted sandbox, not the current
+verification environment.
+
 # Verification record
 
 All six workspace members and the final requested CLI dependencies compile.

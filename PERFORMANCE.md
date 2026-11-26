@@ -98,3 +98,24 @@ validation before dispatch, and exact-host bridge snapshots. Existing expiry,
 generation-race, concurrent-miss, healing-failure, and reaping tests remain.
 See [VALIDATION.md](VALIDATION.md) for final commands and the six TCP tests blocked
 by this environment. The benchmark does not replace those integration tests.
+
+## HTTP response cache benchmark (2026-11-26)
+
+The concurrent TinyLFU cache lookup benchmark uses a precomputed URL key, a
+4 KiB immutable body, one million lookups after 10,000 warmup iterations, and
+25 timing batches. It includes concurrent-cache lookup, Arc/Bytes cloning,
+and freshness calculation. A Fat LTO release run measured a median batch mean
+of 222.8 ns and a 96th-percentile batch mean of 223.8 ns, with zero lookup errors.
+These are batch statistics, not individual request percentiles.
+
+This is an isolated single-thread benchmark on the current execution host. It
+excludes tool validation/rendering, allocations for HTTP request construction,
+response serialization, HTML extraction, executor scheduling, and network time.
+It establishes sub-microsecond retrieval for this fixture, not a universal
+end-to-end latency guarantee or a contention/tail-latency bound.
+
+Reproduce the final implementation and record host-local output with:
+
+```sh
+scripts/verify-roadmap.sh
+```
