@@ -1,3 +1,16 @@
+# Mutation synthesis verification (2026-11-26)
+
+The workspace passes **181 tests**, up from 169 after the response cache.
+`cargo clippy --workspace --all-targets -- -D warnings` passes. No existing tests
+were removed. A real Chromium fixture confirms contact forms are inspected
+without submitting requests or exposing live field/hidden-token values.
+
+New checks cover POST/PUT/PATCH execution, strict nested schemas, form encoding,
+repeated fields, malformed escapes and missing capture data, legacy-plan flags,
+forged mutation flags, encoding-separated clusters, unsupported bodies, and
+speculative provenance. The Fat LTO form serialization benchmark reports
+410 ns per operation over 100,000 iterations for a four-field fixture.
+
 # Current verification (2026-11-26)
 
 The HTTP response-cache implementation passes `cargo test --workspace`: **169

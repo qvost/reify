@@ -169,3 +169,19 @@ path/query/body name collisions, GraphQL operation separation/relevance, scoped
 captures, sparse goals, method identity, credential-name extraction, and encoded
 path/body/query rendering. Inference tests validate every observed sample against
 the generated schema rather than only comparing expected schema fragments.
+
+## Mutation plans and request encodings
+
+Compiled tools expose `is_mutation: bool`, inferred conservatively from the HTTP
+method for legacy plans. Deserialization and prepared execution reject a flag that
+conflicts with the method. MCP definitions publish `reify/isMutation` metadata
+and standard read-only/destructive/idempotency hints. These hints describe side
+effects; they do not replace caller authorization. Mutation descriptions warn
+callers, and speculative form candidates are labeled as unverified HTML structure.
+
+POST/PUT/PATCH bodies use strict Draft 2020-12 schemas, including nested-object
+`additionalProperties: false`. JSON bodies preserve JSON types; URL-encoded forms
+preserve string values and repeated keys. Endpoint clusters separate body
+encodings; unsupported multipart/binary bodies are rejected. `body_encoding`
+defaults to JSON for legacy plans. Form execution validates arguments before
+sending and uses `application/x-www-form-urlencoded`, without mutation retries.

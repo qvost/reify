@@ -5,6 +5,7 @@ pub mod auth;
 pub mod cdp;
 pub mod engine;
 pub mod filter;
+mod mutation;
 pub mod process;
 pub mod ssr;
 pub use engine::{ProbeEngine, ProbeOutput};

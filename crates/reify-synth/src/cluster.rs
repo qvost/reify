@@ -1,7 +1,7 @@
 //! Borrowed endpoint groups keyed by origin, method, path template, and GraphQL identity.
 use crate::words::{singular, snake};
 use chrono::NaiveDate;
-use reify_core::domain::CapturedFrame;
+use reify_core::domain::{BodyEncoding, CapturedFrame};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -109,8 +109,8 @@ pub fn cluster_frames(frames: &[CapturedFrame]) -> Vec<EndpointCluster<'_>> {
 pub fn cluster_refs<'a>(
     frames: impl IntoIterator<Item = &'a CapturedFrame>,
 ) -> Vec<EndpointCluster<'a>> {
-    let mut groups: BTreeMap<(String, String, String, String), Vec<&CapturedFrame>> =
-        BTreeMap::new();
+    type ClusterKey = (String, String, String, String, Option<BodyEncoding>);
+    let mut groups: BTreeMap<ClusterKey, Vec<&CapturedFrame>> = BTreeMap::new();
     for frame in frames {
         if !matches!(frame.url.scheme(), "http" | "https") || frame.url.host_str().is_none() {
             continue;
@@ -122,70 +122,73 @@ pub fn cluster_refs<'a>(
                 frame.method.clone(),
                 path,
                 operation(frame),
+                BodyEncoding::from_headers(&frame.request_headers),
             ))
             .or_default()
             .push(frame);
     }
     groups
         .into_iter()
-        .map(|((origin, method, path_template, operation), mut frames)| {
-            frames.sort_by_cached_key(|f| {
-                (
-                    f.url.as_str(),
-                    f.request_body
-                        .as_ref()
-                        .map(Value::to_string)
-                        .unwrap_or_default(),
-                    f.status_code.to_string(),
-                    f.response_body
-                        .as_ref()
-                        .map(Value::to_string)
-                        .unwrap_or_default(),
-                )
-            });
-            let mut path_parameters: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-            let mut queries: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-            for frame in &frames {
-                for (name, value) in parameterize_path(frame.url.path()).1 {
-                    path_parameters.entry(name).or_default().push(value);
-                }
-                let mut values: BTreeMap<String, Vec<String>> = BTreeMap::new();
-                for (k, v) in frame.url.query_pairs() {
-                    values
-                        .entry(k.into_owned())
-                        .or_default()
-                        .push(v.into_owned());
-                }
-                for (key, mut values) in values {
-                    let value = if values.len() == 1 {
-                        Value::String(values.pop().expect("one query value"))
-                    } else {
-                        Value::Array(values.into_iter().map(Value::String).collect())
-                    };
-                    queries.entry(key).or_default().push(value);
-                }
-            }
-            let query_parameters = queries
-                .into_iter()
-                .map(|(key, samples)| {
+        .map(
+            |((origin, method, path_template, operation, _), mut frames)| {
+                frames.sort_by_cached_key(|f| {
                     (
-                        key,
-                        QueryParameter {
-                            required: samples.len() == frames.len(),
-                            samples,
-                        },
+                        f.url.as_str(),
+                        f.request_body
+                            .as_ref()
+                            .map(Value::to_string)
+                            .unwrap_or_default(),
+                        f.status_code.to_string(),
+                        f.response_body
+                            .as_ref()
+                            .map(Value::to_string)
+                            .unwrap_or_default(),
                     )
-                })
-                .collect();
-            EndpointCluster {
-                origin,
-                method,
-                path_template,
-                operation,
-                frames,
-                path_parameters,
-                query_parameters,
-            }
-        })
+                });
+                let mut path_parameters: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+                let mut queries: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+                for frame in &frames {
+                    for (name, value) in parameterize_path(frame.url.path()).1 {
+                        path_parameters.entry(name).or_default().push(value);
+                    }
+                    let mut values: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                    for (k, v) in frame.url.query_pairs() {
+                        values
+                            .entry(k.into_owned())
+                            .or_default()
+                            .push(v.into_owned());
+                    }
+                    for (key, mut values) in values {
+                        let value = if values.len() == 1 {
+                            Value::String(values.pop().expect("one query value"))
+                        } else {
+                            Value::Array(values.into_iter().map(Value::String).collect())
+                        };
+                        queries.entry(key).or_default().push(value);
+                    }
+                }
+                let query_parameters = queries
+                    .into_iter()
+                    .map(|(key, samples)| {
+                        (
+                            key,
+                            QueryParameter {
+                                required: samples.len() == frames.len(),
+                                samples,
+                            },
+                        )
+                    })
+                    .collect();
+                EndpointCluster {
+                    origin,
+                    method,
+                    path_template,
+                    operation,
+                    frames,
+                    path_parameters,
+                    query_parameters,
+                }
+            },
+        )
         .collect()
 }

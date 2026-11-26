@@ -1,6 +1,8 @@
 //! Validated targets, captured traffic, authentication, and compiled execution plans.
 mod auth;
+mod body;
 use crate::{ReifyError, mcp::ToolDefinition};
+pub use body::{BodyEncoding, decode_form, encode_form, is_mutating_method};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -215,8 +217,10 @@ impl ToolKind {
     }
 }
 /// A discoverable tool paired with its upstream execution plan.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CompiledTool {
+    /// True for wire methods which can cause upstream side effects.
+    pub is_mutation: bool,
     /// Public tool signature.
     pub definition: ToolDefinition,
     /// Older serialized plans omit this field and execute as wire RPCs.
@@ -228,6 +232,9 @@ pub struct CompiledTool {
 /// Declarative execution configuration; interpolation belongs to the executor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionSpec {
+    /// Request-body serialization. Legacy plans default to JSON.
+    #[serde(default, skip_serializing_if = "BodyEncoding::is_json")]
+    pub body_encoding: BodyEncoding,
     /// URL template containing executor-defined placeholders.
     pub upstream_url_template: String,
     /// Upstream HTTP method.
@@ -241,4 +248,31 @@ pub struct ExecutionSpec {
     pub body_template: Option<Value>,
     /// Credential keys the executor must resolve before making a request.
     pub required_auth_keys: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for CompiledTool {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Wire {
+            definition: ToolDefinition,
+            #[serde(default)]
+            execution_mode: ToolKind,
+            execution: ExecutionSpec,
+            is_mutation: Option<bool>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        let is_mutation = wire.execution_mode == ToolKind::WireRpc
+            && is_mutating_method(&wire.execution.http_method);
+        if wire.is_mutation.is_some_and(|flag| flag != is_mutation) {
+            return Err(serde::de::Error::custom(
+                "mutation flag conflicts with execution method",
+            ));
+        }
+        Ok(Self {
+            definition: wire.definition,
+            execution_mode: wire.execution_mode,
+            execution: wire.execution,
+            is_mutation,
+        })
+    }
 }

@@ -337,3 +337,56 @@ async fn safety_is_rechecked_after_application_event_handlers_mutate_the_form() 
     assert_eq!(output.frames[0].url.path(), "/api/search");
     fixture.assert_no_unsafe_requests();
 }
+
+#[tokio::test]
+async fn mutation_goals_inspect_contact_forms_without_submitting_or_leaking_values() {
+    let Some(fixture) = Fixture::new(r#"<form method='post' action='/unsafe-contact'>
+        <input name='email' type='email' value='private@example.com'>
+        <input name='csrf' type='hidden' value='secret-token'>
+        <textarea name='message'>Private draft</textarea><button>Send</button>
+        </form><form method='post' action='https://evil.test/unsafe'><input name='x'></form>
+        <form method='post' action='/unsafe-password'><input name='password' type='password'></form>"#.into()).await else { return; };
+    let Some(output) = fixture.probe(Some("submit a contact message")).await else {
+        return;
+    };
+    let forms: Vec<_> = output
+        .frames
+        .iter()
+        .filter(|frame| {
+            frame
+                .response_headers
+                .contains_key("x-reify-speculative-form")
+        })
+        .collect();
+    assert_eq!(forms.len(), 1);
+    assert_eq!(
+        forms[0].request_body,
+        Some(json!({"email":"", "csrf":"", "message":""}))
+    );
+    fixture.assert_no_unsafe_requests();
+    let tools = reify_synth::SynthEngine::new()
+        .synthesize(
+            &Target::new(&fixture.url, Some("submit a contact message".into())).unwrap(),
+            &output.frames,
+            &output.auth,
+        )
+        .unwrap()
+        .tools;
+    assert!(tools[0].is_mutation);
+    assert!(
+        tools[0]
+            .definition
+            .description
+            .contains("Speculative HTML form")
+    );
+    assert!(
+        tools[0]
+            .definition
+            .metadata
+            .as_ref()
+            .unwrap()
+            .tags
+            .iter()
+            .any(|tag| tag == "speculative_form")
+    );
+}

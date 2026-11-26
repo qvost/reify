@@ -238,6 +238,7 @@ fn compile_tool(tool: &PrewarmedTool) -> Result<CompiledTool, ReifyError> {
         .map(serde_json::from_str::<Value>)
         .transpose()?;
     let compiled = CompiledTool {
+        is_mutation: crate::domain::is_mutating_method(tool.method),
         execution_mode: Default::default(),
         definition: ToolDefinition {
             name: tool.name.into(),
@@ -249,6 +250,7 @@ fn compile_tool(tool: &PrewarmedTool) -> Result<CompiledTool, ReifyError> {
             }),
         },
         execution: ExecutionSpec {
+            body_encoding: Default::default(),
             upstream_url_template: tool.endpoint.into(),
             http_method: tool.method.into(),
             query_param_mappings: tool

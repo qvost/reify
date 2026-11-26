@@ -113,15 +113,17 @@ impl ProbeEngine {
         let started = Instant::now();
         tokio::time::timeout(timeout, async {
             let budget = (timeout / 4).min(Duration::from_millis(500));
-            let mut output =
-                if self.initial_auth.is_some() || action::is_interactive(target.goal.as_deref()) {
-                    self.run(target).await?
-                } else {
-                    match tokio::time::timeout(budget, fast_path).await {
-                        Ok(Some(output)) => output,
-                        _ => self.run(target).await?,
-                    }
-                };
+            let mut output = if self.initial_auth.is_some()
+                || action::is_interactive(target.goal.as_deref())
+                || crate::mutation::requested(target.goal.as_deref())
+            {
+                self.run(target).await?
+            } else {
+                match tokio::time::timeout(budget, fast_path).await {
+                    Ok(Some(output)) => output,
+                    _ => self.run(target).await?,
+                }
+            };
             output.duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
             Ok(output)
         })
@@ -221,6 +223,15 @@ impl ProbeEngine {
         capture
             .observe(&cdp, session, &target.url, &mut events, None)
             .await?;
+        if crate::mutation::requested(target.goal.as_deref()) {
+            for frame in crate::mutation::inspect(&cdp, session, &target.url).await? {
+                if capture.next >= MAX_FRAMES as u64 {
+                    break;
+                }
+                capture.completed.push((capture.next, frame));
+                capture.next += 1;
+            }
+        }
         let needs_action = capture.completed.is_empty()
             || action::is_interactive(target.goal.as_deref())
             || target
@@ -451,13 +462,25 @@ impl Capture {
                 }
                 let request_headers = headers(&mut r["headers"]);
                 self.auth.observe_headers(&request_headers, true);
+                let had_body =
+                    r.get("postData").is_some() || r["hasPostData"].as_bool() == Some(true);
                 let post = match r.get_mut("postData").map(Value::take) {
                     Some(Value::String(post)) if post.len() <= MAX_BODY => Some(post),
                     _ => None,
                 };
                 let request_body = post
                     .as_deref()
-                    .and_then(|post| serde_json::from_str(post).ok())
+                    .and_then(|post| {
+                        match reify_core::domain::BodyEncoding::from_headers(&request_headers) {
+                            Some(reify_core::domain::BodyEncoding::FormUrlEncoded) => {
+                                reify_core::domain::decode_form(post).ok()
+                            }
+                            Some(reify_core::domain::BodyEncoding::Json) => {
+                                serde_json::from_str(post).ok()
+                            }
+                            None => None,
+                        }
+                    })
                     .or_else(|| {
                         let graphql = request_headers
                             .get("content-type")
@@ -476,6 +499,12 @@ impl Capture {
                     Value::String(method) => method,
                     _ => return None,
                 };
+                if reify_core::domain::is_mutating_method(&method)
+                    && had_body
+                    && request_body.is_none()
+                {
+                    return None;
+                }
                 let frame = CapturedFrame {
                     id: Uuid::new_v4(),
                     url,
@@ -767,5 +796,49 @@ mod ssr_tests {
             })
             .await;
         assert!(result.is_err());
+    }
+    #[test]
+    fn captures_typed_form_mutations_with_html_responses() {
+        let event = |method: &str, params| CdpEvent {
+            method: method.into(),
+            params,
+            session_id: Some("page".into()),
+        };
+        let target = Url::parse("https://example.com").unwrap();
+        let mut capture = Capture::default();
+        capture.event(&mut event("Network.requestWillBeSent", json!({"requestId":"form", "type":"Document", "request":{"url":"https://example.com/contact", "method":"POST", "headers":{"Content-Type":"application/x-www-form-urlencoded"}, "postData":"name=Ada&tag=rust&tag=systems"}})), &target);
+        capture.event(&mut event("Network.responseReceived",json!({"requestId":"form","response":{"status":200,"headers":{"Content-Type":"text/html"},"mimeType":"text/html"}})),&target);
+        let (_, frame) = capture
+            .event(
+                &mut event(
+                    "Network.loadingFinished",
+                    json!({"requestId":"form","encodedDataLength":10}),
+                ),
+                &target,
+            )
+            .unwrap();
+        assert_eq!(
+            frame.request_body.unwrap(),
+            json!({"name":"Ada","tag":["rust","systems"]})
+        );
+        assert_eq!(frame.method, "POST");
+    }
+    #[test]
+    fn incomplete_mutation_bodies_never_become_empty_replay_plans() {
+        let target = Url::parse("https://example.com").unwrap();
+        for request in [
+            json!({"url":"https://example.com/contact", "method":"POST", "headers":{"content-type":"application/x-www-form-urlencoded"}, "postData":"name=%GG"}),
+            json!({"url":"https://example.com/contact", "method":"PATCH", "headers":{"content-type":"application/json"}, "hasPostData":true}),
+            json!({"url":"https://example.com/contact", "method":"PUT", "headers":{"content-type":"application/json"}, "postData":"{invalid"}),
+        ] {
+            let mut capture = Capture::default();
+            let mut event = CdpEvent {
+                method: "Network.requestWillBeSent".into(),
+                params: json!({"requestId":"bad", "type":"Fetch", "request":request}),
+                session_id: Some("page".into()),
+            };
+            capture.event(&mut event, &target);
+            assert!(capture.pending.is_empty());
+        }
     }
 }

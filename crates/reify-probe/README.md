@@ -155,3 +155,20 @@ The CLI shuts down its owning runtime before calling the blocking
 both live children and independent reapers, preventing the binary from exiting
 before normal SIGKILL/reap/profile-cleanup work completes. Embedders must drop or
 cancel browser owners before calling this hook; it does not cancel live probes.
+
+## Speculative mutation discovery
+
+Explicit mutation goals (`submit`, `send`, `create`, `update`, `checkout`, or
+`purchase`) use Chromium and inspect up to 16 same-origin POST forms. Inspection
+reads field structure without populating, focusing, clicking, or submitting any
+control. Candidates exclude file/password forms, non-URL-encoded forms, external
+actions, credential-bearing URLs, and oversized structures. Live values and hidden
+credential defaults are replaced with empty typed placeholders. Candidates have
+status 0 and `x-reify-speculative-form` provenance: no response was observed.
+
+Observed POST/PUT/PATCH JSON and URL-encoded bodies are retained during normal
+network capture, including form navigations whose response is HTML. Repeated
+form names become arrays of strings. Malformed, oversized, or unavailable mutation
+bodies are discarded rather than compiling an incomplete request. Discovery does
+not submit contact requests, payments, or other mutation forms. Agents explicitly
+invoke the compiled action later with their chosen arguments.

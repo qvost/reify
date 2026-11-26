@@ -71,7 +71,12 @@ impl SynthEngine {
                         && candidate
                             .strip_suffix(host)
                             .is_some_and(|s| s.ends_with('.'))))
-                    && (f.is_json_response() || f.is_graphql())
+                    && (f.is_json_response()
+                        || f.is_graphql()
+                        || (reify_core::domain::is_mutating_method(&f.method)
+                            && f.request_body.is_some()
+                            && reify_core::domain::BodyEncoding::from_headers(&f.request_headers)
+                                .is_some()))
             })
             .collect();
         let clusters = cluster::cluster_refs(scoped);
@@ -102,6 +107,7 @@ impl SynthEngine {
 
 fn synthesize_document_tools(url: &Url) -> [CompiledTool; 3] {
     let execution = ExecutionSpec {
+        body_encoding: Default::default(),
         upstream_url_template: url.as_str().into(),
         http_method: "GET".into(),
         query_param_mappings: Default::default(),
@@ -130,6 +136,7 @@ fn synthesize_document_tools(url: &Url) -> [CompiledTool; 3] {
         ),
     ]
     .map(|(name, description, execution_mode, properties)| CompiledTool {
+        is_mutation: false,
         definition: ToolDefinition {
             name: name.into(),
             description: description.into(),

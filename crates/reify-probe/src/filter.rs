@@ -54,6 +54,12 @@ pub fn is_noise(url: &Url, resource_type: &str) -> bool {
 }
 /// Retain API traffic by initiator, JSON/GraphQL MIME, or GraphQL query heuristics.
 pub fn is_api(frame: &CapturedFrame, mime: &str) -> bool {
+    if reify_core::domain::is_mutating_method(&frame.method)
+        && frame.request_body.is_some()
+        && reify_core::domain::BodyEncoding::from_headers(&frame.request_headers).is_some()
+    {
+        return true;
+    }
     if matches!(frame.resource_type, ResourceType::Xhr | ResourceType::Fetch) {
         return true;
     }

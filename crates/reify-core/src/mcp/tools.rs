@@ -90,7 +90,35 @@ fn validate_schema(schema: &Value) -> Result<(), McpError> {
     }
     jsonschema::meta::validate(schema).map_err(|e| McpError::SchemaValidationError(e.to_string()))
 }
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Annotations {
+    read_only_hint: bool,
+    destructive_hint: bool,
+    idempotent_hint: bool,
+    open_world_hint: bool,
+}
 impl ToolDefinition {
+    fn annotations(&self) -> Option<Annotations> {
+        let tags = &self.metadata.as_ref()?.tags;
+        let method = tags.iter().find(|tag| {
+            ["get", "head", "options", "post", "put", "patch", "delete"]
+                .iter()
+                .any(|m| tag.eq_ignore_ascii_case(m))
+        });
+        let mutation = tags.iter().any(|t| t == "mutation")
+            || method.is_some_and(|m| crate::domain::is_mutating_method(m));
+        (method.is_some() || mutation).then_some(Annotations {
+            read_only_hint: !mutation,
+            destructive_hint: mutation,
+            idempotent_hint: !mutation
+                || method.is_some_and(|m| {
+                    m.eq_ignore_ascii_case("put") || m.eq_ignore_ascii_case("delete")
+                }),
+            open_world_hint: true,
+        })
+    }
+
     /// Serialize validated wire JSON directly from borrowed fields. Caches can
     /// retain this compact immutable representation without copying a Value tree.
     pub fn to_mcp_json(&self) -> Result<Box<serde_json::value::RawValue>, McpError> {
@@ -99,9 +127,13 @@ impl ToolDefinition {
         struct Meta<'a> {
             #[serde(rename = "reify/provenance")]
             provenance: &'a ToolMetadata,
+            #[serde(rename = "reify/isMutation", skip_serializing_if = "Option::is_none")]
+            is_mutation: Option<bool>,
         }
         #[derive(Serialize)]
         struct Wire<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            annotations: Option<Annotations>,
             name: &'a str,
             description: &'a str,
             #[serde(rename = "inputSchema")]
@@ -110,10 +142,14 @@ impl ToolDefinition {
             meta: Option<Meta<'a>>,
         }
         Ok(serde_json::value::to_raw_value(&Wire {
+            annotations: self.annotations(),
             name: &self.name,
             description: &self.description,
             schema: &self.input_schema,
-            meta: self.metadata.as_ref().map(|provenance| Meta { provenance }),
+            meta: self.metadata.as_ref().map(|provenance| Meta {
+                provenance,
+                is_mutation: self.annotations().map(|a| !a.read_only_hint),
+            }),
         })?)
     }
     /// Publish a tool definition with Reify provenance in namespaced MCP metadata.
@@ -122,6 +158,10 @@ impl ToolDefinition {
         let mut value = serde_json::json!({"name":self.name, "description":self.description, "inputSchema":self.input_schema});
         if let Some(metadata) = &self.metadata {
             value["_meta"] = serde_json::json!({"reify/provenance":metadata});
+        }
+        if let Some(annotations) = self.annotations() {
+            value["_meta"]["reify/isMutation"] = Value::Bool(!annotations.read_only_hint);
+            value["annotations"] = serde_json::to_value(annotations)?;
         }
         Ok(value)
     }

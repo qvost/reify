@@ -529,7 +529,15 @@ impl UpstreamProxy {
                 )
         };
         if let Some(body) = rendered.body {
-            request = request.json(body.as_ref());
+            request = match tool.execution.body_encoding {
+                reify_core::domain::BodyEncoding::Json => request.json(body.as_ref()),
+                reify_core::domain::BodyEncoding::FormUrlEncoded => request
+                    .header(
+                        http::header::CONTENT_TYPE,
+                        "application/x-www-form-urlencoded",
+                    )
+                    .body(reify_core::domain::encode_form(body.as_ref())?),
+            };
         }
         request
             .build()

@@ -46,6 +46,35 @@ pub fn compile(
     {
         return Err(invalid("invalid HTTP method"));
     }
+    if cluster.frames.iter().any(|f| {
+        reify_core::domain::is_mutating_method(&f.method)
+            && reify_core::domain::BodyEncoding::from_headers(&f.request_headers).is_none()
+    }) {
+        return Err(invalid("unsupported mutation body encoding"));
+    }
+    let mut encodings = cluster
+        .frames
+        .iter()
+        .filter(|f| f.request_body.is_some())
+        .map(|f| {
+            reify_core::domain::BodyEncoding::from_headers(&f.request_headers)
+                .ok_or_else(|| invalid("unsupported request body encoding"))
+        });
+    let encoding = encodings.next().transpose()?.unwrap_or_default();
+    for current in encodings {
+        if current? != encoding {
+            return Err(invalid("mixed request body encodings"));
+        }
+    }
+    if encoding == reify_core::domain::BodyEncoding::FormUrlEncoded {
+        for body in cluster
+            .frames
+            .iter()
+            .filter_map(|f| f.request_body.as_ref())
+        {
+            reify_core::domain::encode_form(body)?;
+        }
+    }
     let mut properties = Map::new();
     let mut required = BTreeSet::new();
     let mut used: BTreeSet<String> = cluster.path_parameters.keys().cloned().collect();
@@ -92,18 +121,46 @@ pub fn compile(
     input_schema["required"] = Value::Array(required.into_iter().map(Value::String).collect());
     let definition = ToolDefinition {
         name,
-        description: prune::description(cluster),
+        description: {
+            let mut description = prune::description(cluster);
+            if reify_core::domain::is_mutating_method(&cluster.method) {
+                description.push_str(" Causes upstream side effects; invoke only for an explicitly requested action.");
+            }
+            if cluster.frames.iter().any(|frame| {
+                frame
+                    .response_headers
+                    .contains_key("x-reify-speculative-form")
+            }) {
+                description.push_str(" Speculative HTML form: structure inspected without submission; upstream behavior is unverified.");
+            }
+            description
+        },
         input_schema,
         metadata: Some(ToolMetadata {
-            tags: vec!["observed".into(), cluster.method.to_ascii_lowercase()],
+            tags: {
+                let mut tags = vec!["observed".into(), cluster.method.to_ascii_lowercase()];
+                if reify_core::domain::is_mutating_method(&cluster.method) {
+                    tags.push("mutation".into());
+                }
+                if cluster.frames.iter().any(|frame| {
+                    frame
+                        .response_headers
+                        .contains_key("x-reify-speculative-form")
+                }) {
+                    tags.push("speculative_form".into());
+                }
+                tags
+            },
             source_endpoint: Some(format!("{}{}", cluster.origin, cluster.path_template)),
         }),
     };
     definition.validate()?;
     Ok(CompiledTool {
+        is_mutation: reify_core::domain::is_mutating_method(&cluster.method),
         execution_mode: ToolKind::WireRpc,
         definition,
         execution: ExecutionSpec {
+            body_encoding: encoding,
             upstream_url_template: format!("{}{}", cluster.origin, cluster.path_template),
             http_method: cluster.method.clone(),
             query_param_mappings,
@@ -158,6 +215,18 @@ pub struct RenderedRequestRef<'a> {
 impl PreparedTool {
     /// Compile schema validation once, retaining only execution configuration.
     pub fn new(tool: &CompiledTool) -> Result<Self, ReifyError> {
+        if tool.is_mutation
+            != (tool.execution_mode == ToolKind::WireRpc
+                && reify_core::domain::is_mutating_method(&tool.execution.http_method))
+        {
+            return Err(invalid("mutation flag conflicts with execution method"));
+        }
+        if ["CONNECT", "TRACE"]
+            .iter()
+            .any(|m| tool.execution.http_method.eq_ignore_ascii_case(m))
+        {
+            return Err(invalid("unsafe transport HTTP method"));
+        }
         let validator = jsonschema::validator_for(&tool.definition.input_schema)
             .map_err(|e| invalid(format!("invalid input schema: {e}")))?;
         let properties = tool.definition.input_schema["properties"]

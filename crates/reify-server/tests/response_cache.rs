@@ -300,6 +300,7 @@ async fn wire_gets_cache_and_mutations_invalidate_document_entries() {
         CacheStatus::Hit
     );
     tool.execution.http_method = "POST".into();
+    tool.is_mutation = true;
     assert_eq!(
         proxy
             .execute(&tool, &json!({}), &AuthContext::default())
@@ -309,6 +310,7 @@ async fn wire_gets_cache_and_mutations_invalidate_document_entries() {
         CacheStatus::Miss
     );
     tool.execution.http_method = "GET".into();
+    tool.is_mutation = false;
     assert_eq!(
         proxy
             .execute(&tool, &json!({}), &AuthContext::default())

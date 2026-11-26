@@ -119,3 +119,14 @@ Reproduce the final implementation and record host-local output with:
 ```sh
 scripts/verify-roadmap.sh
 ```
+
+## Mutation form serialization (2026-11-26)
+
+A Fat LTO release microbenchmark measured **410 ns mean** to serialize four
+URL-encoded fields (including repeated tags and a Unicode message), over 100,000
+iterations with zero errors. This measures only deterministic form serialization,
+including allocation; it excludes schema preparation, rendering, and networking.
+
+```sh
+cargo test -p reify-core --lib --release domain::body::tests::benchmark_form_encoding -- --ignored --nocapture
+```
