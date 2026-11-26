@@ -100,3 +100,52 @@ fn hydration_json_is_not_misclassified_as_a_wire_api() {
             .all(|tool| tool.execution_mode != ToolKind::WireRpc)
     );
 }
+
+#[test]
+fn discovered_pages_become_deterministic_scoped_granular_readers() {
+    let target = Target::new("https://example.com/", None).unwrap();
+    let urls: Vec<_> = [
+        "https://example.com/research/",
+        "https://example.com/blog/first",
+        "https://example.com/blog/second",
+        "https://example.com/blog/first",
+        "https://evil.test/docs/",
+        "https://example.com/docs/?user=private",
+    ]
+    .iter()
+    .map(|url| Url::parse(url).unwrap())
+    .collect();
+    let engine = SynthEngine::new();
+    let output = engine
+        .synthesize_with_documents(&target, &[], &AuthContext::default(), &target.url, &urls)
+        .unwrap();
+    assert_eq!(output.tools.len(), 6);
+    let mut reversed = urls.clone();
+    reversed.reverse();
+    assert_eq!(
+        output.tools,
+        engine
+            .synthesize_with_documents(
+                &target,
+                &[],
+                &AuthContext::default(),
+                &target.url,
+                &reversed
+            )
+            .unwrap()
+            .tools
+    );
+    for tool in output.tools.iter().skip(3) {
+        assert!(!tool.is_mutation);
+        assert_eq!(tool.execution_mode, ToolKind::DocumentReader);
+        assert_eq!(
+            PreparedTool::new(tool)
+                .unwrap()
+                .render(&json!({}))
+                .unwrap()
+                .url
+                .as_str(),
+            tool.execution.upstream_url_template
+        );
+    }
+}

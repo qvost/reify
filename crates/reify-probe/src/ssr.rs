@@ -53,13 +53,19 @@ impl SsrProbe {
     /// budget within the overall deadline; direct callers have a 500ms deadline.
     pub async fn probe(&self, target: &Target) -> Option<ProbeOutput> {
         let started = Instant::now();
-        let mut output = tokio::time::timeout(Duration::from_millis(500), self.fetch(target))
-            .await
-            .ok()??;
+        let mut output =
+            tokio::time::timeout(Duration::from_millis(500), self.fetch(target, false))
+                .await
+                .ok()??;
         output.duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
         Some(output)
     }
-    async fn fetch(&self, target: &Target) -> Option<ProbeOutput> {
+    pub(crate) async fn probe_internal(&self, target: &Target) -> Option<ProbeOutput> {
+        tokio::time::timeout(Duration::from_millis(500), self.fetch(target, true))
+            .await
+            .ok()?
+    }
+    async fn fetch(&self, target: &Target, same_origin: bool) -> Option<ProbeOutput> {
         if !matches!(target.url.scheme(), "http" | "https")
             || target.url.host_str().is_none()
             || !target.url.username().is_empty()
@@ -83,12 +89,16 @@ impl SsrProbe {
                     .ok()
             })
             .as_ref()?;
-        fetch_page(client, target, |request| client.execute(request)).await
+        fetch_page(client, target, same_origin, |request| {
+            client.execute(request)
+        })
+        .await
     }
 }
 async fn fetch_page<F>(
     client: &Client,
     target: &Target,
+    same_origin: bool,
     mut send: impl FnMut(reqwest::Request) -> F,
 ) -> Option<ProbeOutput>
 where
@@ -114,7 +124,9 @@ where
             let next = url
                 .join(response.headers().get(header::LOCATION)?.to_str().ok()?)
                 .ok()?;
-            if !redirect_allowed(&target.url, &url, &next) {
+            if !redirect_allowed(&target.url, &url, &next)
+                || (same_origin && next.origin() != target.url.origin())
+            {
                 return None;
             }
             url = next;
@@ -243,7 +255,17 @@ async fn from_response(mut response: Response, client: Option<&Client>) -> Optio
             }
         })
         .collect();
+    let document_links = if auth.to_headers().ok()?.is_empty() {
+        let page = url.clone();
+        tokio::task::spawn_blocking(move || crate::crawl::links(&bytes, &page))
+            .await
+            .ok()?
+    } else {
+        Vec::new()
+    };
     Some(ProbeOutput {
+        document_links,
+        documents: Vec::new(),
         frames,
         auth,
         final_url: url,
@@ -1243,7 +1265,7 @@ mod tests {
         let target = Target::new("https://example.com/start", None).unwrap();
         let mut requests = Vec::new();
         let mut step = 0;
-        let output = fetch_page(&client, &target, |request| {
+        let output = fetch_page(&client, &target, false, |request| {
             assert_eq!(request.method(), reqwest::Method::GET);
             assert_eq!(request.headers()[header::ACCEPT], ACCEPT);
             assert_eq!(request.headers()[header::ACCEPT_ENCODING], "identity");
@@ -1277,7 +1299,7 @@ mod tests {
             ("/loop", false, 4),
         ] {
             let mut calls = 0;
-            let miss = fetch_page(&client, &target, |request| {
+            let miss = fetch_page(&client, &target, false, |request| {
                 calls += 1;
                 let mut response = http::Response::builder()
                     .url(request.url().clone())

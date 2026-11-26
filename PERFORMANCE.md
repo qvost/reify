@@ -130,3 +130,16 @@ including allocation; it excludes schema preparation, rendering, and networking.
 ```sh
 cargo test -p reify-core --lib --release domain::body::tests::benchmark_form_encoding -- --ignored --nocapture
 ```
+
+## Parallel document crawl fixture (2026-11-26)
+
+A Fat LTO release run fetched a landing page plus five additional loopback HTML
+pages in **2,553 microseconds**, with four simultaneous workers, depth two, and
+zero errors. A barrier requires all four first-level requests to be active before
+they can complete, so the test also verifies parallel scheduling. The measure
+includes HTTP discovery and HTML parsing; it excludes browser startup. This is a
+single local fixture measurement, not production-site or tail-latency evidence.
+
+```sh
+cargo test -p reify-probe --release --test deep_crawl crawls_four_sections_in_parallel_and_follows_one_more_level -- --exact --nocapture
+```

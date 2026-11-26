@@ -27,6 +27,10 @@ const MAX_FRAMES: usize = 512;
 const MAX_BODY: usize = 1024 * 1024;
 /// Result of one isolated navigation and network observation window.
 pub struct ProbeOutput {
+    /// Candidate high-value internal links from the landing document.
+    pub document_links: Vec<Url>,
+    /// Successfully fetched static pages from the bounded parallel crawl.
+    pub documents: Vec<Url>,
     /// Completed API exchanges or derived SSR snapshots, in source order.
     pub frames: Vec<CapturedFrame>,
     /// Scoped credentials, never logged.
@@ -124,6 +128,14 @@ impl ProbeEngine {
                     _ => self.run(target).await?,
                 }
             };
+            if output.site_type() == SiteType::StaticDocument
+                && output.auth.to_headers()?.is_empty()
+                && let Some(budget) = timeout
+                    .checked_sub(started.elapsed())
+                    .and_then(|remaining| remaining.checked_sub(Duration::from_millis(10)))
+            {
+                output.documents = crate::crawl::discover(self.ssr.clone(), &output, budget).await;
+            }
             output.duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
             Ok(output)
         })
@@ -256,7 +268,7 @@ impl ProbeEngine {
                 tracing::debug!("search excitation produced no additional API frames");
             }
         }
-        let page = cdp.command("Runtime.evaluate", json!({"expression":"({url:location.href,title:document.title})","returnByValue":true}), Some(session)).await?;
+        let page = cdp.command("Runtime.evaluate", json!({"expression":"({url:location.href,title:document.title,links:Array.from(document.querySelectorAll('a[href]')).slice(0,512).map(a=>a.href)})","returnByValue":true}), Some(session)).await?;
         if page.get("exceptionDetails").is_some() {
             return Err(failure("page inspection", "script evaluation failed"));
         }
@@ -265,6 +277,14 @@ impl ProbeEngine {
             .as_str()
             .and_then(|u| Url::parse(u).ok())
             .ok_or_else(|| failure("page inspection", "missing final URL"))?;
+        let document_links = crate::crawl::candidates(
+            &final_url,
+            value["links"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|value| value.as_str().and_then(|url| Url::parse(url).ok())),
+        );
         let page_title = value["title"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -292,6 +312,8 @@ impl ProbeEngine {
         capture.auth.cookies(&target.url, cookies);
         capture.completed.sort_by_key(|(sequence, _)| *sequence);
         Ok(ProbeOutput {
+            document_links,
+            documents: Vec::new(),
             frames: capture.completed.into_iter().map(|(_, f)| f).collect(),
             auth: capture.auth.finish(),
             final_url,
@@ -741,6 +763,8 @@ mod ssr_tests {
             resource_type: ResourceType::Other,
         };
         let ready = std::future::ready(Some(ProbeOutput {
+            document_links: Vec::new(),
+            documents: Vec::new(),
             frames: vec![frame],
             auth: AuthContext::default(),
             final_url: target.url.clone(),

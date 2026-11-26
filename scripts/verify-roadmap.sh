@@ -6,3 +6,4 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p reify-server --lib --release response_cache::tests::benchmark_warm_lookup -- --ignored --nocapture
 cargo test -p reify-core --lib --release domain::body::tests::benchmark_form_encoding -- --ignored --nocapture
+cargo test -p reify-probe --release --test deep_crawl crawls_four_sections_in_parallel_and_follows_one_more_level -- --exact --nocapture

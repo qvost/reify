@@ -185,3 +185,12 @@ preserve string values and repeated keys. Endpoint clusters separate body
 encodings; unsupported multipart/binary bodies are rejected. `body_encoding`
 defaults to JSON for legacy plans. Form execution validates arguments before
 sending and uses `application/x-www-form-urlencoded`, without mutation retries.
+
+## Discovered document tools
+
+`synthesize_with_documents` extends the standard three landing-page tools with up
+to eight dedicated readers for verified same-origin document URLs. Pages are
+sorted and deduplicated before naming, so task completion order cannot alter the
+compiled tool set. Invalid origins, URL credentials, queries, and fragments are
+excluded. Reader names are bounded ASCII identifiers and collisions receive a
+stable suffix. API captures retain precedence over static-document expansion.

@@ -84,11 +84,12 @@ impl AppBuilder for BrowserAppBuilder {
             let output = self.probe.probe(&target, Duration::from_secs(30)).await?;
             let synth = self.synth.clone();
             tokio::task::spawn_blocking(move || {
-                let compiled = synth.synthesize_for_page(
+                let compiled = synth.synthesize_with_documents(
                     &target,
                     &output.frames,
                     &output.auth,
                     &output.final_url,
+                    &output.documents,
                 )?;
                 Ok(CachedApp {
                     target,

@@ -3,6 +3,7 @@
 pub mod action;
 pub mod auth;
 pub mod cdp;
+mod crawl;
 pub mod engine;
 pub mod filter;
 mod mutation;

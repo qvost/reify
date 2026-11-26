@@ -84,7 +84,7 @@ extensions parsed through core's borrowed header view. Goal-specific mounts use
 to `global`. Standard MCP list-result cache scopes remain `private`. HTTP responses
 use `Cache-Control: no-store` so intermediary caches cannot share auth-dependent
 mounts. Bootstrap/list TTLs describe remaining compiled-app freshness; invocation
-TTLs are zero, including mutation results. Cache hints live in namespaced `_meta`.
+HTTP envelope TTLs remain zero. Anonymous GET result hints can reflect upstream freshness; mutation result hints remain zero. Cache hints live in namespaced `_meta`.
 
 For precompiled definitions using `x-mcp-header`, the handler validates statically
 reachable annotations, duplicate names, primitive types, encoded strings, and safe

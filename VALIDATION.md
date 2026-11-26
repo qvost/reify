@@ -1,3 +1,14 @@
+# Parallel document crawl verification (2026-11-26)
+
+**186 workspace tests pass** (181 before this feature), and workspace Clippy
+passes with zero warnings. New cases verify four simultaneous requests, a second
+discovery level, retention of the landing result on 404/timeouts, rejection of
+cross-origin redirects before forwarding, scoped candidate selection, and
+deterministic dedicated readers. Existing tests remain enabled.
+
+The release loopback crawl fixture completes six pages in 2,553 microseconds
+with four simultaneous workers. See `PERFORMANCE.md` for scope and reproduction.
+
 # Mutation synthesis verification (2026-11-26)
 
 The workspace passes **181 tests**, up from 169 after the response cache.

@@ -172,3 +172,25 @@ form names become arrays of strings. Malformed, oversized, or unavailable mutati
 bodies are discarded rather than compiling an incomplete request. Discovery does
 not submit contact requests, payments, or other mutation forms. Agents explicitly
 invoke the compiled action later with their chosen arguments.
+
+## Parallel document crawling
+
+Static anonymous landing pages yield high-value same-origin links under research,
+docs, blog, pricing, about, papers, and publications. The engine explores at most
+eight additional pages, to depth two, with four concurrent Tokio tasks and a
+1.5-second crawl ceiling inside the caller's overall deadline. Each child fetch
+retains the existing 500 ms and 8 MiB SSR bounds. Root-page results survive child
+404s, failures, and timeouts. Dropping the task set cancels unfinished fetches.
+
+Candidate selection drops queries, credentials, external origins, asset links,
+and operational paths such as logout, delete, and checkout. Child redirects are
+checked for exact origin equality before following them, including scheme/port.
+Credential-bearing landing pages are not expanded; credential-setting child
+responses are not published. Successfully fetched URLs appear in
+`ProbeOutput.documents`; landing-page candidates remain in `document_links`.
+
+The HTTP server, CLI probe, CLI gateway, and watch compiler pass discovered pages
+into `SynthEngine::synthesize_with_documents`. Dedicated tools such as
+`read_research_page` and `read_blog_deep_page` preserve each exact fetched URL
+and support the document reader's optional section filter. Existing synthesis
+entry points retain their behavior when no discovery results are supplied.

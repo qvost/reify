@@ -17,6 +17,8 @@ fn diagnostic_report_includes_synthesized_query_schema_without_credential_bundle
     auth.cookies
         .insert("session".into(), "private-cookie-value".into());
     let output = reify_probe::ProbeOutput {
+        document_links: Vec::new(),
+        documents: Vec::new(),
         frames: vec![frame],
         auth,
         final_url: target.url.clone(),

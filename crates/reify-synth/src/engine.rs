@@ -47,6 +47,18 @@ impl SynthEngine {
         auth: &AuthContext,
         final_url: &Url,
     ) -> Result<SynthOutput, ReifyError> {
+        self.synthesize_with_documents(target, frames, auth, final_url, &[])
+    }
+
+    /// Compile granular readers for verified same-origin document crawl results.
+    pub fn synthesize_with_documents(
+        &self,
+        target: &Target,
+        frames: &[CapturedFrame],
+        auth: &AuthContext,
+        final_url: &Url,
+        documents: &[Url],
+    ) -> Result<SynthOutput, ReifyError> {
         let start = Instant::now();
         Target::new(target.url.as_str(), target.goal.clone())?;
         // A navigation may finish on a different origin. Document tools must
@@ -95,6 +107,42 @@ impl SynthEngine {
         }
         if tools.is_empty() {
             tools = synthesize_document_tools(page_url).into();
+            let mut pages: Vec<_> = documents
+                .iter()
+                .filter(|url| {
+                    url.origin() == page_url.origin()
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && url.query().is_none()
+                        && url.fragment().is_none()
+                        && *url != page_url
+                })
+                .collect();
+            pages.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+            pages.dedup();
+            let mut names: BTreeSet<_> = tools
+                .iter()
+                .map(|tool| tool.definition.name.clone())
+                .collect();
+            for url in pages.into_iter().take(8) {
+                let mut tool = tools[0].clone();
+                tool.execution.upstream_url_template = url.as_str().into();
+                let mut path_name = crate::words::snake(url.path());
+                path_name.truncate(96);
+                let base = format!("read_{path_name}_page");
+                let mut name = base.clone();
+                let mut suffix = 2;
+                while !names.insert(name.clone()) {
+                    name = format!("{base}_{suffix}");
+                    suffix += 1;
+                }
+                tool.definition.name = name;
+                tool.definition.description = format!(
+                    "Read the discovered document at {} as Markdown. Supports optional section filtering.",
+                    url.path()
+                );
+                tools.push(tool);
+            }
         }
         let primary_tool_name = tools[0].definition.name.clone();
         Ok(SynthOutput {

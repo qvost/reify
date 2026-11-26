@@ -90,11 +90,12 @@ impl AppBuilder for CliBuilder {
             let frames = captured.frames.len();
             let synth = self.synth.clone();
             let (app, synthesis_ms) = tokio::task::spawn_blocking(move || {
-                let output = synth.synthesize_for_page(
+                let output = synth.synthesize_with_documents(
                     &target,
                     &captured.frames,
                     &captured.auth,
                     &captured.final_url,
+                    &captured.documents,
                 )?;
                 Ok::<_, reify_core::ReifyError>((
                     CachedApp {
@@ -194,11 +195,12 @@ where
             let target = Target::from_url(url, Some(goal.join(" ")))?;
             let output = tokio::select! {output=probe.probe(&target,timeout)=>output?,_=wait_for_shutdown(stop)=>return Err(CliError::Interrupted)};
             drop(_progress);
-            let compiled = SynthEngine::new().synthesize_for_page(
+            let compiled = SynthEngine::new().synthesize_with_documents(
                 &target,
                 &output.frames,
                 &output.auth,
                 &output.final_url,
+                &output.documents,
             )?;
             ui::write_serializable(&probe::report_with_tools(&output, &compiled.tools))?;
             Ok(())
