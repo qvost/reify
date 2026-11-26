@@ -23,6 +23,8 @@ naturally expire after successful publication. No rollback is used.
 
 Targeted Fat LTO release tests pass **100 cases**: server units plus server and
 publication-freshness integration suites, with five opt-in benchmarks ignored.
+The final publication integration binary is rebuilt and its three normal cases
+rerun after tightening the ignored benchmark's expiry-error assertion.
 The separate production Fat LTO/panic-abort build and CLI help pass. Formatting,
 shell syntax and diff checks pass; no production unwrap/expect calls were added.
 `scripts/verify-roadmap.sh` includes the release suite and rejection benchmark.

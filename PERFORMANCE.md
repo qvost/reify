@@ -9,13 +9,13 @@ measure complete library `mount_fresh` rejections with a fixture builder:
 
 | Run | Expected expiry rejection mean, ns |
 | --- | ---: |
-| 1 | 8,819 |
-| 2 | 8,801 |
-| 3 | 8,952 |
-| 4 | 8,726 |
-| 5 | 8,887 |
-| Median | 8,819 |
-| Range | 8,726–8,952 |
+| 1 | 8,723 |
+| 2 | 8,712 |
+| 3 | 8,691 |
+| 4 | 8,685 |
+| 5 | 9,111 |
+| Median | 8,712 |
+| Range | 8,685–9,111 |
 
 Each child successfully mounts one live profile, then makes 10,000 timed fresh
 requests whose builder returns TTL=0. Every attempt must return the exact expiry
@@ -24,6 +24,9 @@ replace it with a new Arc and the same token. Residency/preparation limits are
 both one. Across five runs there are **50,000 expected expiry rejections**, zero
 unexpected outcomes, and **ten successful setup/postcheck control mounts**.
 There are no successful timed mounts in this fixture.
+These runs use the final release binary rebuilt after tightening the assertion
+to check the exact expiry message. Earlier runs from the preceding artifact are
+superseded and retained separately in the session's raw audit directory.
 
 Timing includes target cloning/normalization, key derivation, gate/admission and
 timeout ownership, profile plan construction, compiler-result validation,
@@ -34,8 +37,8 @@ cache lookup, real website compilation or a before/after speedup. The earlier
 behavior was semantically wrong, so it is not used as a performance baseline.
 
 Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, `powersave` governor, load
-1.35/2.00/1.79 before and after. Compilation and all other checks finished before
-timing. Child CPU/wall ratios are 0.9917–0.9926, including startup in that external
+0.84/1.51/1.64 before and after. Compilation and all other checks finished before
+timing. Child CPU/wall ratios are 0.9916–0.9939, including startup in that external
 ratio; the reported means time only the rejection loop. No profiler was used,
 and no allocation count is inferred. Tests use Fat LTO/one codegen unit with
 unwinding; the separate production panic-abort build passes.
