@@ -347,7 +347,8 @@ async fn mcp_json_and_sse_publish_execution_cache_status() {
                 ttl: Duration::from_secs(60),
             },
         )
-        .await;
+        .await
+        .unwrap();
     let mounted = server.mount(target).await.unwrap();
     for (accept, expected) in [("application/json", "MISS"), ("text/event-stream", "HIT")] {
         let request = http::Request::post("/mcp").header("content-type", "application/json").header("accept", accept).header("mcp-protocol-version", PROTOCOL_VERSION).header("mcp-method", "tools/call").header("mcp-name", "read_document").body(Body::from(json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":"read_document", "arguments":{}, "_meta":{"reify/mount":mounted.token,"io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,"io.modelcontextprotocol/clientCapabilities":{}}}}).to_string())).unwrap();

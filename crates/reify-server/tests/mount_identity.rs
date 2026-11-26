@@ -132,7 +132,7 @@ async fn token_survives_invalidation_expiry_and_successful_fresh_replacement() {
     assert_eq!(remounted.token, mounted.token);
     let mut expired = (*remounted.app).clone();
     expired.ttl = Duration::ZERO;
-    server.store().insert(remounted.key, expired).await;
+    server.store().insert(remounted.key, expired).await.unwrap();
     assert!(server.store().snapshot(&mounted.key).await.is_none());
     let stale = request(&server, "tools/list", metadata(&mounted.token), None).await;
     assert_eq!(stale["error"]["code"], -32602);

@@ -426,7 +426,7 @@ pub(crate) async fn handle(
                     Ok(mounted) => mounted,
                     Err(_) => return tool_failure(id, "Website compilation failed or timed out"),
                 };
-                let prepared = match state.store.prepared(&mounted.key).await {
+                let prepared = match mounted.prepared() {
                     Ok(Some(p)) => p,
                     _ => return tool_failure(id, "Invalid cached tool definitions"),
                 };

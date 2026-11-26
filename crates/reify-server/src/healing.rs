@@ -153,7 +153,7 @@ async fn worker(
                 let job = jobs.spawn(async move {
                     let result = tokio::time::timeout(Duration::from_secs(45),builder.build_live(previous.target.clone())).await;
                     if let Ok(Ok(updated)) = result && updated.valid_for(key) {
-                        store.replace_if_current(key,&previous,updated).await;
+                        let _ = store.replace_if_current(key,&previous,updated).await;
                     }
                     key
                 });

@@ -1,5 +1,84 @@
 # Performance audit
 
+## Bounded generation residency and preparation (2026-11-27)
+
+The default store now owns at most 1,024 installed generations and four admitted
+preparation candidates, including queued/running blocking work and ready
+candidates awaiting publication. Trusted preloads share those bounds. Warm reads
+remain independent of admission; overload rejects new keys rather than evicting
+live apps. Count guarantees come from the ownership implementation and tests,
+not from RSS or a byte-size estimate.
+
+Five alternating matched release comparisons against `77a1f60` measure the
+following run means. All three before/after ranges overlap, so **no speed change
+is established**. Median warm-list time is -69 ns (1.0%), mount-cycle time -255 ns
+(1.7%), and warm-bootstrap time -162 ns (0.7%).
+
+| Run | Warm list before, ns | Warm list after, ns | Mount cycle before, ns | Mount cycle after, ns |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 7,052 | 6,975 | 15,238 | 14,912 |
+| 2 | 7,097 | 7,002 | 15,066 | 15,026 |
+| 3 | 7,144 | 7,137 | 15,191 | 14,849 |
+| 4 | 7,024 | 7,028 | 15,104 | 14,521 |
+| 5 | 7,230 | 7,035 | 14,958 | 14,620 |
+| Median | 7,097 | 7,028 | 15,104 | 14,849 |
+| Range | 7,024–7,230 | 6,975–7,137 | 14,958–15,238 | 14,521–15,026 |
+
+| Run | Warm bootstrap before, ns | Warm bootstrap after, ns | Full-store replacement, current only, ns |
+| --- | ---: | ---: | ---: |
+| 1 | 21,728 | 21,691 | 56,998 |
+| 2 | 21,802 | 21,547 | 57,061 |
+| 3 | 21,707 | 21,178 | 57,545 |
+| 4 | 21,467 | 21,527 | 56,885 |
+| 5 | 21,709 | 21,929 | 56,429 |
+| Median | 21,709 | 21,547 | 56,998 |
+| Range | 21,467–21,802 | 21,178–21,929 | 56,429–57,545 |
+
+The warm-list and churn fixtures retain their earlier scopes: 200,000 complete
+Axum bodies per child with first/last catalog checks, and 100,000 checked profile
+mount/prepared-read/invalidate cycles per child. Across both sides, **2,000,000
+HTTP listings** and **1,000,000 mount cycles** complete with zero errors. Churn
+uses identical frozen source/flags; the listing's only harness change handles the
+fallible preload result outside timing. Its timed driver is verified unchanged.
+Both examples use matched server-only Fat LTO/one codegen unit/panic-abort graphs.
+Churn RSS growth remains 8–12 KiB on both sides, a resident/allocator diagnostic.
+
+The actual warm bootstrap comparison reuses
+`benchmark_warm_bootstrap_under_cold_saturation`: each child holds 32 suspended
+custom builds, checks one extra cold call is rejected before builder entry, and
+times 10,000 successful cached MCP bootstraps. Every complete body is parsed and
+checks ID, token, schema count, tool name and absence of errors. All **100,000**
+timed responses succeed across both sides; ten expected setup rejections are
+separate. Held builds finish outside timing. The prior executable was preserved
+before rebuilding; the new harness only handles the preload result outside
+timing. These Cargo release test binaries use Fat LTO with test unwinding.
+
+The new `benchmark_full_store_replacement` fills the actual default **1,024-row**
+store before timing, verifies one further key is rejected, then performs 10,000
+successful same-key generation replacements plus prepared reads per run. Every
+iteration checks the returned tool. All **50,000** operations succeed; five
+expected setup rejections are separate. Median run mean is **56.998 µs**, range
+**56.429–57.545 µs**, including input cloning, profile preparation, publication,
+bounded expiry scanning and prepared lookup. This is a current-only measurement
+at full occupancy, not a speedup claim or an extrapolation from one-row churn.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, `powersave` governor. Load was
+1.05/2.00/1.89 before measurement and 0.90/1.83/1.83 afterward, with release linking
+finished before timing. Comparison child CPU/wall ratios are 0.9963–0.9975;
+bootstrap 0.9900–0.9956; full-store 0.9952–0.9968. The single-process drivers are
+CPU limited; no sampling/allocation profiler was available, so no per-function
+cost is assigned. These workloads exclude sockets, browsers, WAN I/O, active
+browser/CPU contention, custom detached work, and arbitrary-schema byte bounds.
+Caller-held snapshots/receipts can retain older generations outside store counts.
+
+The pre-measurement claim, source/binary hashes, matched build command, environment
+and raw runs are retained for this session in `/tmp/reify-store-runs`. The complete
+measurements above survive that temporary directory. Reproduce full occupancy:
+
+```sh
+cargo test --release -p reify-server --test store_capacity benchmark_full_store_replacement -- --ignored --exact --nocapture
+```
+
 ## Bounded compilation admission (2026-11-27)
 
 The server now admits at most 32 cold/fresh mount futures, including gate/build

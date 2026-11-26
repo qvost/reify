@@ -1,3 +1,44 @@
+# Store residency and preparation verification (2026-11-27)
+
+`cargo test --workspace`: **289 passed**, no failures, eight opt-in benchmarks
+ignored; all 270 prior tests remain. Workspace Clippy with warnings denied passes.
+Nineteen added tests cover strict residency across 64 concurrent writes/clones,
+same-key replacement at capacity, TTL and credential expiry reclamation,
+caller-retained snapshots, positive runtime-independent configuration, oversized
+semaphore configuration returning an error, warm reads under full preparation
+admission, ready candidates retaining permits through writer contention and
+cancellation, canceled queued blocking work retaining its slot until completion,
+and no publication after cancellation. Recovery cases exercise obsolete writes
+before preparation, second pointer checks after preparation, capacity failure
+preserving the incumbent, stale-generation recovery and invalidation fencing.
+
+Publication tests cover document-first lookup, exact document retirement credited
+at full capacity, preparation/residency rejection preserving a live document,
+duplicate retirement/install keys, and ordinary trusted-preload preparation
+errors remaining installed. Public server tests exercise a one-slot store,
+sanitized MCP rejection with warm bootstrap still usable, fresh wire replacement
+of a document, failed live compilation retaining its document, trusted preload
+sharing, and the unchanged token/public mount behavior. Internal receipt tests
+pin selected app metadata and serialized definitions across newer publication
+and invalidation, while preserving trusted-preload preparation errors.
+
+Targeted Fat LTO release tests pass **93 cases**: server unit tests plus store
+capacity, compilation admission, profiles, server/recovery and exporters. Five
+opt-in benchmarks are ignored in those ordinary release runs. The separate
+production `cargo build --workspace --release --bins` passes with Fat LTO and
+panic abort, and the resulting CLI help succeeds. No production unwrap/expect
+calls were added. Formatting, shell syntax and diff checks pass. All internal
+preload and recovery call sites handle the newly fallible writes; the embedding
+API migration is documented in the server README and `STATE_DESIGN.md`.
+
+Five alternating matched release runs finish two million HTTP listings, one
+million checked mount cycles and 100,000 fully parsed warm bootstraps without
+errors. Five full-default-store release runs finish 50,000 checked replacements
+plus prepared reads at 1,024-row occupancy. Fifteen expected setup rejections in
+the bootstrap/full-store fixtures are reported separately. Overlapping
+before/after timing ranges establish no speed change; the full-capacity
+current-only cost and fixture limits are recorded in `PERFORMANCE.md`.
+
 # Compilation admission verification (2026-11-27)
 
 `cargo test --workspace`: **270 passed**, no failures, seven opt-in benchmarks

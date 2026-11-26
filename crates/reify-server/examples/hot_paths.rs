@@ -60,7 +60,8 @@ async fn main() {
                 ttl: Duration::from_secs(3600),
             },
         )
-        .await;
+        .await
+        .unwrap();
     let mounted = server.mount(target).await.unwrap();
     assert!(mounted.cache_hit);
     if std::env::var_os("REIFY_PROFILE").is_some() {

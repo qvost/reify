@@ -100,11 +100,30 @@ synth schemas currently do not emit these annotations.
 `ServerStore` uses a short Tokio read/write lock around immutable stored
 generations. `get` returns an owned `CachedApp`; `snapshot` shares its Arc, while
 `prepared` shares generation-bound validators, ordered execution plans, mirror
-annotations, encoded credentials, and compact tool-definition JSON. Preparation
-runs on a blocking worker before acquiring the write lock. Retired schema and
+annotations, encoded credentials, and compact tool-definition JSON. Non-profile
+preparation runs on a blocking worker before acquiring the write lock; embedded
+profiles reuse their prepared parts. Retired schema and
 validator graphs are dropped after unlocking. Repeated list/bootstrap requests
 serialize borrowed wire views; tool execution borrows request bodies. This is not
 a lock-free algorithm. No cache lock spans probing, synthesis, or upstream I/O.
+
+By default each store retains at most **1,024 installed generations** and admits
+**four preparation candidates**, including queued/running workers and completed
+candidates awaiting publication. All clones, bootstrap, recovery and trusted
+preload writes share those limits. A new key at capacity returns
+`ReifyError::CapacityExceeded` without evicting live apps; replacing the same key
+and reclaiming expired rows remain possible. Warm reads use neither write quota.
+A canceled preparation awaiter leaves its permit with the actual blocking
+worker/result. Heavy candidates release admission after destruction/publication.
+
+Embedding API migration: `insert` returns `Result<(), ReifyError>` and
+`replace_if_current` returns `Result<bool, ReifyError>` (`Ok(false)` is an obsolete
+generation). Handle both results. `ServerStore::with_limits` accepts two
+`NonZeroUsize` counts and rejects preparation limits above Tokio's supported
+maximum; pass that store to `ReifyServer::with_builder_and_store`. Ordinary trusted
+preload definition-validation errors remain installed and surface via `prepared`;
+an actual preparation-worker failure returns an error and keeps the incumbent.
+These defaults bound counts, not schema/auth bytes or caller-retained snapshots.
 
 Freshness uses monotonic `created_at` and `ttl`, capped by any known credential
 expiry. Stale snapshots are not served. New inserts prune unrelated expired
@@ -130,7 +149,11 @@ excludes path/query/scheme. Wire plans share that compilation scope. Pure docume
 plans instead include the full canonical page URL, preserving their fixed GET
 destination; mount lookup prefers that document entry over a domain fallback.
 Preloading via `store()` is a trusted embedding API; supply validated tools and
-appropriately scoped auth.
+appropriately scoped auth. Fresh domain publication retires its exact document
+entry in the same atomic commit, after admission succeeds. Internal mount receipts
+retain their selected generation for bootstrap definitions/metadata even if a
+concurrent preload or healer installs a newer generation. Subsequent calls select
+the current generation.
 
 Routing identity retains one 32-byte server secret rather than a collection of
 historical keys/tokens. The current opaque token is 89 bytes: a version marker,
@@ -138,9 +161,9 @@ base64url compilation digest, and full keyed BLAKE3 tag. Fixed-width canonical
 decoding and constant-time tag verification precede key lookup. The digest is
 public routing data, not encrypted credentials; tokens still do not authenticate
 users. Missing/expired generations still require recompilation, while remounting
-the same key regenerates the same token. This removes historical token retention;
-it does not yet bound current app residency, store preparation, caller-owned
-snapshots, or process memory. See [state ownership](../../STATE_DESIGN.md).
+the same key regenerates the same token. Caller-owned snapshots/clones, request
+receipts, unpolled future inputs and arbitrary payload bytes remain outside the
+store-owned row/candidate bounds. See [state ownership](../../STATE_DESIGN.md).
 
 The warm-route test times five successful in-process bootstrap cache hits and
 checks a median below 10ms. It is a small-fixture smoke budget, not a universal

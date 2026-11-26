@@ -17,6 +17,7 @@ a newer write defeats a late healer. Those ownership rules remain authoritative.
 
 The caller continues to treat a token as an opaque string. Public mount and
 snapshot signatures stay the same; construction still needs no async runtime.
+Store writes now return `Result`: embedded callers must handle admission failure.
 
 ```rust,ignore
 let first = server.mount(target.clone()).await?;
@@ -93,7 +94,56 @@ encodes that transfer; signal-based tests hold actual blocking work through
 awaiter cancellation and worker panic. This bounds built-in synthesis ownership,
 not custom detached tasks or physical browser reaping after probe cancellation.
 Healing still independently owns up to two jobs and 64 queued observations.
-Store preparation requires its separate next admission increment.
+
+## Implemented shape: store residency and preparation
+
+One shared `StoreInner` owns the installed-generation map, its capacity, and its
+preparation semaphore. Defaults are **1,024 installed rows** and **four admitted
+preparation candidates**, shared by every store clone and trusted preload path.
+`ServerStore::with_limits(NonZeroUsize, NonZeroUsize)` accepts explicit positive
+limits and returns an error for preparation counts above Tokio's supported
+semaphore maximum. `ReifyServer::with_builder_and_store` accepts that trusted
+store. These constructors still need no async runtime.
+
+`insert` now returns `Result<(), ReifyError>`; `replace_if_current` returns
+`Result<bool, ReifyError>`. An obsolete recovery write is `Ok(false)`, distinct
+from admission failure. All in-repository callers handle the result, including
+preload fixtures and recovery. There is no infallible bypass. At residency
+capacity, new keys fail without evicting a live app; same-key replacements and
+expired-row reclamation can proceed. Public trusted preloads continue accepting
+stale generations and retaining ordinary preparation-validation errors. An
+actual blocking-worker failure instead returns an error and keeps the incumbent.
+
+`PreparedCandidate { entry, permit }` owns admission from before preparation
+through publication or destruction. A non-profile blocking closure returns the
+permit inside its result, so cancellation cannot release still-queued/running
+work. Ready candidates keep the permit while waiting for the writer lock. The
+entry drops before its permit. No unpublished entry clone escapes to the caller:
+publication borrows the candidate, and successful install returns its generation
+only after commit. Embedded profile preparation keeps its existing fast path.
+Excess preparation work fails immediately rather than retaining another queue.
+Ordinary fresh reads do not acquire preparation admission.
+
+Publication performs its expected-pointer check, expiry reclamation, capacity
+calculation, optional document retirement and insertion under one write lock.
+Fresh domain output can credit retirement of its exact document row even when
+the store is full. Admission rejection never removes that live document first.
+Both recovery pointer checks remain, so invalidation/newer publication defeats a
+late prepared candidate. Retired/rejected schema graphs drop after unlocking.
+
+Mount selection retains an internal receipt for the exact `StoredApp` generation.
+Document-first/domain-fallback lookup uses one read guard; successful install
+returns the committed generation directly. Bootstrap obtains its definitions and
+metadata from that receipt, and the public library converts it to the existing
+`MountedApp`. A later preload/heal/invalidation cannot change an already-selected
+receipt's fresh app or definitions. New invocations still select current state.
+
+These are store-owned row/candidate counts. Caller-held snapshots, clones,
+request receipts, unpolled future inputs and arbitrary schema/auth bytes can
+retain more memory. No whole-process byte cap or arbitrary custom-task bound is
+claimed. Full-capacity publication still scans at most the configured resident
+map to reclaim expiry; its measured cost is recorded separately from one-row
+churn in `PERFORMANCE.md`.
 
 ## Synthesis decision
 
@@ -131,15 +181,11 @@ lookup/invalidation rather than only the codec.
 
 These are planned work, not guarantees of the completed increments:
 
-1. Bound current store-owned generations and preparation candidates through
-   publication. Make all public writes fallible, without an unchecked preload
-   path. Atomically install fresh domain output and retire its exact document;
-   preserve retained preparation errors, snapshots and both recovery CAS checks.
-2. Reserve bounded active/cooling authority state for recovery and include
+1. Reserve bounded active/cooling authority state for recovery and include
    preparation in its deadline. Queued observations currently carry keys; the
    expected generation is captured at dequeue, not at the original failed call.
 
 Chosen count defaults will be explicit initial policy, not measured production
 SLAs. Caller-held Arcs/clones, arbitrary payload sizes, custom detached builder
-internals, and physical browser reaping require separate guarantees. Removing
-identity maps alone does not bound store residency or whole-process memory.
+internals, and physical browser reaping require separate guarantees. The count
+bounds above do not establish a whole-process memory limit.

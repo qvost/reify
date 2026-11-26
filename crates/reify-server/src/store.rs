@@ -1,14 +1,19 @@
 //! Immutable snapshots keep cache locks short and make conditional swaps atomic.
 use reify_core::{
+    ReifyError,
     cache::CacheKey,
     domain::{AuthContext, CompiledTool, Target, ToolKind},
 };
 use std::{
     collections::HashMap,
+    num::NonZeroUsize,
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
-use tokio::sync::RwLock;
+use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
+
+const DEFAULT_CAPACITY: usize = 1_024;
+const DEFAULT_PREPARATIONS: usize = 4;
 
 /// One immutable compiled application. Debug is omitted because auth contains secrets.
 #[derive(Clone)]
@@ -204,41 +209,88 @@ impl PreparedApp {
             .map_err(|e| reify_core::ReifyError::SchemaValidationError(e.clone()))
     }
 }
-struct StoredApp {
+pub(crate) struct StoredApp {
     app: Arc<CachedApp>,
     prepared: Result<Arc<PreparedApp>, String>,
 }
 impl StoredApp {
-    async fn build(app: CachedApp) -> Arc<Self> {
+    fn build(app: CachedApp) -> Arc<Self> {
         let app = Arc::new(app);
-        let prewarmed = app.tools.iter().all(|tool| {
-            tool.definition
-                .metadata
-                .as_ref()
-                .is_some_and(|metadata| metadata.tags.iter().any(|tag| tag == "prewarmed"))
-        });
-        if prewarmed {
-            return Arc::new(Self {
-                prepared: PreparedApp::new(app.clone()).map(Arc::new),
-                app,
-            });
+        Arc::new(Self {
+            prepared: PreparedApp::new(app.clone()).map(Arc::new),
+            app,
+        })
+    }
+
+    pub(crate) fn app(&self) -> &Arc<CachedApp> {
+        &self.app
+    }
+
+    pub(crate) fn prepared(&self) -> Result<Option<Arc<PreparedApp>>, ReifyError> {
+        if self.app.remaining().is_zero() {
+            return Ok(None);
         }
-        let source = app.clone();
-        let prepared = tokio::task::spawn_blocking(move || PreparedApp::new(source).map(Arc::new))
-            .await
-            .unwrap_or_else(|_| Err("cache preparation worker failed".into()));
-        Arc::new(Self { app, prepared })
+        self.prepared
+            .as_ref()
+            .map(|prepared| Some(prepared.clone()))
+            .map_err(|error| ReifyError::SchemaValidationError(error.clone()))
     }
 }
-/// Shared store. Readers clone immutable snapshots under a short Tokio read lock.
-#[derive(Clone, Default)]
+
+// Keep completed candidates charged while they wait for publication too. A
+// canceled blocking awaiter leaves this owner in the actual worker/result.
+struct PreparedCandidate {
+    entry: Arc<StoredApp>,
+    _permit: OwnedSemaphorePermit,
+}
+
+struct StoreInner {
+    entries: RwLock<HashMap<CacheKey, Arc<StoredApp>>>,
+    capacity: usize,
+    preparation: Arc<Semaphore>,
+}
+
+/// Shared, count-bounded store. Readers clone immutable snapshots under a short
+/// Tokio read lock; caller-held snapshots and arbitrary payload bytes are excluded.
+#[derive(Clone)]
 pub struct ServerStore {
-    entries: Arc<RwLock<HashMap<CacheKey, Arc<StoredApp>>>>,
+    inner: Arc<StoreInner>,
+}
+impl Default for ServerStore {
+    fn default() -> Self {
+        Self::bounded(DEFAULT_CAPACITY, DEFAULT_PREPARATIONS)
+    }
 }
 impl ServerStore {
-    /// Construct an empty store.
+    /// Construct an empty store with 1,024 generation slots and four preparation
+    /// slots. These initial count policies do not bound payload/process bytes.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Construct with positive generation and preparation limits. New keys at
+    /// capacity fail instead of evicting live apps. Preparation includes queued
+    /// blocking work and ready candidates awaiting publication; it never queues
+    /// callers waiting for admission. Rejects preparation counts above Tokio's
+    /// supported semaphore maximum. Construction needs no Tokio runtime.
+    pub fn with_limits(
+        capacity: NonZeroUsize,
+        preparations: NonZeroUsize,
+    ) -> Result<Self, ReifyError> {
+        if preparations.get() > Semaphore::MAX_PERMITS {
+            return Err(crate::failure(
+                "preparation limit exceeds supported capacity",
+            ));
+        }
+        Ok(Self::bounded(capacity.get(), preparations.get()))
+    }
+    fn bounded(capacity: usize, preparations: usize) -> Self {
+        Self {
+            inner: Arc::new(StoreInner {
+                entries: RwLock::new(HashMap::new()),
+                capacity,
+                preparation: Arc::new(Semaphore::new(preparations)),
+            }),
+        }
     }
     /// Read a fresh application as an owned copy. Hot paths use prepared snapshots.
     pub async fn get(&self, key: &CacheKey) -> Option<CachedApp> {
@@ -255,76 +307,156 @@ impl ServerStore {
         &self,
         key: &CacheKey,
     ) -> Result<Option<Arc<PreparedApp>>, reify_core::ReifyError> {
-        let entry = self.entries.read().await.get(key).cloned();
+        let entry = self.inner.entries.read().await.get(key).cloned();
         match entry {
-            Some(entry) if !entry.app.remaining().is_zero() => entry
-                .prepared
-                .as_ref()
-                .map(|p| Some(p.clone()))
-                .map_err(|e| reify_core::ReifyError::SchemaValidationError(e.clone())),
-            _ => Ok(None),
+            Some(entry) => entry.prepared(),
+            None => Ok(None),
         }
     }
     /// Read the installed generation, including stale generations for recovery.
     pub async fn current(&self, key: &CacheKey) -> Option<Arc<CachedApp>> {
-        self.entries
+        self.inner
+            .entries
             .read()
             .await
             .get(key)
             .map(|entry| entry.app.clone())
     }
-    /// Prepare off the async executor and install atomically. Expired entries are pruned.
-    pub async fn insert(&self, key: CacheKey, app: CachedApp) {
-        let entry = StoredApp::build(app).await;
+    /// Prepare and install atomically. All writes, including trusted preloads,
+    /// obey generation/preparation admission. Expired rows are reclaimed; live
+    /// rows are not evicted. Capacity or worker failure preserves the incumbent.
+    /// Ordinary definition-validation errors remain installed and are returned
+    /// by `prepared`, as for earlier trusted preloads.
+    pub async fn insert(&self, key: CacheKey, app: CachedApp) -> Result<(), ReifyError> {
+        self.install(key, app, None).await.map(|_| ())
+    }
+
+    pub(crate) async fn first_fresh(
+        &self,
+        keys: [CacheKey; 2],
+    ) -> Option<(CacheKey, Arc<StoredApp>)> {
+        let entries = self.inner.entries.read().await;
+        keys.into_iter().find_map(|key| {
+            entries
+                .get(&key)
+                .filter(|entry| !entry.app.remaining().is_zero())
+                .map(|entry| (key, entry.clone()))
+        })
+    }
+
+    // Returning the installed generation avoids a second lookup that could
+    // observe a concurrent preload/heal. Retirement shares its atomic commit.
+    pub(crate) async fn install(
+        &self,
+        key: CacheKey,
+        app: CachedApp,
+        superseded: Option<CacheKey>,
+    ) -> Result<Arc<StoredApp>, ReifyError> {
+        let candidate = self.prepare(app).await?;
+        self.publish(key, &candidate, superseded, None).await?;
+        Ok(candidate.entry.clone())
+    }
+
+    async fn prepare(&self, app: CachedApp) -> Result<PreparedCandidate, ReifyError> {
+        let permit = self
+            .inner
+            .preparation
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ReifyError::CapacityExceeded("application preparation admission"))?;
+        let prewarmed = app.tools.iter().all(|tool| {
+            tool.definition
+                .metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.tags.iter().any(|tag| tag == "prewarmed"))
+        });
+        if prewarmed {
+            return Ok(PreparedCandidate {
+                entry: StoredApp::build(app),
+                _permit: permit,
+            });
+        }
+        tokio::task::spawn_blocking(move || PreparedCandidate {
+            entry: StoredApp::build(app),
+            _permit: permit,
+        })
+        .await
+        .map_err(|_| crate::failure("cache preparation worker failed"))
+    }
+
+    async fn publish(
+        &self,
+        key: CacheKey,
+        candidate: &PreparedCandidate,
+        superseded: Option<CacheKey>,
+        expected: Option<&Arc<CachedApp>>,
+    ) -> Result<bool, ReifyError> {
         // Keep a reference to retired generations until after unlocking: dropping
         // their validator/schema graphs can otherwise stall every cache reader.
         let mut retired = Vec::new();
-        let mut entries = self.entries.write().await;
-        entries.retain(|_, entry| {
-            if entry.app.remaining().is_zero() {
+        let mut entries = self.inner.entries.write().await;
+        if expected.is_some_and(|expected| {
+            !entries
+                .get(&key)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.app, expected))
+        }) {
+            drop(entries);
+            return Ok(false);
+        }
+        entries.retain(|stored_key, entry| {
+            if *stored_key != key && entry.app.remaining().is_zero() {
                 retired.push(entry.clone());
                 false
             } else {
                 true
             }
         });
-        let previous = entries.insert(key, entry);
+        let superseded = superseded.filter(|retired| *retired != key);
+        let replaced = usize::from(entries.contains_key(&key));
+        let removed = usize::from(superseded.is_some_and(|key| entries.contains_key(&key)));
+        if entries.len() - replaced - removed >= self.inner.capacity {
+            drop(entries);
+            return Err(ReifyError::CapacityExceeded(
+                "application generation residency",
+            ));
+        }
+        if let Some(key) = superseded
+            && let Some(entry) = entries.remove(&key)
+        {
+            retired.push(entry);
+        }
+        if let Some(previous) = entries.insert(key, candidate.entry.clone()) {
+            retired.push(previous);
+        }
         drop(entries);
-        drop(previous);
         drop(retired);
+        Ok(true)
     }
     /// Remove a generation so in-flight healers cannot resurrect it.
     pub async fn invalidate(&self, key: &CacheKey) {
-        let previous = self.entries.write().await.remove(key);
+        let previous = self.inner.entries.write().await.remove(key);
         drop(previous);
     }
-    /// Replace only the generation that triggered recovery; newer writes win.
+    /// Replace only the expected installed generation; newer writes win. Obsolete
+    /// writes return `Ok(false)`; capacity/worker failure returns `Err` without
+    /// replacing the incumbent. Stale installed generations remain recoverable.
     pub async fn replace_if_current(
         &self,
         key: CacheKey,
         expected: &Arc<CachedApp>,
         app: CachedApp,
-    ) -> bool {
+    ) -> Result<bool, ReifyError> {
         if !self
             .current(&key)
             .await
             .is_some_and(|app| Arc::ptr_eq(&app, expected))
         {
-            return false;
+            return Ok(false);
         }
-        let entry = StoredApp::build(app).await;
-        let mut entries = self.entries.write().await;
-        if entries
-            .get(&key)
-            .is_some_and(|entry| Arc::ptr_eq(&entry.app, expected))
-        {
-            let previous = entries.insert(key, entry);
-            drop(entries);
-            drop(previous);
-            true
-        } else {
-            drop(entries);
-            false
-        }
+        let candidate = self.prepare(app).await?;
+        self.publish(key, &candidate, None, Some(expected)).await
     }
 }
+
+#[cfg(test)]
+mod tests;

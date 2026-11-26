@@ -136,7 +136,8 @@ async fn saturated_cold_admission_preserves_warm_mounts_and_sanitizes_mcp_errors
     server
         .store()
         .insert(CacheKey::from_target(&app.target), app)
-        .await;
+        .await
+        .unwrap();
     let warm = server.mount(target(WARM)).await.unwrap();
     assert!(warm.cache_hit);
     let tasks = saturate(&server, &mut entered).await;
@@ -277,7 +278,8 @@ async fn benchmark_warm_bootstrap_under_cold_saturation() {
     server
         .store()
         .insert(CacheKey::from_target(&app.target), app)
-        .await;
+        .await
+        .unwrap();
     let warm = server.mount(target(WARM)).await.unwrap();
     let tasks = saturate(&server, &mut entered).await;
     assert!(matches!(

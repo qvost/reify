@@ -5,7 +5,7 @@ use crate::{
     healing::SelfHealingCoordinator,
     mount_token::MountTokens,
     proxy::UpstreamProxy,
-    store::{CachedApp, ServerStore},
+    store::{CachedApp, PreparedApp, ServerStore, StoredApp},
 };
 use reify_core::{ReifyError, cache::CacheKey, domain::Target};
 use reify_probe::ProbeEngine;
@@ -135,19 +135,23 @@ pub(crate) struct State {
     pub origins: Vec<String>,
 }
 impl State {
-    pub async fn mount(&self, target: Target) -> Result<MountedApp, ReifyError> {
+    pub async fn mount(&self, target: Target) -> Result<MountedGeneration, ReifyError> {
         self.mount_with_policy(target, false).await
     }
     pub async fn mount_with_policy(
         &self,
         target: Target,
         fresh: bool,
-    ) -> Result<MountedApp, ReifyError> {
+    ) -> Result<MountedGeneration, ReifyError> {
         tokio::time::timeout(Duration::from_secs(45), self.mount_inner(target, fresh))
             .await
             .map_err(|_| failure("website compilation timed out"))?
     }
-    async fn mount_inner(&self, target: Target, fresh: bool) -> Result<MountedApp, ReifyError> {
+    async fn mount_inner(
+        &self,
+        target: Target,
+        fresh: bool,
+    ) -> Result<MountedGeneration, ReifyError> {
         let target = Target::from_url(target.url, target.goal)?;
         if !target.url.username().is_empty() || target.url.password().is_some() {
             return Err(failure("URL credentials are not supported"));
@@ -171,19 +175,21 @@ impl State {
         if built.target != requested || !built.valid_for(key) {
             return Err(failure("compiler returned an invalid tool mount"));
         }
-        if fresh && key == domain_key {
-            self.store.invalidate(&document_key).await;
-        }
-        self.store.insert(key, built).await;
-        let app = self
+        let entry = self
             .store
-            .snapshot(&key)
-            .await
-            .ok_or_else(|| failure("compiled credentials are already expired"))?;
-        Ok(MountedApp {
+            .install(
+                key,
+                built,
+                (fresh && key == domain_key).then_some(document_key),
+            )
+            .await?;
+        if entry.app().remaining().is_zero() {
+            return Err(failure("compiled credentials are already expired"));
+        }
+        Ok(MountedGeneration {
             key,
             token: self.tokens.issue(key),
-            app,
+            entry,
             cache_hit: false,
         })
     }
@@ -191,21 +197,40 @@ impl State {
         &self,
         document_key: CacheKey,
         domain_key: CacheKey,
-    ) -> Option<MountedApp> {
-        for key in [document_key, domain_key] {
-            if let Some(app) = self.store.snapshot(&key).await {
-                return Some(MountedApp {
-                    key,
-                    token: self.tokens.issue(key),
-                    app,
-                    cache_hit: true,
-                });
-            }
-        }
-        None
+    ) -> Option<MountedGeneration> {
+        let (key, entry) = self.store.first_fresh([document_key, domain_key]).await?;
+        Some(MountedGeneration {
+            key,
+            token: self.tokens.issue(key),
+            entry,
+            cache_hit: true,
+        })
     }
     pub fn resolve(&self, token: &str) -> Option<CacheKey> {
         self.tokens.resolve(token)
+    }
+}
+
+/// Internal receipt pins definitions and metadata to the selected generation,
+/// even when a concurrent trusted preload or healer replaces the installed row.
+pub(crate) struct MountedGeneration {
+    key: CacheKey,
+    pub token: String,
+    entry: Arc<StoredApp>,
+    cache_hit: bool,
+}
+impl MountedGeneration {
+    pub(crate) fn prepared(&self) -> Result<Option<Arc<PreparedApp>>, ReifyError> {
+        self.entry.prepared()
+    }
+
+    fn into_public(self) -> MountedApp {
+        MountedApp {
+            key: self.key,
+            token: self.token,
+            app: self.entry.app().clone(),
+            cache_hit: self.cache_hit,
+        }
     }
 }
 /// Immutable result of resolving or compiling a mounted application.
@@ -233,7 +258,11 @@ impl ReifyServer {
     }
     /// Construct with an alternate real/fixture application builder.
     pub fn with_builder(builder: Arc<dyn AppBuilder>) -> Self {
-        let store = ServerStore::new();
+        Self::with_builder_and_store(builder, ServerStore::new())
+    }
+    /// Construct with a trusted shared store and its explicit positive limits.
+    /// The store and builder must belong to the same upstream principal.
+    pub fn with_builder_and_store(builder: Arc<dyn AppBuilder>, store: ServerStore) -> Self {
         let healing =
             SelfHealingCoordinator::new(store.clone(), builder.clone(), Duration::from_secs(30));
         Self {
@@ -266,11 +295,17 @@ impl ReifyServer {
     }
     /// Resolve a BLAKE3 cache entry or compile it once, sharing the HTTP handler path.
     pub async fn mount(&self, target: Target) -> Result<MountedApp, ReifyError> {
-        self.state.mount(target).await
+        self.state
+            .mount(target)
+            .await
+            .map(MountedGeneration::into_public)
     }
     /// Bypass cached/profile plans and capture a fresh application generation.
     pub async fn mount_fresh(&self, target: Target) -> Result<MountedApp, ReifyError> {
-        self.state.mount_with_policy(target, true).await
+        self.state
+            .mount_with_policy(target, true)
+            .await
+            .map(MountedGeneration::into_public)
     }
     /// Serve a pre-bound listener and drain requests after an explicit shutdown.
     pub async fn serve_listener<F>(
@@ -305,5 +340,93 @@ impl ReifyServer {
         axum::serve(listener, self.router())
             .await
             .map_err(|_| failure("MCP HTTP server failed"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoBuild;
+    impl AppBuilder for NoBuild {
+        fn build(
+            &self,
+            _target: Target,
+        ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+            Box::pin(async { Err(failure("fixture must use an installed generation")) })
+        }
+    }
+
+    fn fixture() -> CachedApp {
+        let target = Target::new(
+            "https://news.ycombinator.com/",
+            Some("search stories".into()),
+        )
+        .unwrap();
+        prewarmed_app(target).unwrap().unwrap().1
+    }
+
+    #[tokio::test]
+    async fn mount_receipt_pins_metadata_and_definitions_across_replacement_and_invalidation() {
+        let server = ReifyServer::with_builder(Arc::new(NoBuild));
+        let app = fixture();
+        let target = app.target.clone();
+        let key = app.key();
+        server.store().insert(key, app).await.unwrap();
+        let receipt = server.state.mount(target.clone()).await.unwrap();
+        let selected = receipt.prepared().unwrap().unwrap();
+        let mut replacement = (*selected.app).clone();
+        replacement.tools[0].definition.name = "replacement_search".into();
+        replacement.tools[0]
+            .definition
+            .metadata
+            .as_mut()
+            .unwrap()
+            .tags
+            .clear();
+        server.store().insert(key, replacement).await.unwrap();
+        let newer = server.state.mount(target).await.unwrap();
+        let fresh = newer.prepared().unwrap().unwrap();
+        assert!(!Arc::ptr_eq(&selected, &fresh));
+        assert_eq!(fresh.app.tools[0].definition.name, "replacement_search");
+        assert_eq!(receipt.token, newer.token);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(fresh.definitions[0].get()).unwrap()["name"],
+            "replacement_search"
+        );
+        server.store().invalidate(&key).await;
+        assert!(server.store().prepared(&key).await.unwrap().is_none());
+        let pinned = receipt.prepared().unwrap().unwrap();
+        assert!(Arc::ptr_eq(&selected, &pinned));
+        assert_eq!(pinned.app.tools[0].definition.name, "search_stories");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(pinned.definitions[0].get()).unwrap()["name"],
+            "search_stories"
+        );
+        let public = receipt.into_public();
+        assert_eq!(public.key, key);
+        assert!(public.cache_hit);
+        assert!(Arc::ptr_eq(&public.app, &selected.app));
+    }
+
+    #[tokio::test]
+    async fn mount_receipt_preserves_trusted_preload_preparation_errors() {
+        let server = ReifyServer::with_builder(Arc::new(NoBuild));
+        let mut app = fixture();
+        let target = app.target.clone();
+        let key = app.key();
+        app.tools[0].definition.name = "unknown_prewarmed_definition".into();
+        server.store().insert(key, app).await.unwrap();
+        let receipt = server.state.mount(target).await.unwrap();
+        assert!(matches!(
+            receipt.prepared(),
+            Err(ReifyError::SchemaValidationError(_))
+        ));
+        let public = receipt.into_public();
+        assert!(public.cache_hit);
+        assert_eq!(
+            public.app.tools[0].definition.name,
+            "unknown_prewarmed_definition"
+        );
     }
 }

@@ -464,23 +464,25 @@ async fn store_expiry_and_generation_compare_swap() {
     let store = ServerStore::new();
     let target = Target::new("https://example.test", None).unwrap();
     let key = CacheKey::from_target(&target);
-    store.insert(key, fixture(target.clone(), 1)).await;
+    store.insert(key, fixture(target.clone(), 1)).await.unwrap();
     let old = store.snapshot(&key).await.unwrap();
-    store.insert(key, fixture(target.clone(), 2)).await;
+    store.insert(key, fixture(target.clone(), 2)).await.unwrap();
     assert!(
         !store
             .replace_if_current(key, &old, fixture(target.clone(), 3))
             .await
+            .unwrap()
     );
     store.invalidate(&key).await;
     assert!(
         !store
             .replace_if_current(key, &old, fixture(target.clone(), 3))
             .await
+            .unwrap()
     );
     let mut expired = fixture(target, 4);
     expired.ttl = Duration::ZERO;
-    store.insert(key, expired).await;
+    store.insert(key, expired).await.unwrap();
     assert!(store.get(&key).await.is_none());
 }
 #[tokio::test]
@@ -490,7 +492,7 @@ async fn failed_healing_keeps_previous_generation_and_coalesces_events() {
     let store = ServerStore::new();
     let target = Target::new("https://example.test", None).unwrap();
     let key = CacheKey::from_target(&target);
-    store.insert(key, fixture(target, 1)).await;
+    store.insert(key, fixture(target, 1)).await.unwrap();
     let old = store.current(&key).await.unwrap();
     let healing =
         SelfHealingCoordinator::new(store.clone(), builder.clone(), Duration::from_secs(30));
@@ -633,7 +635,7 @@ async fn expired_credentials_never_read_as_fresh() {
     let mut app = fixture(target, 1);
     app.auth.expires_at = Some(chrono::Utc::now() - chrono::Duration::seconds(1));
     let store = ServerStore::new();
-    store.insert(key, app).await;
+    store.insert(key, app).await.unwrap();
     assert!(store.snapshot(&key).await.is_none());
 }
 
@@ -659,7 +661,7 @@ async fn prepared_generation_is_reused_replaced_and_never_retains_arguments() {
     let store = ServerStore::new();
     let target = Target::new("https://example.test", None).unwrap();
     let key = CacheKey::from_target(&target);
-    store.insert(key, fixture(target.clone(), 1)).await;
+    store.insert(key, fixture(target.clone(), 1)).await.unwrap();
     let first = store.prepared(&key).await.unwrap().unwrap();
     let second = store.prepared(&key).await.unwrap().unwrap();
     assert!(Arc::ptr_eq(&first, &second));
@@ -669,7 +671,7 @@ async fn prepared_generation_is_reused_replaced_and_never_retains_arguments() {
     let args = json!({"item_id":"2","q":"two","body":{"enabled":true}});
     let rendered = first.renderer(0).unwrap().render(&args).unwrap();
     assert!(rendered.url.query().unwrap().contains("two"));
-    store.insert(key, fixture(target.clone(), 2)).await;
+    store.insert(key, fixture(target.clone(), 2)).await.unwrap();
     let updated = store.prepared(&key).await.unwrap().unwrap();
     assert!(!Arc::ptr_eq(&first, &updated));
     assert_eq!(first.app.tools[0].definition.name, "items_v1");
@@ -678,6 +680,7 @@ async fn prepared_generation_is_reused_replaced_and_never_retains_arguments() {
         !store
             .replace_if_current(key, &first.app, fixture(target, 3))
             .await
+            .unwrap()
     );
     store.invalidate(&key).await;
     assert!(store.prepared(&key).await.unwrap().is_none());

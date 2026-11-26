@@ -54,7 +54,8 @@ async fn mount(
                 ttl: Duration::from_secs(60),
             },
         )
-        .await;
+        .await
+        .unwrap();
     let mounted = server.mount(target).await.unwrap();
     assert!(mounted.cache_hit);
     (mounted.token, key)
@@ -382,7 +383,8 @@ async fn mutation_prompts_warn_without_exposing_or_executing_upstream_bodies() {
                 ttl: Duration::from_secs(60),
             },
         )
-        .await;
+        .await
+        .unwrap();
     let mounted = server.mount(target).await.unwrap();
     let (_, _, list) = call(&server, "resources/list", json!({}), Some(&mounted.token)).await;
     assert_eq!(list["result"]["resources"], json!([]));
@@ -599,7 +601,7 @@ async fn export_catalogs_follow_replacement_generations_and_current_ttl() {
     let mut replacement = server.store().get(&key).await.unwrap();
     replacement.tools[0].definition.name = "fresh_document".into();
     replacement.created_at = Instant::now() - Duration::from_secs(10);
-    server.store().insert(key, replacement).await;
+    server.store().insert(key, replacement).await.unwrap();
     let current = server.store().prepared(&key).await.unwrap().unwrap();
     assert!(!Arc::ptr_eq(&old, &current));
     assert_eq!(old.app.tools[0].definition.name, "read_document");
@@ -663,7 +665,8 @@ async fn resource_catalog_filters_unsafe_plans_and_preserves_ipv6_authorities() 
                 ttl: Duration::from_secs(60),
             },
         )
-        .await;
+        .await
+        .unwrap();
     let mounted = server.mount(target).await.unwrap();
     assert!(mounted.cache_hit);
     let (_, _, body) = call(&server, "resources/list", json!({}), Some(&mounted.token)).await;

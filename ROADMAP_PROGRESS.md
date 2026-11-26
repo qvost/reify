@@ -89,7 +89,24 @@ change. A separate full-quota fixture completes 50,000 fully parsed warm
 bootstraps, median run mean 22.046 µs, while 32 suspended builds are held. This
 does not claim active browser contention or a physical child-process bound.
 
-Next: bound current store generations/preparation and recovery authority state.
+The fifth additional increment bounds each store to 1,024 installed generations
+and four preparation candidates by default, with explicit positive configuration.
+All trusted preload and recovery writes share fallible admission. Queued/running
+blocking preparation and completed candidates retain their permits through
+publication; live rows are not evicted to admit new keys. Fresh domain installs
+retire document rows atomically, and internal mount receipts retain the exact
+selected generation. Public mount/snapshot signatures stay the same; embedding
+callers must handle the new `Result` returns from `insert` and
+`replace_if_current`. All 289 workspace tests, warning-denied Clippy, 93 targeted
+release tests, the production Fat LTO/panic-abort build and CLI help pass.
+Five comparisons finish two million listings, one million mount cycles and
+100,000 fully parsed warm bootstraps without errors; overlapping timing ranges
+establish no speed change. Five current-only full-store runs complete 50,000
+checked replacements/prepared reads at 1,024 rows, median run mean 56.998 µs.
+These are owner counts and fixture costs, not whole-process byte bounds.
+
+Next: bound active/cooling recovery authority state and include preparation in
+its recovery deadline.
 Parallel QUIC address selection and native duplex H3 uploads remain further
 candidates. Keep each increment separately verified and committed. The
 continuous objective remains active.
