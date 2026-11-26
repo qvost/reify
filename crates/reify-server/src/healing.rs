@@ -1,9 +1,12 @@
 //! Bounded drift worker: queued -> rebuilding -> cooldown; failed builds retain old state.
-use crate::{server::AppBuilder, store::ServerStore};
+use crate::{
+    server::AppBuilder,
+    store::{CachedApp, ServerStore},
+};
 use reify_core::{cache::CacheKey, mcp::ContentBlock};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::{sync::mpsc, task::JoinSet, time::Instant};
@@ -29,6 +32,40 @@ pub enum DriftEvent {
         /// Sanitized diagnostic category.
         reason: String,
     },
+}
+// Queue only routing/evidence. Public diagnostic Strings are not needed by the
+// worker, and a queued observation must not retain obsolete credential graphs.
+struct PendingRecovery {
+    key: CacheKey,
+    expected: Option<Weak<CachedApp>>,
+}
+impl From<DriftEvent> for PendingRecovery {
+    fn from(event: DriftEvent) -> Self {
+        Self {
+            key: event.key(),
+            expected: None,
+        }
+    }
+}
+impl PendingRecovery {
+    fn observed(event: DriftEvent, generation: &Arc<CachedApp>) -> Self {
+        Self {
+            key: event.key(),
+            expected: Some(Arc::downgrade(generation)),
+        }
+    }
+
+    async fn current(&self, store: &ServerStore) -> Option<Arc<CachedApp>> {
+        let expected = match &self.expected {
+            Some(expected) => Some(expected.upgrade()?),
+            None => None,
+        };
+        let current = store.current(&self.key).await?;
+        if expected.is_some_and(|expected| !Arc::ptr_eq(&expected, &current)) {
+            return None;
+        }
+        Some(current)
+    }
 }
 impl DriftEvent {
     /// Target key for deduplication.
@@ -86,8 +123,8 @@ pub struct SelfHealingCoordinator {
     inner: Arc<Coordinator>,
 }
 struct Coordinator {
-    sender: mpsc::Sender<DriftEvent>,
-    receiver: Mutex<Option<mpsc::Receiver<DriftEvent>>>,
+    sender: mpsc::Sender<PendingRecovery>,
+    receiver: Mutex<Option<mpsc::Receiver<PendingRecovery>>>,
     store: ServerStore,
     builder: Arc<dyn AppBuilder>,
     cooldown: Duration,
@@ -108,11 +145,23 @@ impl SelfHealingCoordinator {
             }),
         }
     }
-    /// Queue a drift observation without delaying the failed tool response.
-    /// False means the bounded queue is full/closed; a later invocation may retry.
+    /// Queue manual recovery of the generation current at dequeue. For a failure
+    /// observed against a specific request snapshot, use `submit_observed`.
+    /// False means no runtime or a full/closed queue; a later invocation may retry.
     /// True means queued, not a guaranteed rebuild: active/cooling authorities
     /// and excess authority reservations are coalesced/dropped by the worker.
     pub fn submit(&self, event: DriftEvent) -> bool {
+        self.enqueue(event.into())
+    }
+    /// Queue recovery only if the observed generation is still installed when
+    /// dequeued. Weak evidence does not retain obsolete app/auth graphs. True
+    /// means queued, not guaranteed recovery; stale evidence is discarded before
+    /// authority admission or builder entry. Return policy matches `submit`.
+    pub fn submit_observed(&self, event: DriftEvent, generation: &Arc<CachedApp>) -> bool {
+        self.enqueue(PendingRecovery::observed(event, generation))
+    }
+
+    fn enqueue(&self, pending: PendingRecovery) -> bool {
         if tokio::runtime::Handle::try_current().is_err() {
             return false;
         }
@@ -134,11 +183,11 @@ impl SelfHealingCoordinator {
             ));
             *self.inner.task.lock().expect("coordinator task mutex") = Some(task.abort_handle());
         }
-        self.inner.sender.try_send(event).is_ok()
+        self.inner.sender.try_send(pending).is_ok()
     }
 }
 async fn worker(
-    mut receiver: mpsc::Receiver<DriftEvent>,
+    mut receiver: mpsc::Receiver<PendingRecovery>,
     store: ServerStore,
     builder: Arc<dyn AppBuilder>,
     mut authorities: AuthorityRegistry,
@@ -148,9 +197,9 @@ async fn worker(
     loop {
         tokio::select! {
             event = receiver.recv(), if jobs.len() < 2 => {
-                let Some(event) = event else { break; }; let key = event.key();
+                let Some(event) = event else { break; }; let key = event.key;
                 if identities.values().any(|(active,_)| *active == key) { continue; }
-                let Some(previous) = store.current(&key).await else { continue; };
+                let Some(previous) = event.current(&store).await else { continue; };
                 let domain = authority(&previous.target);
                 if !authorities.reserve(&domain, Instant::now()) { continue; }
                 let builder = builder.clone(); let store = store.clone();

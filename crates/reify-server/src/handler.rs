@@ -129,7 +129,7 @@ impl ToolSseStream {
                 .await
                 .is_some_and(|current| Arc::ptr_eq(&current, &self.cached))
         {
-            self.state.healing.submit(event);
+            self.state.healing.submit_observed(event, &self.cached);
         }
         upstream.result.cache_hint = Some(hint(Duration::ZERO, app_scope(&self.cached)));
         let mut result = upstream
@@ -601,7 +601,7 @@ pub(crate) async fn handle(
                         .await
                         .is_some_and(|current| Arc::ptr_eq(&current, cached))
                 {
-                    state.healing.submit(event);
+                    state.healing.submit_observed(event, cached);
                 }
                 let cache_status = upstream.cache_status.as_str();
                 if upstream.result.cache_hint.is_none() {

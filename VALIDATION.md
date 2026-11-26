@@ -1,3 +1,31 @@
+# Queued observation generation verification (2026-11-27)
+
+`cargo test --workspace`: **311 passed**, no failures, ten opt-in benchmarks
+ignored; all 303 prior tests remain. Workspace Clippy with warnings denied passes.
+Eight added tests cover fixed queue projection/capacity, weak ownership, no-runtime
+submission, manual current-at-dequeue compatibility, stale installed generation
+selection, wrong keys, missing rows, dead evidence, queued replacement and
+invalidate/remount races, and CAS loss after builder admission. Stale observations
+consume no authority reservation, so later manual recovery remains admissible.
+
+Two tests run actual loopback HTTP 401 responses through the Axum MCP router,
+one buffered and one SSE. They inspect the real coordinator queue and establish
+that both reporters carry weak evidence of the exact request generation. A newer
+installed generation defeats that evidence. Virtual-time worker tests use signals
+and no sleeps; queued evidence does not keep obsolete app/auth graphs alive.
+
+`cargo test --release -p reify-server --lib --test server` passes **91 tests**
+with four opt-in benchmarks ignored, covering all new cases plus the 18 existing
+server integration scenarios. The separate production Fat LTO/panic-abort build
+and CLI help pass. Formatting, shell syntax and diff checks pass. A scoped Rust
+AST audit finds zero production unwrap calls and no added production expect calls;
+the existing invariant expects are unchanged.
+
+Five release queue runs complete 500,000 successful rotations at 64-item occupancy
+with five expected setup rejections reported separately. `PERFORMANCE.md` records
+the component scope and exclusions; no full submission latency or speedup is
+inferred. The release test and fixture are in `scripts/verify-roadmap.sh`.
+
 # Recovery authority and deadline verification (2026-11-27)
 
 `cargo test --workspace`: **303 passed**, no failures, nine opt-in benchmarks

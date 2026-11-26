@@ -270,15 +270,22 @@ completion. Build errors, timeout and admission rejection retain the incumbent
 and enter cooldown. Task-ID completion also accounts for panics under an unwinding runtime;
 the production panic-abort build does not promise panic recovery.
 
-Queue submission never waits for a rebuild. False means full/closed queue;
+Queue submission never waits for a rebuild. False means no runtime or a full/closed queue;
 true means queued, not guaranteed rebuilding, since authority admission and
 deduplication happen in the worker. A subsequent failed invocation can retry.
 
-A worker captures the current Arc generation when dequeuing the observation;
-the public queued event contains a key, not an original generation. Replacement
-compares that Arc under the write lock before atomically swapping the entire app,
-including tools and auth. Invalidation or a newer insert therefore wins over a
-late healer. Foreground calls also avoid reporting drift from obsolete snapshots.
+Internal buffered and streaming failures use `submit_observed(event, &generation)`.
+The queue retains only the key and weak evidence of that exact generation, then
+discards stale evidence before authority admission or builder entry. Replacement
+and invalidate/remount races cannot redirect an old failure to a newer app. Weak
+evidence retains no obsolete credential/schema graph, and diagnostic event
+Strings are discarded before queueing. The public `submit(event)` remains manual
+recovery of whichever generation is current at dequeue.
+
+Once admitted, replacement compares the selected Arc under the write lock before
+atomically swapping the entire app, including tools and auth. Invalidation or a
+newer insert therefore wins over a late healer. Foreground calls also avoid
+reporting drift from obsolete snapshots before queueing.
 A successful swap can change tool names/signatures; agents should relist tools
 after failures. Anonymous Chromium re-probing cannot manufacture interactive login
 credentials, so auth healing may fail while retaining the previous generation.

@@ -4,6 +4,8 @@ use reify_core::{ReifyError, domain::Target};
 use std::{future::Future, num::NonZeroUsize, pin::Pin, task::Poll};
 use tokio::sync::oneshot;
 
+mod observations;
+
 enum Outcome {
     Success(Box<CachedApp>),
     Failure,
@@ -64,8 +66,8 @@ fn app(target: Target) -> CachedApp {
     app.target = target;
     app
 }
-fn drift(key: CacheKey) -> DriftEvent {
-    DriftEvent::AuthDrift { key, status: 401 }
+fn drift(key: CacheKey) -> PendingRecovery {
+    DriftEvent::AuthDrift { key, status: 401 }.into()
 }
 async fn start(receiver: &mut mpsc::UnboundedReceiver<Started>) -> Started {
     tokio::time::timeout(Duration::from_secs(1), receiver.recv())

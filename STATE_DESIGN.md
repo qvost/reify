@@ -171,10 +171,29 @@ and verify incumbent generations again after the detached workers drain. Panic
 identity tests use unwinding; production's panic-abort setting is not panic
 recovery. Synchronous non-yielding custom code cannot be preempted by Tokio.
 
-Queued events still carry keys; the worker captures its expected generation at
-dequeue. Fencing an observation to the original failed generation remains a
-separate next improvement. Authority entries and queue/job counts do not bound
-arbitrary public event payload bytes or whole-process memory.
+## Implemented shape: observation generation evidence
+
+Both internal drift reporters, buffered WireRpc completion and SSE completion,
+call `submit_observed(event, &generation)`. The private queue stores only a key
+and optional weak generation evidence. A delayed observation must upgrade and
+pointer-match the installed generation before authority admission or builder
+entry. Replacing a generation, or invalidating and remounting the same key,
+therefore discards old evidence without spending an authority reservation.
+Both later preparation/publication pointer checks still apply once admitted.
+An expired but still-installed observed generation remains eligible for recovery.
+
+Weak queue evidence retains the Arc control block, not the obsolete app's
+credential/schema graph. Public event status/reason payloads are discarded during
+projection because the worker does not use them. This bounds the retained record
+shape in the 64-item queue; it does not bound caller inputs or process memory.
+`submit_observed(true)` means queued, not admitted or guaranteed to rebuild.
+
+The public `submit(event)` remains explicit manual recovery: its record has no
+generation evidence and selects the current generation at dequeue. Existing enum
+constructors, detection and manual submission are compatible. Both methods use
+the same lazy startup and nonblocking queue path; no runtime, a closed queue or
+a full queue returns false. Real loopback HTTP tests exercise both internal
+reporters and verify the exact queued generation, in addition to worker race tests.
 
 ## Synthesis decision
 
@@ -212,8 +231,9 @@ lookup/invalidation rather than only the codec.
 
 These are planned work, not guarantees of the completed increments:
 
-1. Fence queued recovery observations to the failed generation, rather than
-   choosing whichever generation is current at dequeue.
+1. Reject expired compilation candidates before publication, including expiry
+   during preparation or writer contention, without retiring a usable incumbent.
+   Trusted stale preloads need their existing explicit behavior.
 
 Chosen count defaults will be explicit initial policy, not measured production
 SLAs. Caller-held Arcs/clones, arbitrary payload sizes, custom detached builder

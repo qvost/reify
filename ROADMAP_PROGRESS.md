@@ -117,8 +117,16 @@ pass. Five model-clock bookkeeping runs complete 500,000 checked cycles at
 256-row occupancy, median run mean 1.647 µs; this is not recovery throughput or
 browser latency.
 
-Next: fence queued recovery observations to their original failed generation;
-the current public event captures expected generation at dequeue.
+The seventh additional increment fences internal queued recovery observations to
+the exact failed generation using weak evidence. Replacement and invalidate/remount
+races discard stale observations before authority admission, while public manual
+submission retains current-at-dequeue behavior. The 64-item queue stores fixed
+routing/evidence records and drops unused diagnostic Strings. Eight new tests
+bring the workspace total to 311, including actual buffered/SSE HTTP failures,
+weak ownership, stale recovery and both queue/publication races.
+
+Next: prevent expired compilation candidates from replacing usable generations,
+including expiry during preparation and writer contention.
 Parallel QUIC address selection and native duplex H3 uploads remain further
 candidates. Keep each increment separately verified and committed. The
 continuous objective remains active.

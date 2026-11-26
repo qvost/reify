@@ -186,7 +186,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-All 303 workspace tests pass in the recorded validation environment, including
+All 311 workspace tests pass in the recorded validation environment, including
 local HTTP, TLS and QUIC fixtures. Six release benchmarks are opt-in;
 see [VALIDATION.md](VALIDATION.md).
 The performance audit and scoped release measurements are in

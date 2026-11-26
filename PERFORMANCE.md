@@ -1,5 +1,51 @@
 # Performance audit
 
+## Generation-fenced observation queue (2026-11-27)
+
+Internal failure observations now retain a key and weak generation evidence,
+discarding unused diagnostic Strings before queueing. A queued record occupies
+40 bytes on this x86-64 build; this is a host layout measurement, not an ABI,
+channel-allocation size or whole-process byte guarantee. Weak references retain
+control blocks but do not keep obsolete app/auth graphs alive.
+
+Five current-only Fat LTO release runs of
+`healing::tests::observations::benchmark_observation_queue_rotation` measure:
+
+| Run | Full-queue rotation mean, ns |
+| --- | ---: |
+| 1 | 131 |
+| 2 | 132 |
+| 3 | 153 |
+| 4 | 136 |
+| 5 | 132 |
+| Median | 132 |
+| Range | 131–153 |
+
+Each child rotates 100,000 records through an actual Tokio mpsc queue at 64-item
+occupancy. The timed loop pops and checks the key/weak identity, constructs and
+black-boxes a public schema-drift event, projects it, enqueues its replacement,
+and checks the queue remains full. All **500,000** rotations succeed with zero
+errors. **Five expected full-queue setup rejections** are separate. Event internals
+can still be optimized; no allocation count is inferred from the source or timing.
+
+This is component bookkeeping, excluding coordinator startup/locks, store lookup,
+authority admission, worker scheduling, probing, synthesis, browser and network
+I/O. It establishes neither full submission latency nor a before/after speedup.
+The correctness suite separately exercises both real buffered/SSE HTTP failure
+reporters, replacement/invalidation races and publication CAS.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, `powersave` governor, load
+1.24/1.53/1.44 before and after. Linking finished before timing. Child CPU/wall
+ratios are 0.974–0.985; these short runs include child startup in the external
+ratio, while the reported means time only the loop. No profiler was used.
+Release tests use Fat LTO/one codegen unit with unwinding; the separate production
+panic-abort build passes. Raw runs, hashes, environment and pre-measurement claim
+are retained for this session in `/tmp/reify-observation-runs`. Reproduce:
+
+```sh
+cargo test --release -p reify-server --lib healing::tests::observations::benchmark_observation_queue_rotation -- --ignored --exact --nocapture
+```
+
 ## Bounded recovery authority bookkeeping (2026-11-27)
 
 Recovery now retains at most **256 active/cooling authorities**, in addition to
