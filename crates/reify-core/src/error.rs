@@ -19,6 +19,9 @@ pub enum ReifyError {
     /// A tool input schema is invalid.
     #[error("schema validation failed: {0}")]
     SchemaValidationError(String),
+    /// Local admission rejected an operation before upstream dispatch.
+    #[error("capacity exceeded: {0}")]
+    CapacityExceeded(&'static str),
     /// An upstream operation failed.
     #[error("execution failed: {0}")]
     ExecutionError(String),

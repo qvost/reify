@@ -731,7 +731,10 @@ async fn bounded_origin_and_exchange_state_rejects_pinned_exhaustion() {
         );
     }
     let next = url::Url::parse("https://other.test/").unwrap();
-    assert!(client.origin(&next).is_err());
+    assert!(matches!(
+        client.origin(&next),
+        Err(ReifyError::CapacityExceeded("HTTP origin registry"))
+    ));
     drop(pinned);
     assert!(client.origin(&next).is_ok());
     assert_eq!(client.0.origins.lock().unwrap().len(), MAX_ORIGINS);
@@ -743,18 +746,16 @@ async fn bounded_origin_and_exchange_state_rejects_pinned_exhaustion() {
         .await
         .unwrap();
     let request = client.get("https://example.test/").build().unwrap();
-    assert!(
+    assert!(matches!(
         client
             .execute(
                 request,
                 Instant::now() + Duration::from_secs(1),
                 EarlyDataPolicy::Disabled
             )
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("capacity")
-    );
+            .await,
+        Err(ReifyError::CapacityExceeded("HTTP exchange limit"))
+    ));
 }
 
 #[tokio::test]
@@ -892,18 +893,16 @@ async fn expiry_clear_and_stream_limits_are_origin_scoped() {
         .await
         .unwrap();
     let request = peer.client.get(peer.url.clone()).build().unwrap();
-    assert!(
+    assert!(matches!(
         peer.client
             .execute(
                 request,
                 Instant::now() + Duration::from_secs(1),
                 EarlyDataPolicy::Disabled
             )
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("stream capacity")
-    );
+            .await,
+        Err(ReifyError::CapacityExceeded("HTTP origin stream limit"))
+    ));
 }
 
 #[tokio::test]

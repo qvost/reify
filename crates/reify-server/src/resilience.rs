@@ -331,6 +331,12 @@ impl Resilience {
                     .await
                 {
                     Ok(Ok(response)) => response,
+                    Ok(Err(error @ ReifyError::CapacityExceeded(_))) => {
+                        // Local rejection says nothing about upstream health.
+                        // Drop still releases an abandoned recovery probe.
+                        drop(attempt);
+                        return Err(error);
+                    }
                     _ => {
                         attempt.finish(Outcome::Failed {
                             overloaded: false,
@@ -627,6 +633,115 @@ mod tests {
             }
         }
         assert!(values.len() > 100);
+    }
+    #[tokio::test]
+    async fn local_stream_saturation_does_not_open_a_healthy_upstream_circuit() {
+        use axum::response::IntoResponse;
+        use futures_util::StreamExt;
+        use std::sync::atomic::AtomicUsize;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let held_calls = Arc::clone(&calls);
+        let healthy_calls = Arc::clone(&calls);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                axum::Router::new()
+                    .route(
+                        "/hold",
+                        axum::routing::get(move || {
+                            held_calls.fetch_add(1, Ordering::SeqCst);
+                            async {
+                                let chunks = futures_util::stream::once(async {
+                                    Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"partial"))
+                                })
+                                .chain(futures_util::stream::pending());
+                                axum::body::Body::from_stream(chunks).into_response()
+                            }
+                        }),
+                    )
+                    .route(
+                        "/",
+                        axum::routing::get(move || {
+                            healthy_calls.fetch_add(1, Ordering::SeqCst);
+                            async { "ok" }
+                        }),
+                    ),
+            )
+            .await
+            .unwrap();
+        });
+        let client = reify_transport::Client::builder().build().unwrap();
+        let mut held = Vec::new();
+        // Real pending response bodies retain all 32 per-origin stream leases.
+        for _ in 0..32 {
+            held.push(
+                client
+                    .execute(
+                        client.get(format!("{url}hold")).build().unwrap(),
+                        Instant::now() + REQUEST_BUDGET,
+                        reify_transport::EarlyDataPolicy::Disabled,
+                    )
+                    .await
+                    .unwrap(),
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 32);
+        let resilience = Resilience::new();
+        let origin = resilience.origin(&url.parse().unwrap()).unwrap();
+        for _ in 0..FAILURE_THRESHOLD {
+            let result = resilience
+                .execute(
+                    &client,
+                    client.get(&url).build().unwrap(),
+                    reify_transport::EarlyDataPolicy::Disabled,
+                )
+                .await;
+            assert!(matches!(result, Err(ReifyError::CapacityExceeded(_))));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 32);
+        {
+            let state = origin.state.lock().unwrap();
+            assert_eq!(
+                state.failures, 0,
+                "local rejection is not upstream evidence"
+            );
+            assert!(!state.circuit_is_open());
+        }
+        // Rejection must not erase genuine earlier failures either.
+        origin.state.lock().unwrap().failures = FAILURE_THRESHOLD - 1;
+        assert!(matches!(
+            resilience
+                .execute(
+                    &client,
+                    client.get(&url).build().unwrap(),
+                    reify_transport::EarlyDataPolicy::Disabled,
+                )
+                .await,
+            Err(ReifyError::CapacityExceeded(_))
+        ));
+        assert_eq!(origin.state.lock().unwrap().failures, FAILURE_THRESHOLD - 1);
+        drop(held.pop());
+        let (response, completion) = resilience
+            .execute(
+                &client,
+                client.get(&url).build().unwrap(),
+                reify_transport::EarlyDataPolicy::Disabled,
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.text().await.unwrap(), "ok");
+        completion.success();
+        assert_eq!(calls.load(Ordering::SeqCst), 33);
+        {
+            let state = origin.state.lock().unwrap();
+            assert_eq!(state.failures, 0);
+            assert!(!state.circuit_is_open());
+        }
+        drop(held);
+        task.abort();
     }
     #[tokio::test]
     async fn response_body_uses_the_original_deadline_after_retry_backoff() {

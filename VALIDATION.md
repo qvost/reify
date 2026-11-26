@@ -1,3 +1,20 @@
+# Local capacity error boundary (2026-11-26)
+
+`cargo test --workspace`: **244 passed**, no failures; warning-denied workspace
+Clippy passes. One additional real HTTP regression holds all 32 per-origin stream
+leases with pending response bodies. Before the fix, five rejected local calls
+incremented the upstream failure count to five. Typed capacity rejection now
+leaves the normal circuit and any genuine prior failures unchanged, sends no
+extra upstream requests, and allows a successful call immediately after one
+response is dropped. A completed healthy response still resets prior failures.
+The saturation regression also passes with the Fat LTO release test binary.
+Existing transport tests now assert the typed variant for origin, global, and
+stream capacity. Dropping an abandoned half-open probe retains its conservative
+reopen behavior; network failures still count as upstream evidence.
+
+The Feature 6 production `cargo build --workspace --release` also passed with
+Fat LTO and `panic = "abort"`; the resulting `reify --help` executes successfully.
+
 # Native HTTP transport verification (2026-11-26)
 
 `cargo test --workspace`: **243 passed**, no failures. Workspace Clippy with

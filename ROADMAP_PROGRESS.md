@@ -27,7 +27,7 @@ Date: 2026-11-26. Work remains active under the continuous evolution objective.
   jittered safe-request retries, Retry-After, body-completion outcomes, cancellation
   recovery, mutation cache fencing, and a shared execution deadline. 218 workspace
   tests pass; Clippy passes.
-- Feature 6: shared bounded HTTP transport for tool calls, SSR pages, and
+- Feature 6, `ebf32ba`: shared bounded HTTP transport for tool calls, SSR pages, and
   presentation scripts. Certificate-validated HTTP/2 multiplexing and same-port
   Alt-Svc HTTP/3 reuse, native Quinn early requests, single-use origin/settings
   scoped tickets, streamed cancellation, and original deadlines. A held-packet
@@ -47,10 +47,15 @@ scope/results are documented in `PERFORMANCE.md`; tests are recorded in
 
 ## Continuing improvements
 
-The six roadmap features are implemented. Next, distinguish local transport
-capacity rejection from an upstream failure: five rejected local admissions must
-not open a healthy origin's circuit. Add a typed `ReifyError` boundary and prove
-recovery against real pending-body saturation before its own commit.
+The six roadmap features are implemented. The first additional correctness
+increment introduces typed local transport capacity errors. A real pending-body
+saturation fixture reproduced five false upstream failures before the change;
+local rejection now preserves normal circuit state and prior failure history,
+and freeing one stream allows immediate recovery. The existing abandoned
+half-open probe policy remains conservative. All 244 workspace tests and
+warning-denied Clippy pass. The new regression also passes under Fat LTO; both
+resilience release benchmarks complete with zero errors. The real HTTP fixture
+still observes 100 upstream calls in 9,003 ms at 10/s with burst 10.
 
 Further candidates include bounded parallel QUIC address selection, native duplex
 H3 uploads, and prepared borrowed resource/prompt list serialization. Select each

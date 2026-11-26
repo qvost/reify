@@ -240,7 +240,7 @@ impl Client {
             if let Some(oldest) = oldest {
                 origins.remove(&oldest);
             } else {
-                return Err(failure("HTTP origin capacity exhausted"));
+                return Err(ReifyError::CapacityExceeded("HTTP origin registry"));
             }
         }
         let origin = Arc::new(Origin {
@@ -282,13 +282,13 @@ impl Client {
             .active
             .clone()
             .try_acquire_owned()
-            .map_err(|_| failure("HTTP exchange capacity exhausted"))?;
+            .map_err(|_| ReifyError::CapacityExceeded("HTTP exchange limit"))?;
         let origin = self.origin(request.url())?;
         let stream = origin
             .streams
             .clone()
             .try_acquire_owned()
-            .map_err(|_| failure("HTTP origin stream capacity exhausted"))?;
+            .map_err(|_| ReifyError::CapacityExceeded("HTTP origin stream limit"))?;
         let lease = Lease {
             _origin: origin.clone(),
             _global: global,

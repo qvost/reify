@@ -50,6 +50,20 @@ in **9,003 ms**, P50 **99,606 µs**, P95 **100,678 µs**, at 10/s with burst 10.
 These are single-run checkpoints with the individual scopes described below,
 not comparisons or new service-level guarantees.
 
+## Local capacity boundary checkpoint (2026-11-26)
+
+After distinguishing local capacity rejection from upstream failure, both
+resilience release fixtures pass: **206 ns mean** for 100,000 synthetic healthy
+admissions, and **100 real upstream calls**, zero errors, **9,003 ms** elapsed,
+P50 **99,658 µs**, P95 **100,646 µs** at 10/s with burst 10. Their scopes remain
+the ones below; neither fixture measures capacity-rejection latency. The actual
+pending-body saturation regression passes in debug and Fat LTO release and
+supplies the correctness evidence for this change.
+
+These are single-run checkpoints, not a speedup comparison. Linux x86-64,
+Rust 1.99.1, 16 exposed CPUs; the observed governor was `powersave` and load
+average 1.84/2.27/1.99 while the HTTP fixture was linking.
+
 ## Upstream resilience (2026-11-26)
 
 Feature 5, Linux x86-64, Rust/Cargo 1.99.1, Fat LTO release, 16 exposed CPUs;
