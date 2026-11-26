@@ -15,6 +15,8 @@ cargo test -p reify-server --lib --release healing::tests::observations::benchma
 cargo test -p reify-server --release --test mount_identity
 cargo test -p reify-server --release --test compilation_admission
 cargo test -p reify-server --release --test store_capacity
+cargo test -p reify-server --release --test publication_freshness
+cargo test -p reify-server --release --test publication_freshness benchmark_expired_mount_rejection -- --ignored --exact --nocapture
 cargo test -p reify-server --release --test store_capacity benchmark_full_store_replacement -- --ignored --exact --nocapture
 cargo test -p reify-server --release --test compilation_admission benchmark_warm_bootstrap_under_cold_saturation -- --ignored --exact --nocapture
 cargo run --release -p reify-server --example mount_churn -- 100000

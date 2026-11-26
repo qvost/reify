@@ -4,6 +4,7 @@ use reify_core::{ReifyError, domain::Target};
 use std::{future::Future, num::NonZeroUsize, pin::Pin, task::Poll};
 use tokio::sync::oneshot;
 
+mod freshness;
 mod observations;
 
 enum Outcome {

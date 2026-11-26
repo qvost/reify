@@ -183,9 +183,6 @@ impl State {
                 (fresh && key == domain_key).then_some(document_key),
             )
             .await?;
-        if entry.app().remaining().is_zero() {
-            return Err(failure("compiled credentials are already expired"));
-        }
         Ok(MountedGeneration {
             key,
             token: self.tokens.issue(key),

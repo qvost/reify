@@ -65,6 +65,13 @@ impl CachedApp {
             ttl.min((expiry - chrono::Utc::now()).to_std().unwrap_or_default())
         })
     }
+
+    fn ensure_fresh(&self) -> Result<(), ReifyError> {
+        if self.remaining().is_zero() {
+            return Err(crate::failure("compiled application is already expired"));
+        }
+        Ok(())
+    }
 }
 /// Generation-bound runtime data. Validators and wire definitions are prepared
 /// once outside the map lock; no process-wide cache can retain old credentials.
@@ -244,6 +251,16 @@ struct PreparedCandidate {
     _permit: OwnedSemaphorePermit,
 }
 
+// Trusted imports may intentionally be stale. Compiler output must still be
+// fresh at commit; only compilation can retire a superseded document, and only
+// recovery can condition its write on an expected generation.
+#[derive(Clone, Copy)]
+enum Publication<'a> {
+    TrustedPreload,
+    Compilation { superseded: Option<CacheKey> },
+    Recovery { expected: &'a Arc<CachedApp> },
+}
+
 struct StoreInner {
     entries: RwLock<HashMap<CacheKey, Arc<StoredApp>>>,
     capacity: usize,
@@ -328,7 +345,10 @@ impl ServerStore {
     /// Ordinary definition-validation errors remain installed and are returned
     /// by `prepared`, as for earlier trusted preloads.
     pub async fn insert(&self, key: CacheKey, app: CachedApp) -> Result<(), ReifyError> {
-        self.install(key, app, None).await.map(|_| ())
+        let candidate = self.prepare(app).await?;
+        self.publish(key, &candidate, Publication::TrustedPreload)
+            .await
+            .map(|_| ())
     }
 
     pub(crate) async fn first_fresh(
@@ -352,8 +372,10 @@ impl ServerStore {
         app: CachedApp,
         superseded: Option<CacheKey>,
     ) -> Result<Arc<StoredApp>, ReifyError> {
+        app.ensure_fresh()?;
         let candidate = self.prepare(app).await?;
-        self.publish(key, &candidate, superseded, None).await?;
+        self.publish(key, &candidate, Publication::Compilation { superseded })
+            .await?;
         Ok(candidate.entry.clone())
     }
 
@@ -388,9 +410,13 @@ impl ServerStore {
         &self,
         key: CacheKey,
         candidate: &PreparedCandidate,
-        superseded: Option<CacheKey>,
-        expected: Option<&Arc<CachedApp>>,
+        publication: Publication<'_>,
     ) -> Result<bool, ReifyError> {
+        let (superseded, expected) = match publication {
+            Publication::TrustedPreload => (None, None),
+            Publication::Compilation { superseded } => (superseded, None),
+            Publication::Recovery { expected } => (None, Some(expected)),
+        };
         // Keep a reference to retired generations until after unlocking: dropping
         // their validator/schema graphs can otherwise stall every cache reader.
         let mut retired = Vec::new();
@@ -420,6 +446,12 @@ impl ServerStore {
                 "application generation residency",
             ));
         }
+        // Preparation and writer contention may outlive a previously valid
+        // result. Check immediately before retiring/replacing target rows; a
+        // finite-lived app can naturally expire again after this commit.
+        if !matches!(publication, Publication::TrustedPreload) {
+            candidate.entry.app.ensure_fresh()?;
+        }
         if let Some(key) = superseded
             && let Some(entry) = entries.remove(&key)
         {
@@ -438,8 +470,9 @@ impl ServerStore {
         drop(previous);
     }
     /// Replace only the expected installed generation; newer writes win. Obsolete
-    /// writes return `Ok(false)`; capacity/worker failure returns `Err` without
-    /// replacing the incumbent. Stale installed generations remain recoverable.
+    /// writes return `Ok(false)`; capacity/worker failure or an expired result
+    /// returns `Err` without replacing the incumbent. The result must be fresh
+    /// at publication; a stale expected generation remains recoverable.
     pub async fn replace_if_current(
         &self,
         key: CacheKey,
@@ -453,8 +486,10 @@ impl ServerStore {
         {
             return Ok(false);
         }
+        app.ensure_fresh()?;
         let candidate = self.prepare(app).await?;
-        self.publish(key, &candidate, None, Some(expected)).await
+        self.publish(key, &candidate, Publication::Recovery { expected })
+            .await
     }
 }
 

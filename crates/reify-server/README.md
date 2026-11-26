@@ -127,7 +127,15 @@ These defaults bound counts, not schema/auth bytes or caller-retained snapshots.
 
 Freshness uses monotonic `created_at` and `ttl`, capped by any known credential
 expiry. Stale snapshots are not served. New inserts prune unrelated expired
-entries. Per-key weakly held async mutexes merge concurrent bootstrap misses;
+entries. Compiler and recovery results must be fresh both before preparation and
+at publication under the writer, before replacing the incumbent or retiring its
+document. Expired results return an error and preserve usable target generations.
+Public trusted `insert` still accepts intentionally stale input; a stale expected
+generation can be recovered with a fresh result. An obsolete recovery remains
+`Ok(false)` before result validation/admission. A finite-lived app may naturally
+expire after a successful commit.
+
+Per-key weakly held async mutexes merge concurrent bootstrap misses;
 waiters check the cache again after acquiring their target's gate. At most 32
 cold/fresh mount futures, including gate/build waiters, are admitted per server.
 Capacity is claimed before gate creation, so gate retention is bounded too.

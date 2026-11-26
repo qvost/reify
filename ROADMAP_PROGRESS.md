@@ -125,8 +125,16 @@ routing/evidence records and drops unused diagnostic Strings. Eight new tests
 bring the workspace total to 311, including actual buffered/SSE HTTP failures,
 weak ownership, stale recovery and both queue/publication races.
 
-Next: prevent expired compilation candidates from replacing usable generations,
-including expiry during preparation and writer contention.
+The eighth additional increment validates compiler-result freshness before
+preparation and again under the store writer before publication. Expired cold
+results cannot leave rows installed; expired fresh results cannot replace usable
+incumbents or retire their documents. A private publication policy preserves
+trusted stale preloads and obsolete-CAS precedence. Nine new tests bring the
+workspace total to 320, including held-writer checks, all expiry forms, actual
+MCP error handling and successful later recovery.
+
+Next: extend resource admission through physical Chromium reaping, rather than
+only the logical lifetime of a canceled probe future.
 Parallel QUIC address selection and native duplex H3 uploads remain further
 candidates. Keep each increment separately verified and committed. The
 continuous objective remains active.

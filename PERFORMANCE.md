@@ -1,5 +1,52 @@
 # Performance audit
 
+## Expired compilation rejection with a live incumbent (2026-11-27)
+
+Compiler output is checked before preparation and again under the publication
+writer. Trusted stale preloads retain their separate behavior. Five current-only
+Fat LTO release runs of `publication_freshness::benchmark_expired_mount_rejection`
+measure complete library `mount_fresh` rejections with a fixture builder:
+
+| Run | Expected expiry rejection mean, ns |
+| --- | ---: |
+| 1 | 8,819 |
+| 2 | 8,801 |
+| 3 | 8,952 |
+| 4 | 8,726 |
+| 5 | 8,887 |
+| Median | 8,819 |
+| Range | 8,726–8,952 |
+
+Each child successfully mounts one live profile, then makes 10,000 timed fresh
+requests whose builder returns TTL=0. Every attempt must return the exact expiry
+error and preserve the incumbent Arc. After timing, a valid fresh request must
+replace it with a new Arc and the same token. Residency/preparation limits are
+both one. Across five runs there are **50,000 expected expiry rejections**, zero
+unexpected outcomes, and **ten successful setup/postcheck control mounts**.
+There are no successful timed mounts in this fixture.
+
+Timing includes target cloning/normalization, key derivation, gate/admission and
+timeout ownership, profile plan construction, compiler-result validation,
+expiry rejection, current-generation lookup and assertions. It excludes actual
+probing, synthesis, preparation, browsers, network, MCP HTTP/JSON and the valid
+control mounts. This measures a rejection path, not successful-request latency,
+cache lookup, real website compilation or a before/after speedup. The earlier
+behavior was semantically wrong, so it is not used as a performance baseline.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, `powersave` governor, load
+1.35/2.00/1.79 before and after. Compilation and all other checks finished before
+timing. Child CPU/wall ratios are 0.9917–0.9926, including startup in that external
+ratio; the reported means time only the rejection loop. No profiler was used,
+and no allocation count is inferred. Tests use Fat LTO/one codegen unit with
+unwinding; the separate production panic-abort build passes.
+
+Raw runs, hashes, environment and pre-measurement claim are retained for this
+session in `/tmp/reify-fresh-publication-runs`. Reproduce:
+
+```sh
+cargo test --release -p reify-server --test publication_freshness benchmark_expired_mount_rejection -- --ignored --exact --nocapture
+```
+
 ## Generation-fenced observation queue (2026-11-27)
 
 Internal failure observations now retain a key and weak generation evidence,

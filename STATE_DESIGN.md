@@ -195,6 +195,32 @@ the same lazy startup and nonblocking queue path; no runtime, a closed queue or
 a full queue returns false. Real loopback HTTP tests exercise both internal
 reporters and verify the exact queued generation, in addition to worker race tests.
 
+## Implemented shape: fresh compiler publication
+
+Private `Publication` distinguishes trusted preload, compilation with optional
+document retirement, and recovery with an expected generation. Callers cannot
+combine retirement and recovery fencing through independent optional arguments.
+Public `insert` deliberately accepts trusted stale input, while compilation and
+recovery reject an already-expired result before preparation. An obsolete
+recovery still returns `Ok(false)` before result validation or admission.
+
+Strict publication rechecks the candidate's current TTL/credential lifetime
+under the writer immediately before replacing its target or retiring its exact
+document. Preparation and writer contention cannot bypass that check. Rejection
+preserves live incumbent/document generations; unrelated expired-row reclamation
+retains its existing behavior. A stale expected app can be recovered with a fresh
+result. The old mount error check after publication is removed: validity is
+decided before commit, with no rollback that could overwrite a newer generation.
+A finite-lived result can naturally expire after successful publication.
+
+Regression tests first reproduced expired cold rows being installed and expired
+fresh results replacing usable incumbents. The completed tests cover TTL=0,
+elapsed monotonic TTL, past/boundary credential expiry, held-writer publication,
+CAS precedence, trusted stale imports, worker retry after cooldown and sanitized
+MCP errors. Late-expired prepared candidates are constructed explicitly at the
+publication boundary; virtual Tokio time is not treated as a clock for
+`std::Instant` or UTC credential expiry.
+
 ## Synthesis decision
 
 Two complete design passes compared a finite retained UUID directory with
@@ -231,9 +257,9 @@ lookup/invalidation rather than only the codec.
 
 These are planned work, not guarantees of the completed increments:
 
-1. Reject expired compilation candidates before publication, including expiry
-   during preparation or writer contention, without retiring a usable incumbent.
-   Trusted stale preloads need their existing explicit behavior.
+1. Extend resource ownership through physical Chromium reaping. Logical build
+   limits currently release on canceled probe futures before their independent
+   process-group reapers finish; this remaining gap is documented, not bounded.
 
 Chosen count defaults will be explicit initial policy, not measured production
 SLAs. Caller-held Arcs/clones, arbitrary payload sizes, custom detached builder

@@ -1,3 +1,38 @@
+# Fresh compiler publication verification (2026-11-27)
+
+`cargo test --workspace`: **320 passed**, no failures, eleven opt-in benchmarks
+ignored; all 311 prior tests remain. Workspace Clippy with warnings denied passes.
+Nine added tests cover zero/elapsed TTL, past/boundary credential expiry, repeated
+cold/fresh rejection with reusable admission, wire/document incumbent retention,
+obsolete-CAS precedence before validation/admission and again after preparation,
+trusted stale preloads, stale expected generations, and successful later recovery.
+
+The two initial integration tests first fail on the prior implementation: expired
+cold output leaves an installed row, and expired fresh output replaces the
+incumbent. They pass after moving freshness decisions before commit. The actual
+MCP bootstrap route returns sanitized errors for every expiry mode and retains
+the exact prepared generation. Signal-driven recovery tests reject stale output,
+retain the expected app through cooldown, then successfully install fresh output.
+
+Store tests construct explicit late-expired prepared candidates and hold the real
+writer lock. Publication waits for that lock, then rejects before touching live
+target rows. Those tests model a missed preparation deadline without pretending
+Tokio virtual time advances monotonic app or UTC credential clocks. Unrelated
+expired-row cleanup remains the existing store policy, and a finite-lived app may
+naturally expire after successful publication. No rollback is used.
+
+Targeted Fat LTO release tests pass **100 cases**: server units plus server and
+publication-freshness integration suites, with five opt-in benchmarks ignored.
+The separate production Fat LTO/panic-abort build and CLI help pass. Formatting,
+shell syntax and diff checks pass; no production unwrap/expect calls were added.
+`scripts/verify-roadmap.sh` includes the release suite and rejection benchmark.
+
+Five release runs exercise 50,000 expected expired-result rejections with no
+unexpected outcomes. Ten successful setup/postcheck controls establish live
+mounting and replacement remain usable with one residency/preparation slot.
+`PERFORMANCE.md` reports the full library rejection scope and its exclusions;
+neither successful-request latency nor a speedup is claimed.
+
 # Queued observation generation verification (2026-11-27)
 
 `cargo test --workspace`: **311 passed**, no failures, ten opt-in benchmarks

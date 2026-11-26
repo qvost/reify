@@ -1,5 +1,7 @@
 use super::*;
 
+mod freshness;
+
 fn profile(index: usize) -> CachedApp {
     let target = Target::new(
         "https://news.ycombinator.com/",
@@ -212,12 +214,22 @@ async fn late_prepared_cas_cannot_overwrite_a_newer_or_invalidated_generation() 
     let late = store.prepare(app.clone()).await.unwrap();
     store.insert(key, app.clone()).await.unwrap();
     let newer = store.current(&key).await.unwrap();
-    assert!(!store.publish(key, &late, None, Some(&old)).await.unwrap());
+    assert!(
+        !store
+            .publish(key, &late, Publication::Recovery { expected: &old })
+            .await
+            .unwrap()
+    );
     drop(late);
     assert!(Arc::ptr_eq(&newer, &store.current(&key).await.unwrap()));
     let late = store.prepare(app).await.unwrap();
     store.invalidate(&key).await;
-    assert!(!store.publish(key, &late, None, Some(&newer)).await.unwrap());
+    assert!(
+        !store
+            .publish(key, &late, Publication::Recovery { expected: &newer })
+            .await
+            .unwrap()
+    );
     drop(late);
     assert!(store.current(&key).await.is_none());
     assert_eq!(store.inner.preparation.available_permits(), 2);
