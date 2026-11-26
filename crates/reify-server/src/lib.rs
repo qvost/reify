@@ -6,6 +6,7 @@ pub mod handler;
 pub mod healing;
 mod parameter_headers;
 pub mod proxy;
+mod resilience;
 mod response_cache;
 pub mod server;
 pub mod store;

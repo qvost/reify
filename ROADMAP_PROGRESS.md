@@ -18,10 +18,15 @@ Date: 2026-11-26. Work remains active under the continuous evolution objective.
 - Feature 3, `13b1b2d`: bounded same-origin document crawl (four Tokio workers, depth two,
   eight additional pages, 1.5-second ceiling), dedicated document readers, and
   server/CLI/watch integration. 186 workspace tests pass; Clippy passes.
-- Feature 4: mount-scoped MCP 2026-07-28 resources and prompts, typed portable
+- Feature 4, `b2bc02e`: mount-scoped MCP 2026-07-28 resources and prompts, typed portable
   models, content/link views backed by known document plans and the response
   cache, inert tool-specific task templates, mutation warnings, JSON/SSE routing,
   and strict URI/header/argument validation. 199 workspace tests pass; Clippy passes.
+- Feature 5: shared admission/retry/circuit policy for buffered calls, streaming
+  calls, resources, and SWR refreshes. Adaptive buckets, bounded origin/queue state,
+  jittered safe-request retries, Retry-After, body-completion outcomes, cancellation
+  recovery, mutation cache fencing, and a shared execution deadline. 218 workspace
+  tests pass; Clippy passes.
 
 Every completed feature has run `cargo test --workspace` and
 `cargo clippy --workspace --all-targets -- -D warnings`. No existing tests have
@@ -32,12 +37,18 @@ scope/results are documented in `PERFORMANCE.md`; tests are recorded in
 
 ## Next work, in requested order
 
-5. Bounded safe-method retries with exponential backoff/jitter, per-domain adaptive
-   token buckets, and circuit breaking. Preserve the no-mutation-retry invariant;
-   honor cancellation and Retry-After within an overall execution deadline.
 6. HTTP/3 and connection reuse. Verify current Reqwest feature/configuration
    requirements first. Keep non-idempotent requests out of replayable 0-RTT paths;
    do not claim successful QUIC negotiation without transport-level evidence.
+   Inspection of installed Reqwest 0.12.28 shows its H3 connector awaits the full
+   QUIC handshake; setting `tls_early_data(true)` alone does not call Quinn's
+   `into_0rtt`. A real early-request path therefore needs a native H3/Quinn adapter
+   or a verified upstream change. Prefer a shared transport module/crate for SSR
+   and execution, preserving streamed bodies, response bounds, protocol identity,
+   certificate validation, deadlines, and safe TCP fallback. Keep authenticated,
+   body-bearing, and mutating requests out of early data, and test accepted early
+   requests, rejected early data, connection reuse, and H2 multiplexing on local
+   TLS/QUIC fixtures. Do not substitute a flag-only implementation.
 
 After the six features, identify further improvements from measured bottlenecks
 and verified correctness gaps, as requested. Keep each new increment separately

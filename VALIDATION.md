@@ -1,3 +1,41 @@
+# Upstream resilience verification (2026-11-26)
+
+`cargo test --workspace`: **218 passed**, no failures. Workspace Clippy with
+warnings denied passes. Nineteen additional tests cover burst/refill arithmetic,
+adaptive rate floors and recovery, epoch-fenced circuit transitions, single-probe
+recovery and cancellation, late overload deferrals, queue deadlines and capacity,
+strict registry capacity and idle reclamation, Retry-After dates/seconds and
+malformed/duplicate headers, jitter windows, original body deadlines after retry,
+real 429/503 recovery, no POST/PUT/PATCH/DELETE or bodyful-GET replay, long server
+deferrals, cache hits during open circuits, independent origins, truncated bodies,
+credential expiry, streaming retry/cache admission, and streaming body timeouts.
+Failed and unreachable writes also invalidate cached reads. Mutation cache
+generations are fenced before dispatch and when execution/body streaming ends
+or is canceled, preventing pre-write and concurrent fills from surviving an
+ambiguous write result. An admission-rejected write conservatively invalidates
+the cache as well. Origin shards use randomly seeded hashing.
+All existing tests remain. The 1 ms Tokio timer-wheel granularity is accounted for
+when testing an expired deadline with a paused clock.
+
+Policy defaults are in `crates/reify-server/src/resilience.rs`: exact origin scope
+(scheme, host, effective port), 10 requests/second with burst 10, multiplicative
+decrease to 0.5/second after 429/503, additive healthy recovery, 64 queued admissions
+per origin, a 3-second admission ceiling, at most 4,096 retained origin states
+across 32 bounded shards, idle-state reclamation after 10 minutes, five consecutive
+failures to open, five seconds before a single recovery probe, and at most two
+status retries for bodyless GET/HEAD/OPTIONS. Safe retries use equal jitter in
+50–100 ms and 100–200 ms windows and honor longer Retry-After values. Deferrals
+that cannot fit the deadline return the upstream response rather than wait or
+retry early. Future calls also respect the shared origin deferral. A 20-second
+execution ceiling spans admission, retries, and body reads; shorter request and
+credential budgets are preserved. Reqwest's internal retries are disabled.
+
+Breaker outcomes include completed/truncated/timed-out bodies. Canceling a normal
+read does not count as an upstream failure; canceling a recovery probe reopens
+the breaker so HalfOpen cannot become permanent. Already valid cached responses
+bypass network admission. Policies are currently conservative built-in defaults;
+operator configuration and exported resilience metrics remain future work.
+
 # MCP resource and prompt verification (2026-11-26)
 
 `cargo test --workspace`: **199 passed**, no failures. Clippy with

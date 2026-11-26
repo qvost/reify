@@ -61,6 +61,15 @@ struct StreamFill {
     started: Instant,
 }
 
+// Failed, canceled, or truncated writes can still have upstream side effects.
+// Fencing both ends also rejects cache fills that race an in-flight mutation.
+struct MutationGuard(ResponseCache);
+impl Drop for MutationGuard {
+    fn drop(&mut self) {
+        self.0.invalidate_all();
+    }
+}
+
 /// Upstream status and a bounded stream of response body chunks.
 pub(crate) struct StreamingProxyResponse {
     /// Upstream HTTP status, including non-success statuses.
@@ -84,6 +93,7 @@ pub struct UpstreamProxy {
     client: reqwest::Client,
     bridge: Option<reify_bridge::BridgeClient>,
     cache: ResponseCache,
+    resilience: crate::resilience::Resilience,
 }
 impl UpstreamProxy {
     /// Configure a pooled client; no automatic retries of mutation methods.
@@ -92,6 +102,7 @@ impl UpstreamProxy {
             .no_proxy()
             .user_agent(concat!("reify/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(20))
             .build()
@@ -99,6 +110,7 @@ impl UpstreamProxy {
         Ok(Self {
             client,
             cache: ResponseCache::new(),
+            resilience: crate::resilience::Resilience::new(),
             bridge: reify_bridge::BridgeClient::from_env()?,
         })
     }
@@ -250,16 +262,9 @@ impl UpstreamProxy {
                 chunks: Box::pin(stream::once(async move { chunk })),
             });
         }
-        let mutation = request.method() != Method::GET && request.method() != Method::HEAD;
+        let mutation = self.mutation_guard(&request);
         let start = Instant::now();
-        let response = self
-            .client
-            .execute(request)
-            .await
-            .map_err(|_| failure("upstream request failed or timed out"))?;
-        if mutation && response.status().is_success() {
-            self.cache.invalidate_all();
-        }
+        let (response, completion) = self.resilience.execute(&self.client, request).await?;
         let status = response.status().as_u16();
         let response_headers = response.headers().clone();
         let policy = if status == 200 && key.is_some() {
@@ -271,6 +276,7 @@ impl UpstreamProxy {
             .content_length()
             .is_some_and(|n| n > MAX_RESPONSE as u64);
         let chunks = if oversized {
+            completion.success();
             Box::pin(stream::once(async {
                 Err("upstream response exceeds 4 MiB")
             })) as UpstreamChunks
@@ -284,27 +290,40 @@ impl UpstreamProxy {
                 started: Instant::now(),
             });
             Box::pin(stream::unfold(
-                (response, 0usize, false, fill),
-                |(mut response, mut size, done, mut fill)| async move {
+                (response, 0usize, false, fill, Some(completion), mutation),
+                |(mut response, mut size, done, mut fill, mut completion, mutation)| async move {
                     if done {
                         return None;
                     }
-                    match response.chunk().await {
+                    let chunk = match completion.as_ref() {
+                        Some(completion) => completion.chunk(&mut response).await,
+                        None => return None,
+                    };
+                    match chunk {
                         Ok(Some(chunk)) => {
                             if size.saturating_add(chunk.len()) > MAX_RESPONSE {
+                                if let Some(completion) = completion.take() {
+                                    completion.success();
+                                }
                                 Some((
                                     Err("upstream response exceeds 4 MiB"),
-                                    (response, size, true, None),
+                                    (response, size, true, None, None, None),
                                 ))
                             } else {
                                 size += chunk.len();
                                 if let Some(fill) = &mut fill {
                                     fill.bytes.extend_from_slice(&chunk);
                                 }
-                                Some((Ok(chunk), (response, size, false, fill)))
+                                Some((
+                                    Ok(chunk),
+                                    (response, size, false, fill, completion, mutation),
+                                ))
                             }
                         }
                         Ok(None) => {
+                            if let Some(completion) = completion.take() {
+                                completion.success();
+                            }
                             if let Some(mut fill) = fill {
                                 fill.policy.initial_age = fill
                                     .policy
@@ -321,10 +340,15 @@ impl UpstreamProxy {
                             }
                             None
                         }
-                        Err(_) => Some((
-                            Err("cannot read upstream response"),
-                            (response, size, true, None),
-                        )),
+                        Err(_) => {
+                            if let Some(completion) = completion.take() {
+                                completion.failure();
+                            }
+                            Some((
+                                Err("cannot read upstream response"),
+                                (response, size, true, None, None, None),
+                            ))
+                        }
                     }
                 },
             )) as UpstreamChunks
@@ -357,6 +381,13 @@ impl UpstreamProxy {
         })
     }
 
+    fn mutation_guard(&self, request: &reqwest::Request) -> Option<MutationGuard> {
+        reify_core::domain::is_mutating_method(request.method().as_str()).then(|| {
+            self.cache.invalidate_all();
+            MutationGuard(self.cache.clone())
+        })
+    }
+
     async fn fetch(
         &self,
         mut request: reqwest::Request,
@@ -373,18 +404,11 @@ impl UpstreamProxy {
                 .headers_mut()
                 .insert(http::header::IF_NONE_MATCH, etag.clone());
         }
-        let mutation = request.method() != Method::GET && request.method() != Method::HEAD;
+        let _mutation = self.mutation_guard(&request);
         let start = Instant::now();
-        let mut response = self
-            .client
-            .execute(request)
-            .await
-            .map_err(|_| failure("upstream request failed or timed out"))?;
+        let (mut response, completion) = self.resilience.execute(&self.client, request).await?;
         let delay = start.elapsed();
         let status = response.status().as_u16();
-        if mutation && (200..400).contains(&status) {
-            self.cache.invalidate_all();
-        }
         let mut headers = response.headers().clone();
         if status == 304
             && conditional.is_some()
@@ -395,11 +419,13 @@ impl UpstreamProxy {
                 .get(http::header::ETAG)
                 .is_some_and(|tag| Some(tag) != conditional.as_ref())
             {
+                completion.failure();
                 if let Some(key) = &key {
                     self.cache.remove(key);
                 }
                 return Err(failure("upstream returned a mismatched revalidation ETag"));
             }
+            completion.success();
             let updates = headers;
             headers = previous.headers.clone();
             headers.remove(http::header::AGE);
@@ -432,6 +458,7 @@ impl UpstreamProxy {
             .content_length()
             .is_some_and(|n| n > MAX_RESPONSE as u64)
         {
+            completion.success();
             if let Some(key) = &key {
                 self.cache.remove(key);
             }
@@ -444,16 +471,21 @@ impl UpstreamProxy {
                 .min(MAX_RESPONSE as u64) as usize,
         );
         loop {
-            let chunk = match response.chunk().await {
+            let chunk = match completion.chunk(&mut response).await {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => break,
-                Err(_) => return Ok(Fetched::failed(status, "cannot read upstream response")),
+                Err(_) => {
+                    completion.failure();
+                    return Ok(Fetched::failed(status, "cannot read upstream response"));
+                }
             };
             if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE {
+                completion.success();
                 return Ok(Fetched::failed(status, "upstream response exceeds 4 MiB"));
             }
             bytes.extend_from_slice(&chunk);
         }
+        completion.success();
         let bytes = Bytes::from(bytes);
         let policy = (status == 200 && key.is_some())
             .then(|| HttpCachePolicy::from_headers(&headers, start.elapsed()))
@@ -538,6 +570,12 @@ impl UpstreamProxy {
                     )
                     .body(reify_core::domain::encode_form(body.as_ref())?),
             };
+        }
+        if let Some(expiry) = auth.expires_at {
+            let remaining = (expiry - Utc::now()).to_std().map_err(|_| {
+                failure("upstream credentials have expired; reify the target again")
+            })?;
+            request = request.timeout(remaining.min(Duration::from_secs(20)));
         }
         request
             .build()
@@ -693,6 +731,147 @@ mod tests {
         let retained = proxy.cache.get(&key).unwrap();
         assert_eq!(retained.bytes, "old");
         assert!(retained.begin_refresh().is_some());
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn streamed_reads_retry_before_the_first_chunk_and_admit_only_complete_bodies() {
+        use futures_util::StreamExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let copy = Arc::clone(&calls);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                axum::Router::new().route(
+                    "/",
+                    axum::routing::get(move || {
+                        let calls = Arc::clone(&copy);
+                        async move {
+                            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                                (
+                                    http::StatusCode::TOO_MANY_REQUESTS,
+                                    [("cache-control", "no-store")],
+                                    "busy",
+                                )
+                            } else {
+                                (
+                                    http::StatusCode::OK,
+                                    [("cache-control", "max-age=60")],
+                                    "complete",
+                                )
+                            }
+                        }
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let proxy = UpstreamProxy::new().unwrap();
+        let mut tool = reify_synth::SynthEngine::new()
+            .synthesize(
+                &reify_core::domain::Target::new(&url, None).unwrap(),
+                &[],
+                &AuthContext::default(),
+            )
+            .unwrap()
+            .tools
+            .remove(0);
+        tool.execution_mode = ToolKind::WireRpc;
+        let renderer = reify_synth::compiler::PreparedTool::new(&tool).unwrap();
+        let response = proxy
+            .execute_prepared_streaming(
+                &tool,
+                &renderer,
+                &json!({}),
+                &AuthContext::default(),
+                &http::HeaderMap::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200);
+        let chunks: Vec<_> = response.chunks.collect().await;
+        assert_eq!(
+            chunks
+                .into_iter()
+                .flat_map(Result::unwrap)
+                .collect::<Vec<_>>(),
+            b"complete"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        let cached = proxy
+            .execute_prepared_streaming(
+                &tool,
+                &renderer,
+                &json!({}),
+                &AuthContext::default(),
+                &http::HeaderMap::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cached.cache_status, CacheStatus::Hit);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn streamed_body_timeouts_count_as_failures_and_cannot_fill_the_cache() {
+        use futures_util::StreamExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                axum::Router::new().route(
+                    "/",
+                    axum::routing::get(|| async {
+                        let chunks = stream::once(async {
+                            Ok::<_, std::io::Error>(Bytes::from_static(b"partial"))
+                        })
+                        .chain(stream::pending());
+                        (
+                            [("cache-control", "max-age=60")],
+                            axum::body::Body::from_stream(chunks),
+                        )
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let mut proxy = UpstreamProxy::new().unwrap();
+        proxy.client = reqwest::Client::builder()
+            .no_proxy()
+            .retry(reqwest::retry::never())
+            .timeout(Duration::from_millis(30))
+            .build()
+            .unwrap();
+        let mut tool = reify_synth::SynthEngine::new()
+            .synthesize(
+                &reify_core::domain::Target::new(&url, None).unwrap(),
+                &[],
+                &AuthContext::default(),
+            )
+            .unwrap()
+            .tools
+            .remove(0);
+        tool.execution_mode = ToolKind::WireRpc;
+        let renderer = reify_synth::compiler::PreparedTool::new(&tool).unwrap();
+        let response = proxy
+            .execute_prepared_streaming(
+                &tool,
+                &renderer,
+                &json!({}),
+                &AuthContext::default(),
+                &http::HeaderMap::new(),
+            )
+            .await
+            .unwrap();
+        let chunks: Vec<_> = response.chunks.collect().await;
+        assert!(chunks.iter().any(Result::is_err));
+        assert!(proxy.cache.get(&proxy.cache.key(false, &url)).is_none());
         task.abort();
     }
 }

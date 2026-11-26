@@ -1,5 +1,35 @@
 # Performance audit
 
+## Upstream resilience (2026-11-26)
+
+Feature 5, Linux x86-64, Rust/Cargo 1.99.1, Fat LTO release, 16 exposed CPUs;
+observed load average before this run was approximately 1.2–1.6. These are
+single-run fixture measurements and make no before/after speedup claim.
+
+- **192 ns mean**, 100,000 successful origin admissions in the CPU fixture.
+  Includes URL-origin materialization, hashing, bounded registry lookup, Arc and
+  mutex operations, bucket refill/admission, circuit inspection, and healthy
+  completion. The origin is installed before timing. A synthetic monotonic clock
+  advances 100 ms per operation so the configured bucket has capacity. Async
+  queue permits, actual waiting, network, and response rendering are excluded.
+- **100 real upstream calls, zero errors, 9,002 ms elapsed** in the uncached HTTP
+  fixture, using one origin at 10 requests/second with burst 10. P50 per-call time
+  was **100,307 µs**, P95 **100,510 µs**. The initial burst explains why 100 calls
+  finish in roughly nine seconds. Admission waiting intentionally dominates this
+  workload. Each timed call uses the public one-shot proxy API, validates a tool,
+  sends real loopback HTTP, and consumes/checks the complete body; it excludes the
+  MCP envelope and browser startup. A custom request header disables response-cache
+  admission, and an independent upstream counter confirms all 100 calls occurred.
+
+The CPU fixture is not whole-invocation latency or unrestricted throughput. The
+HTTP fixture demonstrates rate enforcement; it is not a comparison with an
+unlimited client, a WAN latency measurement, or a retry-storm throughput benchmark.
+
+```sh
+cargo test -p reify-server --release --lib resilience::tests::benchmark_origin_admission -- --ignored --exact --nocapture
+cargo test -p reify-server --release --test resilience benchmark_rate_enforcement -- --ignored --exact --nocapture
+```
+
 ## MCP resource and prompt lists (2026-11-26)
 
 Feature 4 Fat LTO fixture, 10,000 successful requests per method, one mount with
