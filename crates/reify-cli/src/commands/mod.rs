@@ -22,7 +22,7 @@ use tokio::{net::TcpListener, sync::watch as shutdown_watch};
 pub struct CompileMetrics {
     /// API exchanges retained by the probe.
     pub frames: usize,
-    /// Elapsed browser capture time, including browser startup.
+    /// Elapsed discovery time, including browser startup when used.
     pub capture_ms: u64,
     /// Elapsed schema compilation time.
     pub synthesis_ms: u64,
@@ -90,8 +90,12 @@ impl AppBuilder for CliBuilder {
             let frames = captured.frames.len();
             let synth = self.synth.clone();
             let (app, synthesis_ms) = tokio::task::spawn_blocking(move || {
-                let scope = Target::from_url(captured.final_url.clone(), target.goal.clone())?;
-                let output = synth.synthesize(&scope, &captured.frames, &captured.auth)?;
+                let output = synth.synthesize_for_page(
+                    &target,
+                    &captured.frames,
+                    &captured.auth,
+                    &captured.final_url,
+                )?;
                 Ok::<_, reify_core::ReifyError>((
                     CachedApp {
                         target,
@@ -186,19 +190,17 @@ where
             .await
         }
         Some(Command::Probe { url, goal }) => {
-            let _progress = ui::Progress::start("Capturing API traffic", color);
+            let _progress = ui::Progress::start("Inspecting website", color);
             let target = Target::from_url(url, Some(goal.join(" ")))?;
             let output = tokio::select! {output=probe.probe(&target,timeout)=>output?,_=wait_for_shutdown(stop)=>return Err(CliError::Interrupted)};
             drop(_progress);
-            let scope = Target::from_url(output.final_url.clone(), target.goal)?;
-            let tools = SynthEngine::new()
-                .synthesize(&scope, &output.frames, &output.auth)
-                .map(|compiled| compiled.tools)
-                .unwrap_or_else(|_| {
-                    tracing::debug!("probe capture did not support a relevant tool schema");
-                    Vec::new()
-                });
-            ui::write_serializable(&probe::report_with_tools(&output, &tools))?;
+            let compiled = SynthEngine::new().synthesize_for_page(
+                &target,
+                &output.frames,
+                &output.auth,
+                &output.final_url,
+            )?;
+            ui::write_serializable(&probe::report_with_tools(&output, &compiled.tools))?;
             Ok(())
         }
         Some(Command::Watch {
@@ -295,7 +297,7 @@ where
             )?;
             // Reserve the port first; a failed bind must not waste a browser capture.
             let listener=TcpListener::bind("127.0.0.1:8080").await.map_err(|e|failure(format!("cannot listen on 127.0.0.1:8080: {e}; stop the existing gateway or use 'reify serve --port <port>'")))?;
-            let progress = ui::Progress::start("Capturing and compiling API tools", color);
+            let progress = ui::Progress::start("Discovering and compiling tools", color);
             let mounted = tokio::select! {mounted=server.mount(target)=>mounted?,_=wait_for_shutdown(stop.clone())=>return Err(CliError::Interrupted)};
             drop(progress);
             let metrics = metrics.lock().expect("metrics mutex").clone();

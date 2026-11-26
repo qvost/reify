@@ -2,7 +2,7 @@
 use crate::{cluster::EndpointCluster, prune, schema, words::snake};
 use reify_core::{
     ReifyError,
-    domain::{AuthContext, CompiledTool, ExecutionSpec},
+    domain::{AuthContext, CompiledTool, ExecutionSpec, ToolKind},
     mcp::{ToolDefinition, ToolMetadata},
 };
 use serde_json::{Map, Value, json};
@@ -101,6 +101,7 @@ pub fn compile(
     };
     definition.validate()?;
     Ok(CompiledTool {
+        execution_mode: ToolKind::WireRpc,
         definition,
         execution: ExecutionSpec {
             upstream_url_template: format!("{}{}", cluster.origin, cluster.path_template),
@@ -133,6 +134,7 @@ pub struct PreparedTool {
     properties: BTreeSet<String>,
     required: Vec<String>,
     template: String,
+    execution_mode: ToolKind,
     method: String,
     queries: Vec<(String, String)>,
     path_defaults: HashMap<String, String>,
@@ -194,6 +196,7 @@ impl PreparedTool {
             properties,
             required,
             template: tool.execution.upstream_url_template.clone(),
+            execution_mode: tool.execution_mode,
             method: tool.execution.http_method.clone(),
             queries,
             path_defaults: tool.execution.path_parameter_defaults.clone(),
@@ -223,7 +226,9 @@ impl PreparedTool {
         }
         let mut template = self.template.clone();
         let mut encoder = None;
-        while let Some(start) = template.find('{') {
+        while self.execution_mode == ToolKind::WireRpc
+            && let Some(start) = template.find('{')
+        {
             let end = template[start..]
                 .find('}')
                 .map(|n| n + start)

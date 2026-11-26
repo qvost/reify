@@ -94,8 +94,9 @@ inflate a group's score.
 
 Select the five highest-ranked relevant endpoints, or all if fewer exist. Thus
 captures with at least three relevant endpoints produce 3–5 tools; sparse captures
-produce 1–2, and no relevant captures return a descriptive execution error. No tool
-is fabricated to meet a count. Score ties use canonical method/origin/path/operation
+produce 1–2. When no relevant API endpoint is observed, the compiler emits
+`read_document`, `list_links`, and `get_contact_points` tools that execute against
+the probed page. Score ties use canonical method/origin/path/operation
 identity. The highest-ranked tool supplies `primary_tool_name`.
 
 Names use observed action/resource words, e.g. `search_flights`, and default HTTP

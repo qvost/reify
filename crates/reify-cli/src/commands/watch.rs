@@ -241,18 +241,20 @@ async fn compile_generation(
     }
 
     let output = probe.probe(target, PROBE_TIMEOUT).await?;
-    let scope = Target::from_url(output.final_url.clone(), target.goal.clone())?;
+    let final_url = output.final_url;
+    let synthesis_target = target.clone();
     let page_title = output.page_title;
     let frames = output.frames;
     let auth = output.auth;
     let synth = *synth;
     let synth_frames = frames.clone();
     let synth_auth = auth.clone();
-    let tools =
-        tokio::task::spawn_blocking(move || synth.synthesize(&scope, &synth_frames, &synth_auth))
-            .await
-            .map_err(|_| ReifyError::ExecutionError("schema synthesis worker failed".into()))??
-            .tools;
+    let tools = tokio::task::spawn_blocking(move || {
+        synth.synthesize_for_page(&synthesis_target, &synth_frames, &synth_auth, &final_url)
+    })
+    .await
+    .map_err(|_| ReifyError::ExecutionError("schema synthesis worker failed".into()))??
+    .tools;
     generation(tools, frames, page_title, &target.url, None)
 }
 

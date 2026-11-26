@@ -1,7 +1,7 @@
 //! Immutable snapshots keep cache locks short and make conditional swaps atomic.
 use reify_core::{
     cache::CacheKey,
-    domain::{AuthContext, CompiledTool, Target},
+    domain::{AuthContext, CompiledTool, Target, ToolKind},
 };
 use std::{
     collections::HashMap,
@@ -25,9 +25,21 @@ pub struct CachedApp {
     pub ttl: Duration,
 }
 impl CachedApp {
+    pub(crate) fn key(&self) -> CacheKey {
+        if self
+            .tools
+            .iter()
+            .all(|tool| tool.execution_mode != ToolKind::WireRpc)
+        {
+            CacheKey::from_document(&self.target)
+        } else {
+            CacheKey::from_target(&self.target)
+        }
+    }
+
     pub(crate) fn valid_for(&self, key: CacheKey) -> bool {
         let mut names = std::collections::HashSet::new();
-        CacheKey::from_target(&self.target) == key
+        self.key() == key
             && !self.tools.is_empty()
             && self.tools.iter().all(|tool| {
                 tool.definition.name != "reify"

@@ -238,6 +238,7 @@ fn compile_tool(tool: &PrewarmedTool) -> Result<CompiledTool, ReifyError> {
         .map(serde_json::from_str::<Value>)
         .transpose()?;
     let compiled = CompiledTool {
+        execution_mode: Default::default(),
         definition: ToolDefinition {
             name: tool.name.into(),
             description: tool.description.into(),

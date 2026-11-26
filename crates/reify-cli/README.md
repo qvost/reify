@@ -82,7 +82,8 @@ documents endpoint sources, matching, credentials, and a reproducible benchmark.
 
 The summary displays measured profile-match or capture/synthesis times, retained API-frame counts,
 tool names/descriptions and input types, the endpoint, cache key, and mount token.
-No static-noise counts or sub-two-second guarantees are fabricated. Cold capture
+No static-noise counts or sub-two-second guarantees are fabricated. Static-document
+probes include a `site_type` and semantic read, link, and contact tools. Cold capture
 latency depends on Chromium startup and the target page. The server's 45-second
 whole-mount deadline also bounds the configurable probe budget in mount/call modes.
 

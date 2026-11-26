@@ -6,10 +6,11 @@ use futures_util::{Stream, stream};
 use http::Method;
 use reify_core::{
     ReifyError,
-    domain::{AuthContext, CompiledTool},
+    domain::{AuthContext, CompiledTool, ToolKind},
+    html::Document,
     mcp::{ContentBlock, ToolCallResult},
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{pin::Pin, time::Duration};
 
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
@@ -74,6 +75,9 @@ impl UpstreamProxy {
         let (status, mut response) = self
             .send_prepared(tool, prepared, arguments, auth, headers)
             .await?;
+        let document_url = (tool.execution_mode != ToolKind::WireRpc
+            && response.status().is_success())
+        .then(|| response.url().clone());
         if response
             .content_length()
             .is_some_and(|n| n > MAX_RESPONSE as u64)
@@ -96,6 +100,31 @@ impl UpstreamProxy {
                 return Ok(body_failure(status, "upstream response exceeds 4 MiB"));
             }
             bytes.extend_from_slice(&chunk);
+        }
+        if let Some(url) = document_url {
+            let kind = tool.execution_mode;
+            let section = arguments
+                .get("section")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            return tokio::task::spawn_blocking(move || {
+                let document = Document::parse(&bytes, &url);
+                let block = match kind {
+                    ToolKind::DocumentReader => ContentBlock::Text {
+                        text: document.markdown(section.as_deref()),
+                    },
+                    ToolKind::LinkExtractor => ContentBlock::Json {
+                        json: json!({"links": document.links()}),
+                    },
+                    ToolKind::ContactExtractor => ContentBlock::Json {
+                        json: json!(document.contact_points()),
+                    },
+                    ToolKind::WireRpc => unreachable!("wire responses use body_result"),
+                };
+                result_with_content(status, block)
+            })
+            .await
+            .map_err(|_| failure("document extraction failed"));
         }
         Ok(body_result(status, bytes))
     }
@@ -184,12 +213,21 @@ impl UpstreamProxy {
                 )));
             }
         }
-        let method = Method::from_bytes(rendered.method.as_bytes())
-            .map_err(|_| failure("invalid upstream HTTP method"))?;
-        let mut request = self
-            .client
-            .request(method, rendered.url)
-            .headers(headers.clone());
+        let mut request = if tool.execution_mode == ToolKind::WireRpc {
+            let method = Method::from_bytes(rendered.method.as_bytes())
+                .map_err(|_| failure("invalid upstream HTTP method"))?;
+            self.client
+                .request(method, rendered.url)
+                .headers(headers.clone())
+        } else {
+            self.client
+                .get(rendered.url)
+                .headers(headers.clone())
+                .header(
+                    http::header::ACCEPT,
+                    "text/html, application/xhtml+xml, text/plain;q=0.8, */*;q=0.1",
+                )
+        };
         if let Some(body) = rendered.body {
             request = request.json(body.as_ref());
         }
@@ -209,6 +247,10 @@ pub(crate) fn body_result(status: u16, bytes: Vec<u8>) -> ProxyResponse {
                 .unwrap_or_else(|error| String::from_utf8_lossy(&error.into_bytes()).into_owned()),
         },
     };
+    result_with_content(status, block)
+}
+
+fn result_with_content(status: u16, block: ContentBlock) -> ProxyResponse {
     ProxyResponse {
         status,
         result: ToolCallResult {

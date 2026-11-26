@@ -326,17 +326,12 @@ fn sparse_capture_optional_body_and_empty_goals() {
             .body,
         Some(json!({"a":null}))
     );
-    assert!(
-        SynthEngine::new()
-            .synthesize(&target, &[], &AuthContext::default())
-            .is_err()
-    );
     let target = Target::new("https://example.com", Some("search galaxies".into())).unwrap();
-    assert!(
-        SynthEngine::new()
-            .synthesize(&target, &frames, &AuthContext::default())
-            .is_err()
-    );
+    let fallback = SynthEngine::new()
+        .synthesize(&target, &frames, &AuthContext::default())
+        .unwrap();
+    assert_eq!(fallback.primary_tool_name, "read_document");
+    assert_eq!(fallback.tools.len(), 3);
 }
 #[test]
 fn query_name_collisions_and_graphql_operations_are_deterministic() {
@@ -373,7 +368,7 @@ fn query_name_collisions_and_graphql_operations_are_deterministic() {
     );
 }
 #[test]
-fn unrelated_domains_and_non_json_traffic_do_not_compile() {
+fn unrelated_domains_and_non_json_traffic_produce_only_document_tools() {
     let mut bad = frame(
         "https://evil.org/flights/search",
         "GET",
@@ -381,19 +376,22 @@ fn unrelated_domains_and_non_json_traffic_do_not_compile() {
         json!({"flights":[]}),
     );
     let target = Target::new("https://example.com", None).unwrap();
-    assert!(
-        SynthEngine::new()
-            .synthesize(&target, &[bad.clone()], &AuthContext::default())
-            .is_err()
-    );
+    let unrelated = bad.clone();
     bad.url = Url::parse("https://example.com/index.html").unwrap();
     bad.response_body = None;
     bad.response_headers.clear();
-    assert!(
-        SynthEngine::new()
-            .synthesize(&target, &[bad], &AuthContext::default())
-            .is_err()
-    );
+    for frame in [unrelated, bad] {
+        let output = SynthEngine::new()
+            .synthesize(&target, &[frame], &AuthContext::default())
+            .unwrap();
+        assert_eq!(output.tools.len(), 3);
+        assert!(
+            output
+                .tools
+                .iter()
+                .all(|tool| tool.execution.upstream_url_template == target.url.as_str())
+        );
+    }
 }
 
 #[test]

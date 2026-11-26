@@ -11,7 +11,7 @@ use http::{HeaderMap, StatusCode};
 use reify_core::{
     ReifyError,
     cache::CacheKey,
-    domain::Target,
+    domain::{Target, ToolKind},
     mcp::{
         CacheHint, CacheScope, ContentBlock, McpHeaders, McpRequest, PROTOCOL_VERSION, RequestId,
         ToolCallResult, ToolDefinition,
@@ -516,7 +516,7 @@ pub(crate) async fn handle(
                     };
                 }
                 let proxy = state.proxy.get().expect("proxy initialized");
-                if stream_response {
+                if stream_response && tool.execution_mode == ToolKind::WireRpc {
                     let upstream = match proxy
                         .execute_prepared_streaming(
                             tool,
@@ -567,9 +567,17 @@ pub(crate) async fn handle(
                             "Invalid compiled tool arguments",
                         );
                     }
-                    Err(_) => return tool_failure(id, "Upstream invocation failed"),
+                    Err(_) => {
+                        return if stream_response {
+                            tool_failure_sse(id, "Upstream invocation failed")
+                        } else {
+                            tool_failure(id, "Upstream invocation failed")
+                        };
+                    }
                 };
-                if let Some(event) = healing::detect(key, upstream.status, &upstream.result.content)
+                if tool.execution_mode == ToolKind::WireRpc
+                    && let Some(event) =
+                        healing::detect(key, upstream.status, &upstream.result.content)
                     && state
                         .store
                         .current(&key)
@@ -585,6 +593,14 @@ pub(crate) async fn handle(
                     .result
                     .into_mcp_value()
                     .expect("captured JSON serializes");
+                if stream_response {
+                    let (body, _) = rpc_body(id, Ok(result));
+                    return crate::wire::sse_response(
+                        stream::iter([Ok(crate::wire::sse_message(&body))]),
+                        Duration::ZERO,
+                        app_scope(cached),
+                    );
+                }
                 response(StatusCode::OK, id, Ok(result), Duration::ZERO)
             }
         }

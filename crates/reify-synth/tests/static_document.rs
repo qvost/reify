@@ -1,0 +1,102 @@
+use chrono::Utc;
+use reify_core::domain::{AuthContext, CapturedFrame, ResourceType, Target, ToolKind};
+use reify_synth::{SynthEngine, compiler::PreparedTool};
+use serde_json::json;
+use std::collections::HashMap;
+use url::Url;
+use uuid::Uuid;
+
+#[test]
+fn empty_capture_compiles_typed_document_tools() {
+    let target = Target::new("https://example.com/blog", None).unwrap();
+    let final_url = target.url.join("/blog/?q={literal}").unwrap();
+    let auth = AuthContext::default();
+    let engine = SynthEngine::new();
+    let output = engine
+        .synthesize_for_page(&target, &[], &auth, &final_url)
+        .unwrap();
+    assert_eq!(output.primary_tool_name, "read_document");
+    assert_eq!(output.tools.len(), 3);
+    assert_eq!(
+        output.tools,
+        engine
+            .synthesize_for_page(&target, &[], &auth, &final_url)
+            .unwrap()
+            .tools
+    );
+    for (tool, (name, kind)) in output.tools.iter().zip([
+        ("read_document", ToolKind::DocumentReader),
+        ("list_links", ToolKind::LinkExtractor),
+        ("get_contact_points", ToolKind::ContactExtractor),
+    ]) {
+        assert_eq!(tool.definition.name, name);
+        assert_eq!(tool.execution_mode, kind);
+        assert_eq!(
+            tool.definition.input_schema["$schema"],
+            "https://json-schema.org/draft/2020-12/schema"
+        );
+        jsonschema::meta::validate(&tool.definition.input_schema).unwrap();
+
+        let prepared = PreparedTool::new(tool).unwrap();
+        let args = json!({});
+        let rendered = prepared.render(&args).unwrap();
+        assert_eq!(rendered.method, "GET");
+        assert_eq!(rendered.url, final_url);
+        assert!(rendered.body.is_none());
+        assert!(prepared.render(&json!({"unknown": "argument"})).is_err());
+
+        let args = json!({"section": "Methods"});
+        if kind == ToolKind::DocumentReader {
+            assert_eq!(prepared.render(&args).unwrap().url, final_url);
+            assert!(prepared.render(&json!({"section": 7})).is_err());
+        } else {
+            assert!(prepared.render(&args).is_err());
+        }
+    }
+}
+
+#[test]
+fn document_tools_do_not_follow_cross_origin_navigation_targets() {
+    let target = Target::new("https://example.com/blog", None).unwrap();
+    let redirect = Url::parse("https://attacker.example/collect").unwrap();
+    let output = SynthEngine::new()
+        .synthesize_for_page(&target, &[], &AuthContext::default(), &redirect)
+        .unwrap();
+    assert!(
+        output
+            .tools
+            .iter()
+            .all(|tool| { tool.execution.upstream_url_template == target.url.as_str() })
+    );
+}
+
+#[test]
+fn hydration_json_is_not_misclassified_as_a_wire_api() {
+    let target = Target::new("https://example.com/blog", None).unwrap();
+    let hydration = CapturedFrame {
+        id: Uuid::new_v4(),
+        url: Url::parse("https://example.com/blog").unwrap(),
+        method: "GET".into(),
+        request_headers: HashMap::new(),
+        request_body: None,
+        status_code: 200,
+        response_headers: HashMap::from([
+            ("content-type".into(), "application/json".into()),
+            ("x-reify-ssr-state".into(), "__NEXT_DATA__".into()),
+        ]),
+        response_body: Some(json!({"props":{"pageProps":{"posts":[{"title":"Field notes"}]}}})),
+        timestamp: Utc::now(),
+        resource_type: ResourceType::Other,
+    };
+    assert!(hydration.is_ssr_projection());
+    let output = SynthEngine::new()
+        .synthesize(&target, &[hydration], &AuthContext::default())
+        .unwrap();
+    assert_eq!(output.tools.len(), 3);
+    assert!(
+        output
+            .tools
+            .iter()
+            .all(|tool| tool.execution_mode != ToolKind::WireRpc)
+    );
+}

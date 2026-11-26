@@ -4,7 +4,7 @@ use serde_json::Value;
 /// Produce formatted-JSON-ready frames and navigation diagnostics. Raw captured
 /// frame headers/bodies remain developer-visible, as requested by `reify probe`.
 pub fn as_json(output: ProbeOutput) -> Value {
-    serde_json::json!({"frames":output.frames,"final_url":output.final_url,"page_title":output.page_title,"duration_ms":output.duration_ms})
+    serde_json::to_value(report(&output)).expect("probe diagnostics serialize")
 }
 
 /// Borrow diagnostics directly so large captures can stream to stdout without a
@@ -12,12 +12,14 @@ pub fn as_json(output: ProbeOutput) -> Value {
 pub fn report(output: &ProbeOutput) -> impl serde::Serialize + '_ {
     #[derive(serde::Serialize)]
     struct Report<'a> {
+        site_type: reify_core::domain::SiteType,
         frames: &'a [reify_core::domain::CapturedFrame],
         final_url: &'a url::Url,
         page_title: &'a Option<String>,
         duration_ms: u64,
     }
     Report {
+        site_type: output.site_type(),
         frames: &output.frames,
         final_url: &output.final_url,
         page_title: &output.page_title,

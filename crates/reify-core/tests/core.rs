@@ -565,6 +565,7 @@ fn content_and_cache_hint_roundtrip_and_standard_projection() {
 #[test]
 fn compiled_tools_auth_and_error_conversion() {
     let tool = CompiledTool {
+        execution_mode: Default::default(),
         definition: serde_json::from_value(
             json!({"name":"get","description":"Get","inputSchema":{"type":"object"}}),
         )

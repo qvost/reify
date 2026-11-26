@@ -12,7 +12,7 @@ use chrono::Utc;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use reify_core::{
     ReifyError,
-    domain::{AuthContext, CapturedFrame, ResourceType, Target},
+    domain::{AuthContext, CapturedFrame, ResourceType, SiteType, Target},
 };
 use serde_json::{Value, json};
 use std::{
@@ -38,6 +38,16 @@ pub struct ProbeOutput {
     /// Elapsed wall time, including startup and extraction.
     pub duration_ms: u64,
 }
+impl ProbeOutput {
+    /// Classify the page from the frames retained by the probe.
+    pub fn site_type(&self) -> SiteType {
+        if self.frames.iter().any(|frame| !frame.is_ssr_projection()) {
+            SiteType::DynamicApplication
+        } else {
+            SiteType::StaticDocument
+        }
+    }
+}
 /// Cloneable configuration with a cookie-free HTTP pool. Browser fallback owns
 /// separate process/profile resources for each call.
 #[derive(Default, Clone)]
@@ -59,7 +69,8 @@ impl ProbeEngine {
             initial_auth: None,
         }
     }
-    /// Interactive goals use Chromium directly; other goals try SSR JSON first.
+    /// Interactive goals use Chromium directly. Other goals first look for SSR
+    /// state or a static document with a bounded HTTP request.
     /// Observe Chromium until page load
     /// plus 750ms network quiet. One deadline covers both paths. SSR gets at most
     /// 500ms or a quarter of the budget, leaving time for browser fallback.

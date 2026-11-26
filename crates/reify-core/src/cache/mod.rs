@@ -29,6 +29,15 @@ impl CacheKey {
         }
         Self(*hasher.finalize().as_bytes())
     }
+    /// Key a document plan by its page URL and goal so another document on the
+    /// same host cannot reuse its GET destination.
+    pub fn from_document(target: &Target) -> Self {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"reify:document:v1\0");
+        hasher.update(Self::from_target(target).as_bytes());
+        hasher.update(target.url.as_str().as_bytes());
+        Self(*hasher.finalize().as_bytes())
+    }
     /// Lowercase, 64-character hexadecimal representation.
     pub fn to_hex(&self) -> String {
         blake3::Hash::from_bytes(self.0).to_hex().to_string()

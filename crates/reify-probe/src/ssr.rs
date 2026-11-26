@@ -1,4 +1,4 @@
-//! Bounded HTTP hydration-state extraction. No JavaScript is evaluated.
+//! Bounded HTTP discovery of static pages and embedded hydration state.
 //!
 //! Frames are JSON projections of the fetched HTML, identified by
 //! `x-reify-ssr-state`; their URL is the real page URL, not an invented API route.
@@ -9,6 +9,7 @@ use crate::{
     filter,
 };
 use chrono::{DateTime, Utc};
+use futures_util::future::join_all;
 use memchr::memchr;
 use reify_core::domain::{CapturedFrame, ResourceType, Target};
 use reqwest::{Client, Response, header};
@@ -23,6 +24,8 @@ use url::Url;
 
 const MAX_HTML: usize = 8 * 1024 * 1024;
 const MAX_STATE: usize = 1024 * 1024;
+const MAX_SCRIPT: usize = 128 * 1024;
+const MAX_SCRIPTS: usize = 8;
 const MARKERS: [&str; 4] = [
     "__NEXT_DATA__",
     "__NUXT_DATA__",
@@ -117,7 +120,7 @@ where
             url = next;
             continue;
         }
-        return from_response(response).await;
+        return from_response(response, Some(client)).await;
     }
     None
 }
@@ -127,7 +130,7 @@ fn redirect_allowed(target: &Url, previous: &Url, next: &Url) -> bool {
         && next.username().is_empty()
         && next.password().is_none()
 }
-async fn from_response(mut response: Response) -> Option<ProbeOutput> {
+async fn from_response(mut response: Response, client: Option<&Client>) -> Option<ProbeOutput> {
     if !response.status().is_success()
         || response
             .content_length()
@@ -178,8 +181,15 @@ async fn from_response(mut response: Response) -> Option<ProbeOutput> {
         bytes.extend_from_slice(&chunk);
     }
     let html = std::str::from_utf8(&bytes).ok()?;
-    let (states, title) = parse_html(html);
-    if states.is_empty() {
+    let PageScan {
+        states,
+        title,
+        scripts,
+        base,
+        needs_browser,
+    } = parse_html(html);
+    let url = response.url().clone();
+    if needs_browser || !presentation_scripts(client, &url, base, scripts).await {
         return None;
     }
     let mut response_headers: HashMap<String, String> = response
@@ -192,7 +202,6 @@ async fn from_response(mut response: Response) -> Option<ProbeOutput> {
                 .map(|value| (key.to_string(), value.to_owned()))
         })
         .collect();
-    let url = response.url().clone();
     let mut auth = AuthExtractor::default();
     auth.observe_headers(&response_headers, false);
     auth.cookies(&url, response_cookies(&response, &url));
@@ -206,12 +215,12 @@ async fn from_response(mut response: Response) -> Option<ProbeOutput> {
         response_headers.insert("x-reify-source-content-type".into(), original);
     }
     let timestamp = Utc::now();
-    let last = states.len() - 1;
+    let count = states.len();
     let frames = states
         .into_iter()
         .enumerate()
         .map(|(index, state)| {
-            let mut headers = if index == last {
+            let mut headers = if index + 1 == count {
                 std::mem::take(&mut response_headers)
             } else {
                 response_headers.clone()
@@ -241,6 +250,129 @@ async fn from_response(mut response: Response) -> Option<ProbeOutput> {
         page_title: title,
         duration_ms: 0,
     })
+}
+
+async fn presentation_scripts(
+    client: Option<&Client>,
+    page: &Url,
+    base: Option<&str>,
+    scripts: Vec<&str>,
+) -> bool {
+    if scripts.is_empty() {
+        return true;
+    }
+    let resolved_base = match base {
+        Some(href) => match page.join(&entities(href)) {
+            Ok(url) => url,
+            Err(_) => return false,
+        },
+        None => page.clone(),
+    };
+    let mut sources = Vec::new();
+    for source in scripts {
+        let Ok(url) = resolved_base.join(&entities(source)) else {
+            return false;
+        };
+        // These known utilities decode links or send analytics that the capture
+        // pipeline cannot use as application endpoints.
+        if url.origin() == page.origin()
+            && url.path().starts_with("/cdn-cgi/scripts/")
+            && url
+                .path()
+                .ends_with("/cloudflare-static/email-decode.min.js")
+            || url.scheme() == "https"
+                && url.host_str() == Some("static.cloudflareinsights.com")
+                && url.path() == "/beacon.min.js"
+        {
+            continue;
+        }
+        if url.origin() != page.origin() || !url.username().is_empty() || url.password().is_some() {
+            return false;
+        }
+        if !sources.contains(&url) {
+            sources.push(url);
+        }
+    }
+    if sources.is_empty() {
+        return true;
+    }
+    let Some(client) = client else {
+        return false;
+    };
+    join_all(
+        sources
+            .into_iter()
+            .map(|url| presentation_script(client, url)),
+    )
+    .await
+    .into_iter()
+    .all(|presentation| presentation)
+}
+
+async fn presentation_script(client: &Client, url: Url) -> bool {
+    let result = async {
+        let mut response = client
+            .get(url)
+            .header(header::ACCEPT_ENCODING, "identity")
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success()
+            || response
+                .content_length()
+                .is_some_and(|size| size > MAX_SCRIPT as u64)
+            || response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .is_some_and(|value| !value.as_bytes().eq_ignore_ascii_case(b"identity"))
+        {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if chunk.len() > MAX_SCRIPT - bytes.len() {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        // A missing asset can be rewritten to the site HTML by an SPA router.
+        let script = std::str::from_utf8(&bytes).ok()?.trim_start();
+        Some(!script.starts_with('<') && !uses_network_or_hydration(script))
+    };
+    result.await.unwrap_or(false)
+}
+
+fn uses_network_or_hydration(script: &str) -> bool {
+    // This is deliberately a conservative sniff. Ambiguous bundles go through
+    // the existing browser path, which can observe requests indirectly.
+    const SIGNALS: &[&str] = &[
+        "fetch",
+        "XMLHttpRequest",
+        "WebSocket",
+        "EventSource",
+        "sendBeacon",
+        "serviceWorker",
+        "Worker",
+        "import",
+        "axios",
+        "ajax",
+        "graphql",
+        "/api/",
+        "createElement('script",
+        "createElement(\"script",
+        "document.write",
+        "eval(",
+        "new Function",
+        "__next_f",
+        "__APOLLO_STATE__",
+        "__NUXT__",
+        "__sveltekit",
+        "hydrateRoot",
+    ];
+    MARKERS
+        .iter()
+        .chain(SIGNALS)
+        .any(|marker| memchr::memmem::find(script.as_bytes(), marker.as_bytes()).is_some())
 }
 fn response_cookies(response: &Response, url: &Url) -> Vec<BrowserCookie> {
     let mut cookies = Vec::new();
@@ -325,7 +457,7 @@ fn response_cookies(response: &Response, url: &Url) -> Vec<BrowserCookie> {
 /// are bounded to 8 MiB/1 MiB. Strings, comments, templates, and external scripts
 /// do not count as state. One value per marker is returned in document order.
 pub fn extract_states(html: &str) -> Vec<EmbeddedState> {
-    parse_html(html).0
+    parse_html(html).states
 }
 
 struct Tag<'a> {
@@ -374,8 +506,8 @@ fn tag(html: &str, start: usize) -> Option<Tag<'_>> {
     }
     None
 }
-fn attribute<'a>(mut attrs: &'a str, wanted: &str) -> Option<&'a str> {
-    while !attrs.is_empty() {
+fn attributes(mut attrs: &str) -> impl Iterator<Item = (&str, &str)> {
+    std::iter::from_fn(move || {
         attrs = attrs.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
         let end = attrs
             .find(|c: char| c.is_ascii_whitespace() || c == '=')
@@ -400,11 +532,11 @@ fn attribute<'a>(mut attrs: &'a str, wanted: &str) -> Option<&'a str> {
                 attrs = &attrs[end..];
             }
         }
-        if name.eq_ignore_ascii_case(wanted) {
-            return Some(value);
-        }
-    }
-    None
+        Some((name, value))
+    })
+}
+fn attribute<'a>(attrs: &'a str, wanted: &str) -> Option<&'a str> {
+    attributes(attrs).find_map(|(name, value)| name.eq_ignore_ascii_case(wanted).then_some(value))
 }
 fn raw_end(html: &str, mut from: usize, name: &str) -> Option<usize> {
     while let Some(offset) = memchr(b'<', &html.as_bytes()[from..]) {
@@ -424,11 +556,20 @@ fn raw_end(html: &str, mut from: usize, name: &str) -> Option<usize> {
     }
     None
 }
-fn parse_html(html: &str) -> (Vec<EmbeddedState>, Option<String>) {
-    let mut states = Vec::new();
-    let mut title = None;
+#[derive(Default)]
+struct PageScan<'a> {
+    states: Vec<EmbeddedState>,
+    title: Option<String>,
+    scripts: Vec<&'a str>,
+    base: Option<&'a str>,
+    needs_browser: bool,
+}
+
+fn parse_html(html: &str) -> PageScan<'_> {
+    let mut page = PageScan::default();
     if html.len() > MAX_HTML {
-        return (states, title);
+        page.needs_browser = true;
+        return page;
     }
     let mut cursor = 0;
     let mut templates = 0usize;
@@ -469,6 +610,41 @@ fn parse_html(html: &str) -> (Vec<EmbeddedState>, Option<String>) {
         if tag.closing {
             continue;
         }
+        if templates == 0 {
+            if tag.name.eq_ignore_ascii_case("base") && page.base.is_none() {
+                page.base = attribute(tag.attrs, "href");
+            }
+            // Existing browser discovery can excite forms and inline handlers,
+            // even when the page has no script tags.
+            page.needs_browser |= ["iframe"]
+                .iter()
+                .any(|name| tag.name.eq_ignore_ascii_case(name))
+                || (tag.name.eq_ignore_ascii_case("form")
+                    && attribute(tag.attrs, "action")
+                        .is_some_and(|action| !action.trim().is_empty())
+                    && attribute(tag.attrs, "method")
+                        .is_none_or(|method| method.eq_ignore_ascii_case("get")))
+                || (tag.name.eq_ignore_ascii_case("input")
+                    && attribute(tag.attrs, "type")
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case("search")))
+                || attributes(tag.attrs).any(|(name, value)| {
+                    ["data-reactroot", "data-server-rendered", "ng-version"]
+                        .iter()
+                        .any(|attr| name.eq_ignore_ascii_case(attr))
+                        || name
+                            .as_bytes()
+                            .get(..2)
+                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"on"))
+                            && name.len() > 2
+                            && !value.trim().is_empty()
+                        || (tag.name.eq_ignore_ascii_case("link")
+                            && name.eq_ignore_ascii_case("rel")
+                            && value.eq_ignore_ascii_case("modulepreload"))
+                        || (tag.name.eq_ignore_ascii_case("meta")
+                            && name.eq_ignore_ascii_case("http-equiv")
+                            && value.eq_ignore_ascii_case("refresh"))
+                });
+        }
         if tag.name.eq_ignore_ascii_case("plaintext") {
             break;
         }
@@ -482,6 +658,7 @@ fn parse_html(html: &str) -> (Vec<EmbeddedState>, Option<String>) {
             continue;
         }
         let Some(end) = raw_end(html, cursor, tag.name) else {
+            page.needs_browser |= tag.name.eq_ignore_ascii_case("script");
             break;
         };
         let text = &html[cursor..end];
@@ -489,34 +666,53 @@ fn parse_html(html: &str) -> (Vec<EmbeddedState>, Option<String>) {
         if templates > 0 {
             continue;
         }
-        if tag.name.eq_ignore_ascii_case("title") && title.is_none() {
+        if tag.name.eq_ignore_ascii_case("title") && page.title.is_none() {
             let value = entities(text.trim());
             if !value.is_empty() {
-                title = Some(value.into_owned());
+                page.title = Some(value.into_owned());
             }
         }
-        if !tag.name.eq_ignore_ascii_case("script") || attribute(tag.attrs, "src").is_some() {
+        if !tag.name.eq_ignore_ascii_case("script") {
             continue;
         }
+        let source = attribute(tag.attrs, "src");
+        let kind = attribute(tag.attrs, "type").unwrap_or("").trim();
+        let classic = [
+            "",
+            "text/javascript",
+            "application/javascript",
+            "text/ecmascript",
+            "application/ecmascript",
+        ]
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(kind.split(';').next().unwrap_or("")));
+        let module = kind.eq_ignore_ascii_case("module");
+        page.needs_browser |= module;
         if let Some(marker) =
             attribute(tag.attrs, "id").and_then(|id| MARKERS.iter().find(|m| **m == id))
         {
-            if text.len() <= MAX_STATE
+            let count = page.states.len();
+            if source.is_none()
+                && text.len() <= MAX_STATE
                 && let Ok(value) = serde_json::from_str(text.trim_start_matches('\u{feff}'))
             {
-                push_state(&mut states, marker, value);
+                push_state(&mut page.states, marker, value);
             }
-        } else {
-            let kind = attribute(tag.attrs, "type").unwrap_or("");
-            if ["", "text/javascript", "application/javascript", "module"]
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(kind))
-            {
-                assignments(text, &mut states);
+            page.needs_browser |= page.states.len() == count;
+        } else if let Some(source) = source {
+            if classic && !page.needs_browser {
+                if page.scripts.len() == MAX_SCRIPTS || source.trim().is_empty() {
+                    page.needs_browser = true;
+                } else {
+                    page.scripts.push(source);
+                }
             }
+        } else if classic || module {
+            assignments(text, &mut page.states);
+            page.needs_browser |= uses_network_or_hydration(text);
         }
     }
-    (states, title)
+    page
 }
 fn push_state(states: &mut Vec<EmbeddedState>, marker: &'static str, value: Value) {
     if (matches!(&value, Value::Object(v) if !v.is_empty())
@@ -695,6 +891,41 @@ mod tests {
     use reqwest::ResponseBuilderExt;
     use serde_json::json;
 
+    async fn from_response(response: Response) -> Option<ProbeOutput> {
+        super::from_response(response, None).await
+    }
+
+    #[tokio::test]
+    async fn returns_static_pages_and_rejects_dynamic_script_signals() {
+        use reify_core::domain::SiteType;
+
+        let static_page = response(
+            r#"<title>Notes &amp; Papers</title><script type="application/ld+json">{"name":"Notes"}</script>
+               <form method="post"><input type="email"></form>
+               <script>document.body.classList.add("ready");</script><h1>Research notes</h1>"#,
+        );
+        let output = from_response(static_page).await.unwrap();
+        assert_eq!(output.site_type(), SiteType::StaticDocument);
+        assert_eq!(output.page_title.as_deref(), Some("Notes & Papers"));
+        assert!(output.frames.is_empty());
+
+        for script in [
+            "<script>fetch('/data')</script>",
+            "<script src='/app.js' type='module'></script>",
+            "<script>self.__next_f.push([])</script>",
+            "<script id='__NEXT_DATA__'>{}</script>",
+        ] {
+            assert!(from_response(response(script)).await.is_none(), "{script}");
+        }
+        assert!(
+            from_response(response(
+                r#"<form action="/search"><input name="q"></form>"#
+            ))
+            .await
+            .is_none()
+        );
+    }
+
     pub(super) fn response(body: impl Into<reqwest::Body>) -> Response {
         http::Response::builder()
             .url(Url::parse("https://example.com/catalog/items").unwrap())
@@ -712,7 +943,7 @@ mod tests {
             <script type="application/json" id=__NUXT_DATA__>[{"data":1}, {"items":2}, [3], {"id":4}, 1]</script>
             <script>window.__remixContext = {"state":{"loaderData":{"items":[1,2]}}}; window.other = 1;</script>
             <script>/* state follows */ const __INITIAL_STATE__ = {"items":[null,true,3.5], "unicode":"世界"};</script>"#;
-        let (states, title) = parse_html(html);
+        let PageScan { states, title, .. } = parse_html(html);
         assert_eq!(states.iter().map(|s| s.marker).collect::<Vec<_>>(), MARKERS);
         assert_eq!(
             states[0].value["props"]["pageProps"]["items"][0]["text"],
@@ -821,7 +1052,7 @@ mod tests {
         assert_eq!(states[0].value, json!({"first":1}));
         // Long malformed tags and entity-heavy titles must not trigger rescans.
         assert!(extract_states(&format!("<div title='{}", "<".repeat(10000))).is_empty());
-        let (_, title) = parse_html(&format!("<title>{}</title>", "&".repeat(10000)));
+        let title = parse_html(&format!("<title>{}</title>", "&".repeat(10000))).title;
         assert_eq!(title.unwrap().len(), 10000);
     }
     #[tokio::test]
@@ -853,6 +1084,10 @@ mod tests {
             .headers_mut()
             .insert("x-csrf-token", "header-csrf".parse().unwrap());
         let output = from_response(response).await.unwrap();
+        assert_eq!(
+            output.site_type(),
+            reify_core::domain::SiteType::StaticDocument
+        );
         assert_eq!(output.page_title.as_deref(), Some("Items"));
         assert_eq!(
             output.final_url.as_str(),
@@ -914,9 +1149,11 @@ mod tests {
                 .is_none()
         );
         assert!(
-            from_response(response("<html>client-only</html>"))
-                .await
-                .is_none()
+            from_response(response(
+                "<html><script type=module src=/app.js></script></html>"
+            ))
+            .await
+            .is_none()
         );
         let mut response = self::response(body);
         for cookie in [

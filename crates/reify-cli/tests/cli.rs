@@ -31,6 +31,7 @@ fn diagnostic_report_includes_synthesized_query_schema_without_credential_bundle
         &compiled.tools,
     ))
     .unwrap();
+    assert_eq!(report["site_type"], "dynamic_application");
     assert_eq!(report["frames"].as_array().unwrap().len(), 1);
     assert_eq!(
         report["tools"][0]["inputSchema"]["properties"]["q"]["type"],

@@ -1,0 +1,705 @@
+//! Semantic extraction from HTML without executing scripts.
+use ego_tree::{NodeRef, iter::Edge};
+use percent_encoding::percent_decode_str;
+use regex::Regex;
+use scraper::{ElementRef, Html, Node, Selector};
+use serde::Serialize;
+use std::{collections::HashSet, fmt::Write, sync::LazyLock};
+use url::Url;
+
+const MARKDOWN_LIMIT: usize = 48_000;
+const LINK_LIMIT: usize = 512;
+const CONTACT_LIMIT: usize = 128;
+
+static ANCHORS: LazyLock<Selector> = LazyLock::new(|| selector("a[href]"));
+static BASE: LazyLock<Selector> = LazyLock::new(|| selector("base[href]"));
+static BODY: LazyLock<Selector> = LazyLock::new(|| selector("body"));
+static MAIN: LazyLock<Selector> = LazyLock::new(|| selector("main, [role='main']"));
+static ARTICLE: LazyLock<Selector> = LazyLock::new(|| selector("article"));
+static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[^\s@<>]+@[^\s@<>.]+(?:\.[^\s@<>.]+)+$").expect("literal email pattern")
+});
+static PHONE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:\+?[0-9]|\([0-9])[0-9(). \-]{5,24}[0-9]").expect("literal phone pattern")
+});
+static SPACE_BEFORE_PUNCTUATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s+([,.!?;:])").expect("literal punctuation pattern"));
+
+fn selector(css: &str) -> Selector {
+    Selector::parse(css).expect("literal selector")
+}
+
+/// An HTTP(S) link resolved against the document's base URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Link {
+    /// Visible anchor text or its accessible label.
+    pub title: String,
+    /// Absolute destination, including any fragment.
+    pub href: Url,
+}
+
+/// Contact details found in the document, in discovery order within each field.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct ContactPoints {
+    /// Email addresses explicitly linked with `mailto:`.
+    pub emails: Vec<String>,
+    /// Phone numbers explicitly linked or shown in visible text.
+    pub phones: Vec<String>,
+    /// Linked social profiles on recognized providers.
+    pub social_profiles: Vec<Url>,
+}
+
+/// A parsed document with separate views for reading, discovery, and contacts.
+pub struct Document {
+    html: Html,
+    base: Url,
+}
+
+impl Document {
+    /// Parse HTML bytes and use the page URL to resolve relative links.
+    pub fn parse(bytes: &[u8], url: &Url) -> Self {
+        let html = Html::parse_document(&String::from_utf8_lossy(bytes));
+        let base = html
+            .select(&BASE)
+            .next()
+            .and_then(|element| url.join(element.attr("href")?).ok())
+            .filter(is_http_link)
+            .unwrap_or_else(|| url.clone());
+        Self { html, base }
+    }
+
+    /// Render visible prose. A section matches a heading's text or ID without
+    /// regard to case and ends at the next heading of equal or higher rank.
+    pub fn markdown(&self, section: Option<&str>) -> String {
+        let root = self
+            .html
+            .select(&MAIN)
+            .next()
+            .or_else(|| self.html.select(&ARTICLE).next())
+            .or_else(|| self.html.select(&BODY).next());
+        let Some(body) = root else {
+            return String::new();
+        };
+        let section = section.map(normalize).filter(|s| !s.is_empty());
+        let mut started = section.is_none();
+        let mut section_level = None;
+        let mut out = Markdown::default();
+        let mut skipped = 0;
+        for edge in body.traverse() {
+            let (node, opening) = match edge {
+                Edge::Open(node) => (node, true),
+                Edge::Close(node) => (node, false),
+            };
+            if skipped > 0 {
+                if opening {
+                    skipped += 1;
+                } else {
+                    skipped -= 1;
+                }
+                continue;
+            }
+            match ElementRef::wrap(node) {
+                Some(element) => {
+                    let name = element.value().name();
+                    if opening {
+                        if hidden(element) || boilerplate(element) {
+                            skipped = 1;
+                            continue;
+                        }
+                        if let Some(level) = heading_level(name) {
+                            if section_level.is_some_and(|start| level <= start) {
+                                break;
+                            }
+                            if !started {
+                                let heading = normalize(&element.text().collect::<String>());
+                                if section.as_ref().is_some_and(|section| {
+                                    same_heading(section, &heading)
+                                        || element
+                                            .attr("id")
+                                            .is_some_and(|id| same_heading(section, id))
+                                }) {
+                                    started = true;
+                                    section_level = Some(level);
+                                }
+                            }
+                        }
+                    }
+                    if started && out.element(element, opening) {
+                        skipped = 1;
+                    }
+                }
+                None if started && opening => {
+                    if let Node::Text(text) = node.value() {
+                        out.text(text);
+                    }
+                }
+                _ => {}
+            }
+            if out.text.len() > MARKDOWN_LIMIT {
+                let end = out.text.floor_char_boundary(MARKDOWN_LIMIT);
+                out.text.truncate(end);
+                out.text.push_str("\n\n[Document truncated]");
+                break;
+            }
+        }
+        out.text.trim_end().to_owned()
+    }
+
+    /// Discover unique HTTP(S) destinations, including navigation and footer links.
+    pub fn links(&self) -> Vec<Link> {
+        let mut seen = HashSet::new();
+        self.anchors()
+            .filter_map(|(anchor, href)| {
+                if !(is_http_link(&href) || matches!(href.scheme(), "mailto" | "tel"))
+                    || !seen.insert(href.clone())
+                {
+                    return None;
+                }
+                let title = normalize_link_text(&anchor_text(anchor));
+                let title = if title.is_empty() {
+                    normalize(
+                        anchor
+                            .attr("aria-label")
+                            .or_else(|| anchor.attr("title"))
+                            .unwrap_or(""),
+                    )
+                } else if href.scheme() == "mailto" && title.contains("[email") {
+                    href.path().into()
+                } else {
+                    title
+                };
+                Some(Link { title, href })
+            })
+            .take(LINK_LIMIT)
+            .collect()
+    }
+
+    /// Extract linked contact details and phone numbers presented in visible text.
+    pub fn contact_points(&self) -> ContactPoints {
+        let mut contacts = ContactPoints::default();
+        let (mut emails, mut phones, mut socials) =
+            (HashSet::new(), HashSet::new(), HashSet::new());
+        for (_, href) in self.anchors() {
+            match href.scheme() {
+                "mailto" if contacts.emails.len() < CONTACT_LIMIT => {
+                    for address in percent_decode_str(href.path())
+                        .decode_utf8_lossy()
+                        .split(',')
+                    {
+                        let address = address.trim();
+                        add_email(address, &mut emails, &mut contacts.emails);
+                    }
+                }
+                "tel" => add_phone(
+                    &percent_decode_str(href.path()).decode_utf8_lossy(),
+                    &mut phones,
+                    &mut contacts.phones,
+                ),
+                _ if contacts.social_profiles.len() < CONTACT_LIMIT && is_social_profile(&href) => {
+                    let mut href = href;
+                    href.set_query(None);
+                    href.set_fragment(None);
+                    if socials.insert(href.clone()) {
+                        contacts.social_profiles.push(href);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if contacts.phones.len() < CONTACT_LIMIT {
+            let text = self.contact_text();
+            for found in PHONE.find_iter(&text) {
+                let before = text[..found.start()].chars().next_back();
+                let after = text[found.end()..].chars().next();
+                if ![before, after]
+                    .into_iter()
+                    .flatten()
+                    .any(char::is_alphanumeric)
+                    && (found.as_str().starts_with('+')
+                        || found.as_str().matches([' ', '-', '.', '(', ')']).count() >= 2)
+                {
+                    add_phone(found.as_str(), &mut phones, &mut contacts.phones);
+                }
+            }
+        }
+        contacts
+    }
+
+    fn contact_text(&self) -> String {
+        let Some(body) = self.html.select(&BODY).next() else {
+            return String::new();
+        };
+        let mut text = String::new();
+        let mut skipped = 0;
+        for edge in body.traverse() {
+            let (node, opening) = match edge {
+                Edge::Open(node) => (node, true),
+                Edge::Close(node) => (node, false),
+            };
+            if skipped > 0 {
+                if opening {
+                    skipped += 1;
+                } else {
+                    skipped -= 1;
+                }
+                continue;
+            }
+            if opening && ElementRef::wrap(node).is_some_and(hidden) {
+                skipped = 1;
+            } else if opening && let Node::Text(value) = node.value() {
+                text.push_str(value);
+                text.push(' ');
+            }
+        }
+        text
+    }
+
+    fn anchors(&self) -> impl Iterator<Item = (ElementRef<'_>, Url)> {
+        self.html.select(&ANCHORS).filter_map(|anchor| {
+            let href = anchor.attr("href")?.trim();
+            if href.is_empty()
+                || hidden(anchor)
+                || anchor.ancestors().any(hidden_node)
+                || anchor.attr("class").is_some_and(|classes| {
+                    classes
+                        .split_ascii_whitespace()
+                        .any(|class| matches!(class, "skip-link" | "skip-to-content"))
+                })
+            {
+                return None;
+            }
+            let href = self.base.join(href).ok()?;
+            let href = cloudflare_email(&href)
+                .and_then(|email| Url::parse(&format!("mailto:{email}")).ok())
+                .unwrap_or(href);
+            Some((anchor, href))
+        })
+    }
+}
+
+fn add_email(address: &str, seen: &mut HashSet<String>, emails: &mut Vec<String>) {
+    let address = address.trim();
+    if emails.len() < CONTACT_LIMIT
+        && EMAIL.is_match(address)
+        && seen.insert(address.to_ascii_lowercase())
+    {
+        emails.push(address.into());
+    }
+}
+
+fn cloudflare_email(url: &Url) -> Option<String> {
+    if !url.path().starts_with("/cdn-cgi/l/email-protection") {
+        return None;
+    }
+    let bytes = url.fragment()?.as_bytes();
+    if bytes.len() < 4 || bytes.len() % 2 != 0 || bytes.len() > 514 {
+        return None;
+    }
+    let decode = |pair: &[u8]| {
+        let digit = |byte: u8| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        };
+        Some((digit(pair[0])? << 4) | digit(pair[1])?)
+    };
+    let key = decode(&bytes[..2])?;
+    let decoded = bytes[2..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| decode(pair).map(|byte| byte ^ key))
+        .collect::<Option<Vec<_>>>()?;
+    let email = String::from_utf8(decoded).ok()?;
+    EMAIL.is_match(&email).then_some(email)
+}
+
+fn anchor_text(anchor: ElementRef<'_>) -> String {
+    let mut text = String::new();
+    for edge in anchor.traverse() {
+        if let Edge::Open(node) = edge {
+            match node.value() {
+                Node::Element(element) if element.name() == "br" || is_block(element.name()) => {
+                    text.push(' ')
+                }
+                Node::Element(element) if element.name() == "img" => {
+                    if let Some(alt) = element.attr("alt") {
+                        text.push_str(alt);
+                        text.push(' ');
+                    }
+                }
+                Node::Text(value) => {
+                    text.push_str(value);
+                    text.push(' ');
+                }
+                _ => {}
+            }
+        }
+    }
+    text
+}
+
+fn hidden_node(node: NodeRef<'_, Node>) -> bool {
+    ElementRef::wrap(node).is_some_and(hidden)
+}
+
+fn hidden(el: ElementRef<'_>) -> bool {
+    matches!(
+        el.value().name(),
+        "script" | "style" | "noscript" | "template" | "svg" | "dialog"
+    ) || el.attr("hidden").is_some()
+        || el
+            .attr("aria-hidden")
+            .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+        || el
+            .attr("aria-modal")
+            .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+        || el
+            .attr("role")
+            .is_some_and(|role| matches!(role, "dialog" | "alertdialog"))
+        || [el.attr("id"), el.attr("class")]
+            .into_iter()
+            .flatten()
+            .flat_map(str::split_ascii_whitespace)
+            .any(|name| {
+                let name = name.to_ascii_lowercase();
+                let normalized = name.replace('_', "-");
+                normalized == "modal"
+                    || normalized.starts_with("modal-")
+                    || (normalized.contains("cookie")
+                        && [
+                            "banner", "consent", "notice", "popup", "modal", "dialog", "overlay",
+                        ]
+                        .iter()
+                        .any(|part| normalized.contains(part)))
+            })
+}
+
+fn boilerplate(el: ElementRef<'_>) -> bool {
+    matches!(
+        el.value().name(),
+        "nav" | "footer" | "aside" | "button" | "form"
+    ) || el
+        .attr("role")
+        .is_some_and(|role| matches!(role, "navigation" | "contentinfo" | "complementary"))
+        || el.attr("class").is_some_and(|classes| {
+            classes
+                .split_ascii_whitespace()
+                .any(|class| matches!(class, "skip-link" | "skip-to-content" | "mobile-navigation"))
+        })
+}
+
+fn heading_level(name: &str) -> Option<usize> {
+    match name.as_bytes() {
+        [b'h', digit @ b'1'..=b'6'] => Some(usize::from(digit - b'0')),
+        _ => None,
+    }
+}
+
+fn normalize(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn normalize_link_text(text: &str) -> String {
+    SPACE_BEFORE_PUNCTUATION
+        .replace_all(&normalize(text), "$1")
+        .into_owned()
+}
+
+fn same_heading(left: &str, right: &str) -> bool {
+    left.eq_ignore_ascii_case(right) || left.to_lowercase() == right.to_lowercase()
+}
+
+fn is_http_link(url: &Url) -> bool {
+    matches!(url.scheme(), "https" | "http")
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+fn is_social_profile(url: &Url) -> bool {
+    if !is_http_link(url) {
+        return false;
+    }
+    let mut segments = url.path().trim_matches('/').split('/');
+    let first = segments.next().unwrap_or("");
+    let second = segments.next();
+    let host = url.host_str().unwrap_or("").trim_start_matches("www.");
+    match host {
+        "linkedin.com" => {
+            matches!(first, "in" | "company" | "school")
+                && second.is_some_and(|name| !name.is_empty())
+        }
+        "x.com" | "twitter.com" => {
+            !first.is_empty()
+                && second.is_none()
+                && !matches!(
+                    first,
+                    "home" | "intent" | "share" | "search" | "explore" | "login" | "i"
+                )
+        }
+        "github.com" => {
+            !first.is_empty()
+                && second.is_none()
+                && !matches!(
+                    first,
+                    "topics"
+                        | "explore"
+                        | "features"
+                        | "login"
+                        | "signup"
+                        | "marketplace"
+                        | "sponsors"
+                )
+        }
+        _ => false,
+    }
+}
+
+fn add_phone(candidate: &str, seen: &mut HashSet<String>, phones: &mut Vec<String>) {
+    if phones.len() == CONTACT_LIMIT {
+        return;
+    }
+    let candidate = candidate.split(';').next().unwrap_or("").trim();
+    let digits: String = candidate.chars().filter(char::is_ascii_digit).collect();
+    if (7..=15).contains(&digits.len()) && seen.insert(digits) {
+        phones.push(candidate.into());
+    }
+}
+
+#[derive(Default)]
+struct Markdown {
+    text: String,
+    breaks: usize,
+    space: bool,
+    quotes: usize,
+    lists: Vec<Option<i64>>,
+    after_anchor: bool,
+}
+
+impl Markdown {
+    // True means this element was rendered in one operation and its subtree should be skipped.
+    fn element(&mut self, el: ElementRef<'_>, opening: bool) -> bool {
+        let name = el.value().name();
+        if !opening {
+            match name {
+                "blockquote" => {
+                    self.quotes = self.quotes.saturating_sub(1);
+                    self.line(2);
+                }
+                "ul" | "ol" => {
+                    self.lists.pop();
+                    self.line(if self.lists.is_empty() { 2 } else { 1 });
+                }
+                "li" => self.line(1),
+                "a" => self.after_anchor = true,
+                _ if is_block(name) || heading_level(name).is_some() => self.line(2),
+                _ => {}
+            }
+            return false;
+        }
+        if let Some(level) = heading_level(name) {
+            self.line(2);
+            self.write(&format!("{} ", "#".repeat(level)));
+        } else {
+            match name {
+                "a" if self.after_anchor => self.space = true,
+                "br" => self.line(1),
+                "blockquote" => {
+                    self.line(2);
+                    self.quotes += 1;
+                }
+                "ul" | "ol" => {
+                    self.line(if self.lists.is_empty() { 2 } else { 1 });
+                    self.lists.push(
+                        (name == "ol")
+                            .then(|| el.attr("start").and_then(|v| v.parse().ok()).unwrap_or(1)),
+                    );
+                }
+                "li" => {
+                    self.line(1);
+                    let mut marker = "  ".repeat(self.lists.len().saturating_sub(1).min(12));
+                    if let Some(Some(number)) = self.lists.last_mut() {
+                        let _ = write!(marker, "{number}. ");
+                        *number = number.saturating_add(1);
+                    } else {
+                        marker.push_str("- ");
+                    }
+                    self.write(&marker);
+                }
+                "pre" | "code" => {
+                    let code = el.text().collect::<String>();
+                    let code = code.trim_matches('\n');
+                    let ticks = code.split(|c| c != '`').map(str::len).max().unwrap_or(0) + 1;
+                    if name == "pre" {
+                        self.line(2);
+                        let fence = "`".repeat(ticks.max(3));
+                        self.write(&fence);
+                        for line in code.split('\n') {
+                            self.line(1);
+                            self.write(line);
+                        }
+                        self.line(1);
+                        self.write(&fence);
+                        self.line(2);
+                    } else if !code.is_empty() {
+                        let fence = "`".repeat(ticks);
+                        let code = normalize(code);
+                        let padding = if code.starts_with('`') || code.ends_with('`') {
+                            " "
+                        } else {
+                            ""
+                        };
+                        self.write(&format!("{fence}{padding}{code}{padding}{fence}"));
+                    }
+                    return true;
+                }
+                _ if is_block(name) => self.line(2),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn line(&mut self, breaks: usize) {
+        self.breaks = self.breaks.max(breaks);
+        self.space = false;
+    }
+
+    fn text(&mut self, text: &str) {
+        for (index, word) in text.split_whitespace().enumerate() {
+            if index != 0 || text.starts_with(char::is_whitespace) {
+                self.space = true;
+            }
+            self.write(word);
+        }
+        self.space |= text.ends_with(char::is_whitespace);
+    }
+
+    fn write(&mut self, text: &str) {
+        if self.breaks > 0 || self.text.is_empty() {
+            if !self.text.is_empty() {
+                for _ in 0..self.breaks {
+                    self.text.push('\n');
+                }
+            }
+            for _ in 0..self.quotes.min(12) {
+                self.text.push_str("> ");
+            }
+        } else if self.space && !self.text.ends_with(' ') {
+            self.text.push(' ');
+        }
+        self.breaks = 0;
+        self.space = false;
+        self.after_anchor = false;
+        self.text.push_str(text);
+    }
+}
+
+fn is_block(name: &str) -> bool {
+    matches!(
+        name,
+        "p" | "div"
+            | "section"
+            | "main"
+            | "article"
+            | "header"
+            | "figure"
+            | "figcaption"
+            | "dd"
+            | "dt"
+            | "tr"
+            | "hr"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semantic_markdown_sections_navigation_and_contacts() {
+        let url = Url::parse("https://example.com/notes/").unwrap();
+        let html = r##"
+            <nav>Navigation <a href="/nav">Nav link</a></nav>
+            <main><a class="skip-link" href="#main">Skip to content</a>
+              <h1>Research &amp; Notes</h1>
+              <p>Useful prose with <strong>emphasis</strong> and <a href="paper.html">the paper</a>.</p>
+              <h2 id="methods">Methods</h2><p>First step <code>sample()</code>.</p>
+              <ul><li>Alpha</li><li>Beta</li></ul>
+              <blockquote>Measured <em>carefully</em>.</blockquote><pre>let x = 1;</pre>
+              <h2>Results</h2><p>Later results.</p>
+            </main>
+            <footer><a href="mailto:person%40example.org">Mail</a><a href="tel:+1-415-555-0123">Call</a>
+              <a href="https://github.com/owner">GitHub</a>
+              <a href="https://www.linkedin.com/in/researcher?trk=footer">LinkedIn</a>
+              <a href="https://x.com/researcher">X</a><a href="https://github.com/owner/repo">Repository</a>
+              <a href="javascript:alert(1)">Unsafe</a></footer><script>not document text</script>
+        "##;
+        let document = Document::parse(html.as_bytes(), &url);
+        let markdown = document.markdown(None);
+        assert!(markdown.contains("# Research & Notes"));
+        assert!(markdown.contains("Useful prose with emphasis and the paper."));
+        assert!(markdown.contains("- Alpha\n- Beta"));
+        assert!(markdown.contains("> Measured carefully."));
+        assert!(!markdown.contains("Navigation"));
+        assert!(markdown.contains("Later results."));
+        let methods = document.markdown(Some(" METHODS "));
+        assert!(methods.starts_with("## Methods"));
+        assert!(methods.contains("sample()"));
+        assert!(!methods.contains("Results"));
+        assert!(!document.markdown(Some("missing")).contains("Research"));
+        assert!(
+            document
+                .links()
+                .iter()
+                .any(|link| link.href.as_str() == "https://example.com/notes/paper.html")
+        );
+        assert_eq!(
+            document
+                .links()
+                .iter()
+                .find(|link| link.href.as_str() == "https://example.com/notes/paper.html")
+                .unwrap()
+                .title,
+            "the paper"
+        );
+        let contacts = document.contact_points();
+        assert_eq!(contacts.emails, ["person@example.org"]);
+        assert_eq!(contacts.phones, ["+1-415-555-0123"]);
+        assert_eq!(contacts.social_profiles.len(), 3);
+        assert!(
+            !document
+                .links()
+                .iter()
+                .any(|link| link.href.scheme() == "javascript")
+        );
+    }
+
+    #[test]
+    fn decodes_cloudflare_protected_email() {
+        let url = Url::parse("https://example.com/").unwrap();
+        assert_eq!(
+            cloudflare_email(
+                &Url::parse(
+                    "https://example.com/cdn-cgi/l/email-protection#5a283f293f3b2839321a3f223b372a363f7435283d"
+                )
+                .unwrap()
+            )
+            .as_deref(),
+            Some("research@example.org")
+        );
+        let document = Document::parse(
+            br#"<main><a href="/cdn-cgi/l/email-protection#5a283f293f3b2839321a3f223b372a363f7435283d">[email protected]</a></main>"#,
+            &url,
+        );
+        let contacts = document.contact_points();
+        assert_eq!(contacts.emails, ["research@example.org"]);
+        assert!(
+            document
+                .links()
+                .iter()
+                .any(|link| link.href.as_str() == "mailto:research@example.org")
+        );
+    }
+}

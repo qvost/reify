@@ -13,9 +13,9 @@ println!("{} exchanges at {}", output.frames.len(), output.final_url);
 # }
 ```
 
-Each call first attempts a bounded HTTP GET to extract embedded SSR JSON. A hit
-returns without discovering or launching Chromium. A miss starts a separate
-Chromium with an isolated temporary profile. Executable
+Each call first attempts a bounded HTTP GET to extract embedded SSR JSON or
+classify a static document. A hit returns without discovering or launching
+Chromium. A miss starts a separate Chromium with an isolated temporary profile. Executable
 selection checks `REIFY_CHROMIUM_PATH` first (an invalid override is an error), then
 Playwright's cache under HOME, then PATH. `with_chromium` overrides discovery.
 Linux Chromium and Playwright headless-shell layouts are supported. Profile
@@ -29,8 +29,12 @@ It requests uncompressed HTML and follows up to three first-party redirects,
 rejecting HTTPS downgrades and URLs with credentials. A redirect that sets cookies
 falls back to Chromium so browser-managed authentication is preserved. Slow
 requests, unsuccessful statuses, unsupported encodings, malformed data, and
-pages with no supported state also fall back. SSR gets at most 500ms or one
-quarter of the caller's budget; both paths share one overall deadline.
+ambiguous application scripts also fall back. Static pages without scripts use
+the HTML response directly. Pages with up to eight same-origin classic scripts
+inspect those scripts concurrently, bounded to 128 KiB each; network, hydration,
+module, search-form, GET-form, or script-loading signals fall back to Chromium.
+SSR gets at most 500ms or one quarter of the caller's budget; both paths share
+one overall deadline.
 
 `ssr::extract_states` recognizes nonempty JSON objects/arrays in inline script IDs
 `__NEXT_DATA__`, `__NUXT_DATA__`, `__remixContext`, and `__INITIAL_STATE__`. It also

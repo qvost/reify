@@ -142,6 +142,14 @@ fn graphql_body(value: &Value) -> bool {
     }
 }
 impl CapturedFrame {
+    /// Whether this frame is an extracted JSON projection of an HTML document
+    /// rather than an observed network request to an API.
+    pub fn is_ssr_projection(&self) -> bool {
+        self.response_headers
+            .keys()
+            .any(|header| header.eq_ignore_ascii_case("x-reify-ssr-state"))
+    }
+
     /// Detect JSON MIME types, including structured `+json` suffixes. An already
     /// parsed response body also establishes JSON when Content-Type is absent/wrong.
     pub fn is_json_response(&self) -> bool {
@@ -178,11 +186,42 @@ pub struct AuthContext {
     /// Credential expiry, if known.
     pub expires_at: Option<DateTime<Utc>>,
 }
+/// Classification based on whether a probe observed API frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SiteType {
+    /// The probe retained at least one API frame.
+    DynamicApplication,
+    /// The probe retained no API frames.
+    StaticDocument,
+}
+/// How a compiled tool interprets its upstream response.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    /// Return an observed API response.
+    #[default]
+    WireRpc,
+    /// Convert the document body to Markdown.
+    DocumentReader,
+    /// Return links discovered in the document.
+    LinkExtractor,
+    /// Return contact details discovered in the document.
+    ContactExtractor,
+}
+impl ToolKind {
+    fn is_wire_rpc(&self) -> bool {
+        *self == Self::WireRpc
+    }
+}
 /// A discoverable tool paired with its upstream execution plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompiledTool {
     /// Public tool signature.
     pub definition: ToolDefinition,
+    /// Older serialized plans omit this field and execute as wire RPCs.
+    #[serde(default, skip_serializing_if = "ToolKind::is_wire_rpc")]
+    pub execution_mode: ToolKind,
     /// Upstream request construction rules.
     pub execution: ExecutionSpec,
 }

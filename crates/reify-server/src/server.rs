@@ -84,8 +84,12 @@ impl AppBuilder for BrowserAppBuilder {
             let output = self.probe.probe(&target, Duration::from_secs(30)).await?;
             let synth = self.synth.clone();
             tokio::task::spawn_blocking(move || {
-                let scope = Target::from_url(output.final_url.clone(), target.goal.clone())?;
-                let compiled = synth.synthesize(&scope, &output.frames, &output.auth)?;
+                let compiled = synth.synthesize_for_page(
+                    &target,
+                    &output.frames,
+                    &output.auth,
+                    &output.final_url,
+                )?;
                 Ok(CachedApp {
                     target,
                     tools: compiled.tools,
@@ -148,32 +152,28 @@ impl State {
         if !target.url.username().is_empty() || target.url.password().is_some() {
             return Err(failure("URL credentials are not supported"));
         }
-        let key = CacheKey::from_target(&target);
-        if !fresh && let Some(app) = self.store.snapshot(&key).await {
-            return Ok(MountedApp {
-                key,
-                token: self.token(key),
-                app,
-                cache_hit: true,
-            });
+        let domain_key = CacheKey::from_target(&target);
+        let document_key = CacheKey::from_document(&target);
+        if !fresh && let Some(mount) = self.cached_mount(document_key, domain_key).await {
+            return Ok(mount);
         }
-        let gate = self.gate(key);
+        let gate = self.gate(domain_key);
         let _guard = gate.lock().await;
-        if !fresh && let Some(app) = self.store.snapshot(&key).await {
-            return Ok(MountedApp {
-                key,
-                token: self.token(key),
-                app,
-                cache_hit: true,
-            });
+        if !fresh && let Some(mount) = self.cached_mount(document_key, domain_key).await {
+            return Ok(mount);
         }
+        let requested = target.clone();
         let built = if fresh {
             self.builder.build_live(target).await?
         } else {
             self.builder.build(target).await?
         };
-        if !built.valid_for(key) {
+        let key = built.key();
+        if built.target != requested || !built.valid_for(key) {
             return Err(failure("compiler returned an invalid tool mount"));
+        }
+        if fresh && key == domain_key {
+            self.store.invalidate(&document_key).await;
         }
         self.store.insert(key, built).await;
         let app = self
@@ -187,6 +187,23 @@ impl State {
             app,
             cache_hit: false,
         })
+    }
+    async fn cached_mount(
+        &self,
+        document_key: CacheKey,
+        domain_key: CacheKey,
+    ) -> Option<MountedApp> {
+        for key in [document_key, domain_key] {
+            if let Some(app) = self.store.snapshot(&key).await {
+                return Some(MountedApp {
+                    key,
+                    token: self.token(key),
+                    app,
+                    cache_hit: true,
+                });
+            }
+        }
+        None
     }
     pub fn gate(&self, key: CacheKey) -> Arc<AsyncMutex<()>> {
         let mut gates = self.gates.lock().expect("mount gate mutex");
@@ -225,13 +242,13 @@ impl State {
 /// Immutable result of resolving or compiling a mounted application.
 #[derive(Clone)]
 pub struct MountedApp {
-    /// Domain/goal compilation identity.
+    /// Domain or document compilation identity, scoped to the goal.
     pub key: CacheKey,
     /// Opaque per-server routing token for MCP request metadata.
     pub token: String,
     /// Shared application snapshot.
     pub app: Arc<CachedApp>,
-    /// True when no browser compilation was needed by this request.
+    /// True when this request reused a previously compiled mount.
     pub cache_hit: bool,
 }
 /// Clonable server configuration. Each instance is one trusted principal's cache.
