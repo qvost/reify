@@ -1,3 +1,59 @@
+# Physical DNS ownership verification (2026-11-27)
+
+`cargo test --workspace`: **399 passed**, no failures, sixteen opt-in benchmarks
+ignored. All 380 preceding cases remain; nineteen normal cases were added.
+Workspace all-target Clippy with warnings denied passes. The final Rust/Cargo
+sources and benchmark driver were frozen before those gates. AST inspection
+still finds zero production unwraps, 32 existing expects and one existing
+unreachable invariant; no production panic sites were added.
+
+Controlled blocking-worker fixtures prove canceled queued inputs stay charged
+until actual destruction, queued aborts skip the backend, running canceled work
+keeps its slot, and runtime shutdown cannot replenish another runtime's capacity.
+Unpolled completed join results, delivered answers and exhausted but retained
+iterators retain admission. I/O failure and test-only backend unwinding release
+it. Literal/unpolled paths need no runtime; malformed hostnames return errors.
+Independent default clients share the authority while connection state stays
+separate. Sixteen simultaneous isolated clients admit exactly two held lookups
+and reject fourteen with typed capacity; aborting their callers still leaves the
+two physical jobs charged until completion.
+
+Real trusted TLS/TCP/UDP fixtures cover shared hostname resolution through origin
+TCP, native QUIC and raw RequestBuilder clients, explicit ports, wrong-hostname
+certificate rejection, and unchanged system-failure suppression. Actual Reqwest
+cause chains preserve typed local capacity; text-only lookalikes and cyclic error
+sources cannot fool or hang classification. Full DNS admission still permits
+warm H2 service without new native suppression, then H3 recovery after release.
+A held native lookup outlives its opportunity deadline without releasing its
+physical slot or dispatching an application request.
+
+All **81** normal transport cases pass under Fat LTO, with four opt-in fixtures
+ignored. The first attempted release comparison exposed a validation error:
+sharing one target directory across detached worktrees let Cargo reuse the
+baseline test binary for the current invocation. Its 62-test count was caught
+before timing. The incorrect log was retained, transport release outputs were
+cleaned, and current was rebuilt. Exact executable inventories now assert
+baseline 62+3 versus current 81+4, including all nineteen new normal DNS cases;
+source hashes alone are not treated as binary identity evidence. Future detached
+comparisons must isolate build directories or explicitly clean the package and
+check inventories before copying final artifacts.
+
+Static implementation review found no concrete production issue and caught two
+fixture defects, both corrected: cleanup ordering on an assertion failure and an
+arbitrary local-port assumption. Only one model family reviewed the designs.
+The rebuilt production Fat LTO/panic-abort workspace and CLI help pass.
+Final source and executable hashes match after all measurements. Five alternating
+public-path comparisons complete 1,200 checked server calls; five current-only
+warm/resumption runs add 1,215, accepting all 100 eligible early redials and zero
+under Disabled. Total 2,415 successful server calls, 2,200 timed + 215 controls.
+Five admission runs complete 2,500 real system lookups/5,000 consumed addresses,
+40 held canceled backend jobs that physically drain, and 500,000 expected local
+rejections, with zero unexpected errors. Median rejection batch mean is 61ns;
+cold-hostname median run p50 increases 0.428ms in the matched fixture. These
+measurements have distinct scopes; `PERFORMANCE.md` records costs and limits.
+Formatting, shell syntax, diff, exact benchmark-harness equivalence, AST and
+source/artifact checks pass. Nothing is pushed remotely.
+
 # Bounded QUIC multi-address verification (2026-11-27)
 
 `cargo test --workspace`: **380 passed**, no failures, fourteen opt-in benchmarks

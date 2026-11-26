@@ -181,7 +181,31 @@ healthy ranges overlap. All 100 eligible warm early redials are accepted. These
 are local fixture results, with exact bounds and limits in the design and
 performance records.
 
-Next audit: shared DNS work ownership across TCP and QUIC, including queued and
-running system resolution after cancellation; native duplex H3 uploads remain a
-later candidate. Source grounding has begun. Keep each increment separately
+The twelfth additional increment gives native QUIC and every TCP builder one
+physical system-DNS authority across clients/runtimes. Its initial 64 slots follow
+queued/running inputs and successful address iterators through actual destruction,
+including cancellation and runtime shutdown. OS/NSS resolution stays in use;
+there is no answer cache or new provider. Native local rejection can use warm H2
+without adding upstream suppression; actual cold rejection remains typed through
+Reqwest so resilience preserves remote health history.
+
+Nineteen new normal cases bring the workspace total to **399**. Warning-denied
+Clippy, 81 transport Fat LTO cases, the production panic-abort build and CLI help
+pass. Manual primitive observation reproduces 128 canceled retained hostname
+captures before physical drainage; controlled ownership tests cover both real
+client paths and unconsumed outputs. Release artifact inventory checks caught
+and corrected baseline reuse from a shared Cargo target before any timing.
+Five matched public-path comparisons plus five warm runs complete **2,415**
+checked server calls with zero errors; all 100 eligible early redials succeed.
+Five component runs also complete 2,500 system lookups, drain 40 held canceled
+jobs, and check 500,000 capacity rejections. Median rejection batch mean is 61ns;
+matched cold-hostname median run p50 increases 0.428ms (about 1.0%) in this fixture.
+Costs, overlapping ranges, common cold-control latency and measurement limits
+are recorded rather than claiming zero overhead.
+
+Next increment: a separately grounded native IPv6 URL identity correction.
+Serialized URL brackets currently flow into DNS and Quinn's TLS server name;
+the primitive rejects `[::1]` while bare `::1` resolves. A real trusted public
+IPv6 regression must establish the end-to-end failure before implementation.
+Native duplex H3 uploads remain a later candidate. Keep each increment separately
 verified and committed. The continuous objective remains active.

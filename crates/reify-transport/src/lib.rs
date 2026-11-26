@@ -3,6 +3,7 @@
 //! Authentication, redirects, status retries and representation caching belong
 //! to callers. This crate never follows a redirect or replays an uncertain call.
 mod body;
+mod dns;
 mod framing;
 mod native;
 mod quic;
@@ -63,20 +64,25 @@ pub struct Observation {
     pub early: EarlyData,
 }
 
-#[derive(Clone)]
 struct Config {
-    tls: rustls::ClientConfig,
+    network: Network,
     timeout: Duration,
     connect_timeout: Duration,
     agent: Option<http::HeaderValue>,
 }
+struct Network {
+    tls: rustls::ClientConfig,
+    dns: Arc<dns::Resolver>,
+    endpoints: OnceCell<native::Endpoints>,
+}
 impl Config {
     fn tcp(&self) -> Result<reqwest::Client, ReifyError> {
-        let mut tls = self.tls.clone();
+        let mut tls = self.network.tls.clone();
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         tls.enable_early_data = false;
         tls.resumption = rustls::client::Resumption::in_memory_sessions(2);
         reqwest::Client::builder()
+            .dns_resolver(self.network.dns.clone())
             .no_proxy()
             .no_gzip()
             .no_brotli()
@@ -151,7 +157,11 @@ impl Builder {
             .with_root_certificates(roots)
             .with_no_client_auth();
         let config = Config {
-            tls,
+            network: Network {
+                tls,
+                dns: dns::Resolver::shared(),
+                endpoints: OnceCell::new(),
+            },
             timeout: self.timeout,
             connect_timeout: self.connect_timeout,
             agent: self
@@ -162,14 +172,7 @@ impl Builder {
                 })
                 .transpose()?,
         };
-        let requests = config.tcp()?;
-        Ok(Client(Arc::new(Pool {
-            config,
-            requests,
-            origins: Mutex::new(HashMap::new()),
-            active: Arc::new(Semaphore::new(MAX_ACTIVE)),
-            endpoints: OnceCell::new(),
-        })))
+        Client::from_config(config)
     }
 }
 struct Pool {
@@ -177,7 +180,6 @@ struct Pool {
     requests: reqwest::Client,
     origins: Mutex<HashMap<String, (Arc<Origin>, Instant)>>,
     active: Arc<Semaphore>,
-    endpoints: OnceCell<native::Endpoints>,
 }
 struct Origin {
     tcp: reqwest::Client,
@@ -201,7 +203,17 @@ struct Lease {
 #[derive(Clone)]
 pub struct Client(Arc<Pool>);
 impl Client {
-    /// Configure an isolated pool; clones share every connection and ticket.
+    fn from_config(config: Config) -> Result<Self, ReifyError> {
+        let requests = config.tcp()?;
+        Ok(Self(Arc::new(Pool {
+            config,
+            requests,
+            origins: Mutex::new(HashMap::new()),
+            active: Arc::new(Semaphore::new(MAX_ACTIVE)),
+        })))
+    }
+    /// Configure an isolated connection/ticket pool; clones share it. All pools
+    /// share process-wide system-DNS admission, without sharing DNS results.
     pub fn builder() -> Builder {
         Builder::default()
     }
@@ -309,11 +321,9 @@ impl Client {
             }
             budget(deadline)?;
             *request.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
-            let response = origin
-                .tcp
-                .execute(request)
-                .await
-                .map_err(|_| failure("HTTP request failed"))?;
+            let response = origin.tcp.execute(request).await.map_err(|error| {
+                dns::capacity(&error).unwrap_or_else(|| failure("HTTP request failed"))
+            })?;
             self.learn(&origin, &response).await;
             let url = response.url().clone();
             let observation = Observation {
@@ -400,8 +410,7 @@ impl Client {
                 .min(deadline.saturating_duration_since(now) / 2);
             let dial_deadline = now + dial_budget;
             let sent = match native::first(
-                &self.0.endpoints,
-                &self.0.config.tls,
+                &self.0.config.network,
                 origin.tickets.clone(),
                 request,
                 deadline,
@@ -416,7 +425,7 @@ impl Client {
                     state.suppressed = Some(Instant::now() + Duration::from_secs(60));
                     return Ok(None);
                 }
-                // Native draining pressure is local, not an upstream fault.
+                // Native/DNS pressure is local, not an upstream fault.
                 Err(native::DialError::LocalCapacity) => return Ok(None),
             };
             early = sent.early;

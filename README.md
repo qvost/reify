@@ -152,6 +152,12 @@ Cold QUIC calls interleave supported DNS families with two owned attempts and
 cannot publish resumption tickets. Each client pool caps pending, live and
 draining native connections together at 320; local pressure permits TCP fallback.
 
+System DNS uses one 64-job admission authority across clients and runtimes.
+Queued/running lookups and retained successful results keep their slots after
+caller cancellation. Local DNS pressure can reuse an existing H2 connection;
+newly rejected lookups return typed capacity errors. OS resolver behavior is
+retained; this is a work-count bound, not a byte or latency guarantee.
+
 QUIC 0-RTT requires explicit anonymous provenance, a body-absent GET/HEAD/OPTIONS,
 no query or URL credentials, and an allowlist of nonsensitive headers. TLS tickets
 are single-use and scoped to an origin and its remembered HTTP/3 settings. A
@@ -191,7 +197,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-All 380 workspace tests pass in the recorded validation environment, including
+All 399 workspace tests pass in the recorded validation environment, including
 local HTTP, TLS and QUIC fixtures. Release benchmarks are opt-in;
 see [VALIDATION.md](VALIDATION.md).
 The performance audit and scoped release measurements are in

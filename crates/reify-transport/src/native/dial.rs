@@ -1,7 +1,7 @@
 //! Bounded, unrequested QUIC selection. Only this module may start connections.
 use super::{DialError, Fresh, dial_error};
 use crate::{
-    MAX_ACTIVE, MAX_ORIGINS, failure,
+    MAX_ACTIVE, MAX_ORIGINS, Network, dns, failure,
     settings::{Sessions, Vault},
 };
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
@@ -10,10 +10,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{
-    sync::OnceCell,
-    time::{Instant, sleep_until, timeout_at},
-};
+use tokio::time::{Instant, sleep_until, timeout_at};
 
 const MAX_NATIVE: usize = MAX_ORIGINS + MAX_ACTIVE;
 const PER_FAMILY: usize = 4;
@@ -216,14 +213,14 @@ pub(super) struct Flight<'a> {
 }
 impl<'a> Flight<'a> {
     pub(super) async fn resolve(
-        endpoints: &'a OnceCell<Endpoints>,
-        tls: &'a rustls::ClientConfig,
+        network: &'a Network,
         vault: Arc<Vault>,
         url: &'a url::Url,
         deadline: Instant,
     ) -> Result<Self, DialError> {
         timeout_at(deadline, async {
-            let endpoints = endpoints
+            let endpoints = network
+                .endpoints
                 .get_or_try_init(|| async { Endpoints::new() })
                 .await
                 .map_err(|_| DialError::Unavailable)?;
@@ -233,12 +230,21 @@ impl<'a> Flight<'a> {
             let port = url
                 .port_or_known_default()
                 .ok_or_else(|| failure("HTTP origin has no port"))?;
-            let resolved = tokio::net::lookup_host((host, port))
+            let resolved = network
+                .dns
+                .lookup(host)
                 .await
-                .map_err(|_| DialError::Unavailable)?;
+                .map_err(|error| match error {
+                    dns::Error::Capacity => DialError::LocalCapacity,
+                    dns::Error::Io(_) => DialError::Unavailable,
+                })?
+                .map(|mut address| {
+                    address.set_port(port);
+                    address
+                });
             Self::resolved(
                 endpoints,
-                tls,
+                &network.tls,
                 vault,
                 host,
                 Addresses::new(resolved, endpoints),

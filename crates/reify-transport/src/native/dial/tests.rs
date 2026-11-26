@@ -13,7 +13,7 @@ fn flight<'a>(
 ) -> Flight<'a> {
     Flight::resolved(
         endpoints,
-        &peer.client.0.config.tls,
+        &peer.client.0.config.network.tls,
         vault,
         "127.0.0.1",
         Addresses::new(addresses, endpoints),
@@ -346,7 +346,7 @@ async fn concurrent_real_starts_count_pending_and_draining_entries_until_idle() 
     let mut tasks = Vec::new();
     for _ in 0..16 {
         let endpoints = endpoints.clone();
-        let tls = peer.client.0.config.tls.clone();
+        let tls = peer.client.0.config.network.tls.clone();
         let barrier = barrier.clone();
         tasks.push(tokio::spawn(async move {
             let flight = Flight::resolved(
@@ -446,11 +446,13 @@ async fn native_pressure_falls_back_without_changing_remote_failure_history_then
     assert!(
         peer.client
             .0
+            .config
+            .network
             .endpoints
             .set(Endpoints::with_limit(1).unwrap())
             .is_ok()
     );
-    let endpoints = peer.client.0.endpoints.get().unwrap();
+    let endpoints = peer.client.0.config.network.endpoints.get().unwrap();
     let sink = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let mut flight = flight(
         &peer,
@@ -487,6 +489,8 @@ async fn a_full_native_gate_preserves_an_existing_reusable_session() {
     assert!(
         peer.client
             .0
+            .config
+            .network
             .endpoints
             .set(Endpoints::with_limit(1).unwrap())
             .is_ok()
@@ -498,7 +502,7 @@ async fn a_full_native_gate_preserves_an_existing_reusable_session() {
         .unwrap()
         .quic_connection;
     response.bytes().await.unwrap();
-    let endpoints = peer.client.0.endpoints.get().unwrap();
+    let endpoints = peer.client.0.config.network.endpoints.get().unwrap();
     let mut extra = flight(
         &peer,
         endpoints,
@@ -555,7 +559,7 @@ async fn canceled_initialized_fresh_closes_only_its_owned_connection() {
     let peer = Peer::new().await;
     peer.seed().await;
     peer.call("/").await.bytes().await.unwrap();
-    let endpoints = peer.client.0.endpoints.get().unwrap();
+    let endpoints = peer.client.0.config.network.endpoints.get().unwrap();
     let mut flight = flight(
         &peer,
         endpoints,
@@ -585,7 +589,7 @@ async fn known_validation_failure_does_not_try_a_later_address_or_dispatch() {
     let endpoints = Endpoints::new().unwrap();
     let mut flight = Flight::resolved(
         &endpoints,
-        &peer.client.0.config.tls,
+        &peer.client.0.config.network.tls,
         Arc::default(),
         "wrong-host.invalid",
         Addresses::new(

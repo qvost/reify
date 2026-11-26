@@ -1,5 +1,95 @@
 # Performance audit
 
+## Shared physical DNS admission (2026-11-27)
+
+The production baseline is `9400bed`. Five alternating comparisons use identical
+public-client fixtures on baseline/current release executables. Each child creates
+20 fresh trusted peers/client pools for each of hostname H2, literal-IP H2 and
+hostname QUIC. H2 advertisement is disabled for the first two modes; each has a
+cold request followed by a warm request. QUIC has an untimed H2 advertisement
+followed by one cold H3 request with EarlyData Disabled. All bodies/statuses,
+protocols and exact server counters are checked. Client/certificate construction,
+controls and teardown are excluded from per-call timing.
+
+These are run p50 values in milliseconds, through complete body consumption:
+
+| Run | Hostname H2 before | After | Literal H2 before | After | Hostname H3 before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 41.651 | 42.379 | 41.497 | 41.492 | 102.762 | 103.695 |
+| 2 | 42.306 | 42.494 | 41.508 | 41.530 | 103.559 | 103.313 |
+| 3 | 42.404 | 42.499 | 41.501 | 41.467 | 103.620 | 103.455 |
+| 4 | 42.034 | 42.476 | 41.820 | 41.498 | 103.243 | 103.569 |
+| 5 | 42.048 | 42.119 | 41.030 | 41.819 | 103.759 | 102.985 |
+| Median | 42.048 | 42.476 | 41.501 | 41.498 | 103.559 | 103.455 |
+
+Cold-hostname median run p50 increases **0.428ms, about 1.0%** in this fixture;
+each paired run increases, by 0.071–0.728ms. Baseline/current run-p50 ranges are
+41.651–42.404 / 42.119–42.499ms. Their overlap does not establish zero overhead.
+Both literal-IP cold controls spend about 41.5ms with no hostname resolution;
+the common cold-path cost was not profiled and must not be labeled DNS time.
+Hostname H3 includes this host's IPv6-first localhost selection against the
+IPv4-only live fixture and the existing 100ms address stagger. Its baseline/
+current ranges overlap at 102.762–103.759 / 102.985–103.695ms. This is not an
+isolated admission-cost, DNS-server, WAN or general H3 speed measurement.
+
+Warm H2 median run p50 is 84.352→82.165 µs for hostname URLs and
+83.363→82.286 µs for literal URLs, with overlapping ranges. Per-child totals are
+**120 server calls: 100 timed + 20 controls, exactly 100 H2 + 20 H3**. Across ten
+children: 1,200 completed calls, zero errors. Per-call p50/p95 use indexes 10/18
+of 20 observations; they are not interpolated quantiles. The small sample size
+and desktop-host variation limit tail comparisons.
+
+Five current-only admission children each hold eight private backend jobs, drop
+their eight callers, and check 100,000 explicit local rejections while every slot
+remains occupied. All eight backend calls then physically complete and all eight
+slots become reusable. Run median batch means are 45, 61, 61, 45, 61 ns per rejection
+(25 batches of 4,000); their median is **61 ns**, with maximum-batch means 56–68 ns.
+These are batch means, not individual-request percentiles or an end-to-end HTTP
+claim. The fixture uses isolated capacity 8 to observe ownership; it does not tune
+or benchmark the production 64-job policy under external DNS load.
+
+Each admission child also performs 500 actual system/NSS localhost lookups and
+consumes 1,000 zero-port loopback addresses. Run p50 values are 116.118, 157.343,
+132.887, 152.382, 122.926 µs; median **132.887 µs**, range 116.118–157.343 µs.
+Run p95 median is 353.759 µs (328.680–369.022); the largest observed call is
+1.173 ms. This current-only scope includes submission, system resolution,
+scheduling and iterator consumption. It is not a matched resolver-overhead claim.
+Total component work: 2,500 actual system lookups / 5,000 consumed addresses,
+40 held backend calls canceled by their awaiters and physically drained, and
+500,000 expected capacity rejections; zero unexpected errors.
+
+Five current-only existing warm/resumption children each complete 243 checked
+calls: 240 timed + 3 controls = 102 H2 + 141 H3. All 100 anonymous early redials are accepted;
+Disabled accepts zero. Median run p50 is 26 µs warm H2 (25–73), 35 µs warm H3 (35–36),
+772 µs confirmed redial (753–794), 664 µs early redial (655–677). These add 1,215
+server calls. Across the entire suite: **2,415 server calls, 2,200 timed + 215 controls,
+zero errors**. No matched warm/resumption speedup is claimed.
+
+Measurements ran 2026-11-26 21:55:00–21:55:48 UTC (November 27 local time), Linux
+x86-64, Rust/Cargo 1.99.1, 16 CPUs, powersave governor; load moved 2.00/1.74/1.36→
+1.37/1.61/1.34 with normal desktop activity. Fat LTO/one codegen unit uses test
+unwinding and test-util/private test seams; the production panic-abort workspace
+build and CLI are separately checked. No profile overrides, CPU sampler or
+allocation profiler were used. No linking occurs during measurement.
+
+The initial shared-target build reused the baseline test executable for current;
+its 62-test count was caught before timing. After cleaning transport outputs,
+current 81+4 and baseline 62+3 executable inventories were checked explicitly.
+Final source/executable hashes match before and after all samples. Baseline
+SHA-256 begins `678bb012718c`; current begins `9b61defe287a`. Full hashes, raw
+outputs, counts, environment, source manifest and the rejected build log are
+retained for this session in `/tmp/reify-dns-ownership`; `/tmp` is not permanent
+project storage. Use separate target directories or clean and check executable
+inventories when reproducing a comparison between worktrees.
+
+Reproduce current scopes:
+
+```sh
+cargo test -p reify-transport --lib --release tests::dns_benchmark::benchmark_hostname_resolution_paths -- --ignored --exact --nocapture
+cargo test -p reify-transport --lib --release dns::tests::benchmark_physical_dns_admission -- --ignored --exact --nocapture
+cargo test -p reify-transport --lib --release tests::benchmark_transport_pool_and_resumption -- --ignored --exact --nocapture
+```
+
 ## Bounded QUIC address selection (2026-11-27)
 
 Five alternating matched release comparisons use production baseline `3cf5040`

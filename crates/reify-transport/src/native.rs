@@ -1,5 +1,5 @@
 use crate::{
-    EarlyData, EarlyDataPolicy,
+    EarlyData, EarlyDataPolicy, Network,
     body::NativeBody,
     budget, early_eligible, failure, header_size, quic,
     settings::{Sessions, Vault},
@@ -8,7 +8,7 @@ use bytes::Bytes;
 use http::{Method, StatusCode, header};
 use reify_core::ReifyError;
 use std::sync::Arc;
-use tokio::{sync::OnceCell, task::JoinHandle, time::Instant};
+use tokio::{task::JoinHandle, time::Instant};
 
 mod dial;
 pub(crate) use dial::Endpoints;
@@ -166,16 +166,14 @@ pub(crate) struct Sent {
 
 /// Select a transport before committing the single cold application request.
 pub(crate) async fn first(
-    endpoints: &OnceCell<Endpoints>,
-    tls: &rustls::ClientConfig,
+    network: &Network,
     vault: Arc<Vault>,
     request: &reqwest::Request,
     deadline: Instant,
     dial_deadline: Instant,
     policy: EarlyDataPolicy,
 ) -> Result<Sent, DialError> {
-    let mut flight =
-        dial::Flight::resolve(endpoints, tls, vault, request.url(), dial_deadline).await?;
+    let mut flight = dial::Flight::resolve(network, vault, request.url(), dial_deadline).await?;
     first_on(&mut flight, request, deadline, policy).await
 }
 

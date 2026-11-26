@@ -89,7 +89,8 @@ QUIC receive windows are 256KiB per stream and 8MiB per connection, with eight
 incoming unidirectional streams and no server-initiated bidirectional streams.
 
 QUIC uses the bounded multi-address selector below; TCP retains its own
-resolver/fallback behavior. Native duplex uploads remain follow-up work.
+address/fallback behavior while sharing physical DNS admission below. Native
+duplex uploads remain follow-up work.
 Body-bearing requests and explicit Host or
 connection-specific fields retain TCP/H2. These restrictions do not relax early
 data eligibility, retry limits, origin isolation, or certificate validation.
@@ -206,3 +207,57 @@ TLS failure with another live candidate, early rejection spacing and ownership
 during critical-stream and SETTINGS waits. The manual public-API comparison
 explicitly requires IPv6-first localhost and checks every body, protocol and
 actual server call. See `VALIDATION.md` and `PERFORMANCE.md` for final results.
+
+## Physical system-DNS ownership
+
+A private resolver now covers native QUIC, every origin TCP client, and the
+request-building TCP client. It uses the existing OS/NSS `ToSocketAddrs` path,
+keeps answer order and duplicates, and moves the existing owned iterator without
+another collection. Bare IPv4/IPv6 literals bypass admission; Hyper retains its
+URL-literal fast path. Config directly owns one private Network containing TLS,
+the shared resolver handle and lazy native endpoints. Builder construction still
+requires neither a runtime nor network access.
+
+All default resolvers in this linked library instance share **64** nonwaiting
+admission slots. Acquiring a slot precedes hostname copying and blocking-pool
+submission. The whole owned Input moves into the closure; its hostname is
+destroyed before its permit. Success transfers the permit to the private address
+iterator, with addresses destroyed before admission. A completed unpolled join
+result or consumed but still retained iterator therefore stays charged. Job drop
+requests abort; queued captures stay charged until Tokio destroys them, and an
+already running OS lookup stays charged through actual completion. Client or
+runtime shutdown cannot create replacement capacity.
+
+This bounds admitted inputs/successful resolver results, including canceled
+retained work, across clients and runtimes using this library instance. It is
+not a byte/thread limit, an answer-size bound, a quota for unrelated libraries or
+separately loaded library copies, or a bound on all Hyper background sockets.
+Once an iterator's values are consumed into downstream connection state, that
+state is outside DNS admission. A stalled OS lookup can permanently occupy a
+slot; contention with other Tokio blocking work can delay progress. There is no
+provider replacement, result cache, dedicated thread service or admission queue.
+The number 64 is initial policy, not a measured optimum or fairness guarantee.
+
+Explicit rejection uses a typed CapacityExceeded cause through Reqwest/Hyper;
+classification inspects at most 32 sources rather than matching error text.
+Native rejection permits neutral TCP fallback without adding H3 suppression: an
+existing H2 connection can still succeed. A new TCP lookup rejected by the same
+authority returns typed local capacity, preserving resilience's neutral treatment.
+Genuine DNS errors and already-admitted lookup timeouts retain existing handling,
+including native failure suppression. All original exchange/body deadlines and
+application replay rules remain authoritative; Reqwest's resolver supplies no
+per-request deadline and does not invent another timeout budget.
+
+Two independently prepared structures were compared: closure/result-owned Tokio
+admission and a dedicated fixed worker service. The first was selected for its
+single authority and smaller lifecycle surface; explicit worker ownership did
+not justify startup/exit states or permanent threads for this count invariant.
+Only the available model family reviewed the designs. The manual native-primitive
+reproduction retained 128 exact hostname captures after caller cancellation
+behind one held worker, then zero after drainage. It proves a lifetime gap, not
+a production incident rate. Grounding, proposals, static review and reproduction
+are retained for this session in `/tmp/reify-dns-ownership`.
+
+An existing native URL-bracket/IPv6-host concern is recorded for a separate
+regression and scope decision; this change does not silently normalize TLS names.
+Native duplex H3 uploads remain further work.

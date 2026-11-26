@@ -10,6 +10,7 @@ use tokio::{
 
 mod address_benchmark;
 mod deadlines;
+mod dns_benchmark;
 
 pub(crate) struct Peer {
     pub(crate) client: Client,
