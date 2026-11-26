@@ -66,6 +66,35 @@ This interface hides encoding, namespace creation, bounded parsing, and tag
 verification behind the existing routing boundary, per boundary-discipline.
 Identity is derived from its one owner rather than synchronized across indexes.
 
+## Implemented shape: bounded mount work
+
+`admission.rs` owns `CompilationAdmission`: a 32-permit semaphore and the weak
+domain-key gate map. `enter(key)` tries to claim capacity before retaining a gate
+or waiter, then returns an opaque guard holding both the actual async mutex guard
+and its permit. The guard spans building, preparation, publication and result
+selection. Failure, timeout and cancellation drop it. There is no admission wait
+queue in front of those 32 permits; excess cold/fresh work returns the existing
+`ReifyError::CapacityExceeded`. MCP bootstrap retains its sanitized tool-error
+response. The count is initial policy, not a production sizing claim.
+
+Ordinary warm lookup precedes admission. Accepted same-key waiters retain one
+gate identity and recheck freshness; separate fresh requests still rebuild live.
+Existing live-gate lookup stays scan-free. New-gate creation prunes dead weak
+entries; with every owner/waiter holding admission, retained gate entries never
+exceed the admitted high-water count of 32. Gate release precedes permit release.
+No participant counter, registry mutation during Drop, or live-gate eviction is
+needed. The weak-map shape from the alternate design supplies a smaller interface
+than the primary sketch's explicit participant ledger.
+
+The production server and CLI builders own their two-slot build permits across
+probing and transfer them into blocking synthesis. Started synthesis therefore
+stays charged when its caller/JoinHandle is canceled. The private server helper
+encodes that transfer; signal-based tests hold actual blocking work through
+awaiter cancellation and worker panic. This bounds built-in synthesis ownership,
+not custom detached tasks or physical browser reaping after probe cancellation.
+Healing still independently owns up to two jobs and 64 queued observations.
+Store preparation requires its separate next admission increment.
+
 ## Synthesis decision
 
 Two complete design passes compared a finite retained UUID directory with
@@ -100,16 +129,13 @@ lookup/invalidation rather than only the codec.
 
 ## Next bounded increments
 
-These are planned work, not guarantees of the identity increment:
+These are planned work, not guarantees of the completed increments:
 
-1. Bound admitted cold/fresh mount futures before gate creation; preserve warm
-   hits and existing live gate identity. Keep built-in synthesis charged until
-   its nonabortable blocking closure finishes.
-2. Bound current store-owned generations and preparation candidates through
+1. Bound current store-owned generations and preparation candidates through
    publication. Make all public writes fallible, without an unchecked preload
    path. Atomically install fresh domain output and retire its exact document;
    preserve retained preparation errors, snapshots and both recovery CAS checks.
-3. Reserve bounded active/cooling authority state for recovery and include
+2. Reserve bounded active/cooling authority state for recovery and include
    preparation in its deadline. Queued observations currently carry keys; the
    expected generation is captured at dequeue, not at the original failed call.
 

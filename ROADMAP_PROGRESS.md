@@ -1,6 +1,6 @@
 # Reify evolution progress
 
-Date: 2026-11-26. Work remains active under the continuous evolution objective.
+Date: 2026-11-27. Work remains active under the continuous evolution objective.
 
 ## Verified implementation sequence
 
@@ -77,9 +77,19 @@ route cost is +187 ns (2.8%); churn RSS growth is 18,812 → 8–12 KiB for 100,
 cycles. RSS is a diagnostic, not a whole-process memory bound. `STATE_DESIGN.md`
 records the architecture and staged limits still to implement.
 
-Next: bound admitted cold/fresh compilation before gate creation, keep warm hits
-independent, and carry built-in synthesis admission through blocking completion.
-Then bound current store generations/preparation and recovery authority state.
+The fourth additional increment bounds admitted cold/fresh compilation at 32
+before retaining a gate or waiter, keeps ordinary warm hits independent, and
+retains built-in server/CLI build permits through actual blocking synthesis
+completion after awaiter cancellation. Weak gate retention stays bounded without
+evicting a live gate. All 270 workspace tests and warning-denied Clippy pass;
+44 release tests, the production Fat LTO/panic-abort build and CLI help pass.
+Five matched release comparisons finish two million listings and one million
+mount cycles with zero errors; overlapping ranges establish no clear speed
+change. A separate full-quota fixture completes 50,000 fully parsed warm
+bootstraps, median run mean 22.046 µs, while 32 suspended builds are held. This
+does not claim active browser contention or a physical child-process bound.
+
+Next: bound current store generations/preparation and recovery authority state.
 Parallel QUIC address selection and native duplex H3 uploads remain further
 candidates. Keep each increment separately verified and committed. The
 continuous objective remains active.

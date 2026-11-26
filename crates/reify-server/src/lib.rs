@@ -1,6 +1,7 @@
 //! Scoped, stateless MCP mounts with shared compilation and passive drift recovery.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+mod admission;
 mod exports;
 pub mod handler;
 pub mod healing;

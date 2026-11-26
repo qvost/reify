@@ -50,7 +50,7 @@ struct CliBuilder {
     synth: Arc<SynthEngine>,
     timeout: Duration,
     metrics: Arc<Mutex<Option<CompileMetrics>>>,
-    slots: tokio::sync::Semaphore,
+    slots: Arc<tokio::sync::Semaphore>,
     profiles_enabled: bool,
 }
 impl AppBuilder for CliBuilder {
@@ -80,8 +80,8 @@ impl AppBuilder for CliBuilder {
         target: Target,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, reify_core::ReifyError>> + Send + '_>> {
         Box::pin(async move {
-            let _permit =
-                self.slots.acquire().await.map_err(|_| {
+            let permit =
+                self.slots.clone().acquire_owned().await.map_err(|_| {
                     reify_core::ReifyError::ExecutionError("compiler stopped".into())
                 })?;
             let started = Instant::now();
@@ -90,6 +90,9 @@ impl AppBuilder for CliBuilder {
             let frames = captured.frames.len();
             let synth = self.synth.clone();
             let (app, synthesis_ms) = tokio::task::spawn_blocking(move || {
+                // A started blocking job outlives a canceled awaiter. Keep the
+                // builder slot in the job until synthesis has actually stopped.
+                let _permit = permit;
                 let output = synth.synthesize_with_documents(
                     &target,
                     &captured.frames,
@@ -172,7 +175,7 @@ where
         synth: Arc::new(SynthEngine::new()),
         timeout,
         metrics: metrics.clone(),
-        slots: tokio::sync::Semaphore::new(2),
+        slots: Arc::new(tokio::sync::Semaphore::new(2)),
         profiles_enabled: !cli.fresh,
     }));
     match cli.command {

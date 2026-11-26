@@ -1,3 +1,33 @@
+# Compilation admission verification (2026-11-27)
+
+`cargo test --workspace`: **270 passed**, no failures, seven opt-in benchmarks
+ignored; all 260 prior tests remain. Workspace Clippy with warnings denied passes.
+Six new unit tests cover same-key gate identity, queued cancellation, bounded
+gate retention through 10,000 distinct keys, typed poison recovery without a
+permit leak, started blocking work retaining its slot after awaiter cancellation,
+and worker panic releasing its slot. Four new integration tests exercise the
+32-request quota, warm library and HTTP bootstrap availability at saturation,
+fresh/cold rejection before builder entry, sanitized MCP errors, cancellation,
+45-second timeout using paused time, invalid compiler output, repeated failures,
+and no partial publication or leaked capacity. No timing sleeps are needed.
+
+`cargo test --release -p reify-server --lib --test compilation_admission --test
+profiles` passes **44 tests** with three opt-in benchmarks ignored, including all
+ten added cases and the existing sub-millisecond prewarmed mount check. The
+separate production `cargo build --workspace --release --bins` and CLI help check
+pass with Fat LTO and panic abort. No production unwrap/expect calls were added;
+the old gate registry expect was removed. The CLI transfers its owned permit into
+its actual blocking synthesis closure as well as the server builder.
+
+Five alternating matched release comparisons complete 2,000,000 real warm HTTP
+listings and 1,000,000 mount/prepared-read/invalidate cycles without errors. Five
+release pressure runs complete 50,000 fully parsed warm bootstraps while 32 builds
+are held, with five expected setup rejections reported separately. Timing ranges,
+CPU diagnostics, fixture scope and limitations are recorded in `PERFORMANCE.md`.
+`STATE_DESIGN.md` distinguishes logical admission from physical child reaping and
+the remaining store/preparation/recovery bounds. `scripts/verify-roadmap.sh`
+includes the added release tests and pressure benchmark.
+
 # Stateless mount identity verification (2026-11-26)
 
 `cargo test --workspace`: **260 passed**, no failures, six opt-in benchmarks

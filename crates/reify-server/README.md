@@ -109,11 +109,21 @@ a lock-free algorithm. No cache lock spans probing, synthesis, or upstream I/O.
 Freshness uses monotonic `created_at` and `ttl`, capped by any known credential
 expiry. Stale snapshots are not served. New inserts prune unrelated expired
 entries. Per-key weakly held async mutexes merge concurrent bootstrap misses;
-waiters check the cache again after acquiring their target's gate. Cancellation
-releases the gate and drops the browser owner. The production builder bounds
-browser concurrency to two, probes with a 30-second budget, and runs synthesis on
-a blocking worker. Bootstrap and recovery builds each have a 45-second outer
-budget. Compiled apps normally live for five minutes.
+waiters check the cache again after acquiring their target's gate. At most 32
+cold/fresh mount futures, including gate/build waiters, are admitted per server.
+Capacity is claimed before gate creation, so gate retention is bounded too.
+Ordinary warm hits bypass this quota; excess cold/fresh work returns
+`ReifyError::CapacityExceeded` locally and the usual sanitized bootstrap tool
+error over MCP. This default is an initial count policy, not a workload SLA.
+
+Cancellation releases mount admission/gates and drops the probe's browser owner.
+The server and CLI production builders hold two live pipeline permits, probe
+with their configured budget (30 seconds in the server builder), and transfer
+permits into blocking synthesis. Started synthesis keeps its permit until it
+actually finishes, including after awaiter cancellation. Physical browser reaping
+may lag probe cancellation; custom detached builder work is outside these bounds.
+Bootstrap has a 45-second outer budget; recovery currently budgets its build
+phase for 45 seconds. Compiled apps normally live for five minutes.
 
 Core's domain BLAKE3 key includes canonical domain/port plus normalized goal and
 excludes path/query/scheme. Wire plans share that compilation scope. Pure document
@@ -129,7 +139,7 @@ decoding and constant-time tag verification precede key lookup. The digest is
 public routing data, not encrypted credentials; tokens still do not authenticate
 users. Missing/expired generations still require recompilation, while remounting
 the same key regenerates the same token. This removes historical token retention;
-it does not yet bound current app residency, queued compilation, caller-owned
+it does not yet bound current app residency, store preparation, caller-owned
 snapshots, or process memory. See [state ownership](../../STATE_DESIGN.md).
 
 The warm-route test times five successful in-process bootstrap cache hits and

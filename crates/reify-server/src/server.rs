@@ -1,5 +1,6 @@
 //! Server construction, production application builder, and per-target compilation gates.
 use crate::{
+    admission::{self, CompilationAdmission},
     failure, handler,
     healing::SelfHealingCoordinator,
     mount_token::MountTokens,
@@ -10,14 +11,13 @@ use reify_core::{ReifyError, cache::CacheKey, domain::Target};
 use reify_probe::ProbeEngine;
 use reify_synth::SynthEngine;
 use std::{
-    collections::HashMap,
     future::Future,
     net::SocketAddr,
     pin::Pin,
-    sync::{Arc, Mutex, Weak},
+    sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+use tokio::sync::Semaphore;
 
 /// Injectable asynchronous compiler boundary; production and fixture builders use
 /// the same mount and healing paths. No external mocking runtime is required.
@@ -39,16 +39,18 @@ pub trait AppBuilder: Send + Sync + 'static {
 pub struct BrowserAppBuilder {
     probe: Arc<ProbeEngine>,
     synth: Arc<SynthEngine>,
-    slots: Semaphore,
+    slots: Arc<Semaphore>,
     profiles_enabled: bool,
 }
 impl BrowserAppBuilder {
-    /// Limit concurrent browser processes to two across bootstrap and recovery.
+    /// Limit live build pipelines to two across bootstrap and recovery.
+    /// Blocking synthesis retains its slot through worker completion; physical
+    /// browser reaping can lag cancellation of the owning probe future.
     pub fn new(probe: Arc<ProbeEngine>, synth: Arc<SynthEngine>) -> Self {
         Self {
             probe,
             synth,
-            slots: Semaphore::new(2),
+            slots: Arc::new(Semaphore::new(2)),
             profiles_enabled: true,
         }
     }
@@ -77,14 +79,15 @@ impl AppBuilder for BrowserAppBuilder {
         target: Target,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         Box::pin(async move {
-            let _permit = self
+            let permit = self
                 .slots
-                .acquire()
+                .clone()
+                .acquire_owned()
                 .await
                 .map_err(|_| failure("compiler closed"))?;
             let output = self.probe.probe(&target, Duration::from_secs(30)).await?;
             let synth = self.synth.clone();
-            tokio::task::spawn_blocking(move || {
+            admission::blocking(permit, move || {
                 let compiled = synth.synthesize_with_documents(
                     &target,
                     &output.frames,
@@ -127,7 +130,7 @@ pub(crate) struct State {
     pub builder: Arc<dyn AppBuilder>,
     pub healing: SelfHealingCoordinator,
     pub proxy: std::sync::OnceLock<UpstreamProxy>,
-    pub gates: Mutex<HashMap<CacheKey, Weak<AsyncMutex<()>>>>,
+    admission: CompilationAdmission,
     tokens: MountTokens,
     pub origins: Vec<String>,
 }
@@ -154,8 +157,7 @@ impl State {
         if !fresh && let Some(mount) = self.cached_mount(document_key, domain_key).await {
             return Ok(mount);
         }
-        let gate = self.gate(domain_key);
-        let _guard = gate.lock().await;
+        let _compilation = self.admission.enter(domain_key).await?;
         if !fresh && let Some(mount) = self.cached_mount(document_key, domain_key).await {
             return Ok(mount);
         }
@@ -202,16 +204,6 @@ impl State {
         }
         None
     }
-    pub fn gate(&self, key: CacheKey) -> Arc<AsyncMutex<()>> {
-        let mut gates = self.gates.lock().expect("mount gate mutex");
-        if let Some(gate) = gates.get(&key).and_then(Weak::upgrade) {
-            return gate;
-        }
-        gates.retain(|_, gate| gate.strong_count() > 0);
-        let gate = Arc::new(AsyncMutex::new(()));
-        gates.insert(key, Arc::downgrade(&gate));
-        gate
-    }
     pub fn resolve(&self, token: &str) -> Option<CacheKey> {
         self.tokens.resolve(token)
     }
@@ -250,7 +242,7 @@ impl ReifyServer {
                 builder,
                 healing,
                 proxy: std::sync::OnceLock::new(),
-                gates: Mutex::new(HashMap::new()),
+                admission: CompilationAdmission::default(),
                 tokens: MountTokens::new(),
                 origins: vec![],
             }),

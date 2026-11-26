@@ -1,5 +1,64 @@
 # Performance audit
 
+## Bounded compilation admission (2026-11-27)
+
+The server now admits at most 32 cold/fresh mount futures, including gate/build
+waiters; warm cache hits bypass that quota. Built-in server/CLI synthesis retains
+its two-slot build permit until the actual blocking worker finishes, including
+after awaiter cancellation. These are ownership bounds established by tests and
+implementation, not throughput or whole-process memory claims.
+
+Five alternating matched release runs against `a55249f` give the following run
+means. Both before/after ranges overlap, so these measurements do **not** establish
+a speed improvement or regression. Median warm-list time is +105 ns (1.5%); median
+mount-cycle time is -143 ns (0.9%).
+
+| Run | Warm list before, ns | Warm list after, ns | Mount cycle before, ns | Mount cycle after, ns |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 6,946 | 7,051 | 15,083 | 15,172 |
+| 2 | 7,017 | 7,044 | 14,215 | 15,038 |
+| 3 | 7,051 | 7,078 | 15,210 | 15,043 |
+| 4 | 6,945 | 7,002 | 15,186 | 15,057 |
+| 5 | 6,854 | 7,111 | 15,239 | 14,998 |
+| Median | 6,946 | 7,051 | 15,186 | 15,043 |
+| Range | 6,854–7,051 | 7,002–7,111 | 14,215–15,239 | 14,998–15,172 |
+
+The unchanged warm fixture collects all 200,000 complete Axum responses per run
+and parses/checks the first and last. The identical frozen churn fixture checks
+every profile mount/prepared-read/invalidate cycle, including final token
+stability. Across both sides, **2,000,000 listings** and **1,000,000 mount cycles**
+succeed with zero errors. Both use concurrency one and matched server-only Fat
+LTO/one codegen unit/panic-abort dependency graphs. Churn RSS growth is 8–12 KiB on
+both sides; this allocator/resident diagnostic supplies no new memory guarantee.
+
+The new `benchmark_warm_bootstrap_under_cold_saturation` fixture holds 32 admitted
+custom build futures, proves one additional cold call is rejected before builder
+entry, then times 10,000 ordinary cached MCP bootstraps per run. Every timed body
+is fully collected and parsed, and checks HTTP success, request ID, tool name,
+schema count, stable mount token, and absence of tool errors. Five current-code
+runs measure **22,795, 22,383, 21,544, 21,679, 22,046 ns** per request: median
+**22.046 µs**, range **21.544–22.795 µs**. All **50,000** timed requests succeed;
+the five expected setup rejections are counted separately. The 32 held builds per
+run finish outside timing. This is logical admission saturation with suspended
+fixture builders, not active browser/CPU contention or a before/after claim.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, `powersave` governor. Load was
+0.59/1.38/1.58 before comparison and 0.69/1.25/1.52 afterward. Comparison child
+CPU/wall ratios are 0.9959–0.9974; pressure fixture ratios are 0.9948–0.9957. These
+single-process drivers are CPU limited; no sampling/allocation profiler was
+available and no per-function cost is inferred. Network I/O, sockets, browsers,
+physical child reaping, custom detached tasks, store preparation bounds and
+arbitrary schema bytes are excluded. The pressure timing additionally includes
+JSON parsing and full per-response assertions.
+
+Raw runs, executable/source hashes, environment and the pre-measurement claim are
+retained for this session in `/tmp/reify-compilation-runs`. The measurements above
+survive that temporary directory. Reproduce the current pressure fixture with:
+
+```sh
+cargo test --release -p reify-server --test compilation_admission benchmark_warm_bootstrap_under_cold_saturation -- --ignored --exact --nocapture
+```
+
 ## Constant-size mount identity (2026-11-26)
 
 Removing lifetime token maps trades a small measured CPU cost for constant-size
@@ -44,8 +103,8 @@ ratios were 0.9968–0.9974: the single-process drivers, routing, serializers an
 profile preparation are CPU limited. No sampling/allocation profiler was
 available, so no per-function cost is inferred. Setup, sockets, browsers, WAN
 I/O, simultaneous callers, and general arbitrary-schema memory use are excluded.
-Current store residency and queued compilation still need their own admission
-limits; see `STATE_DESIGN.md`.
+That identity increment left store residency and compilation admission for
+separate work; current owner bounds are described in `STATE_DESIGN.md`.
 
 The churn comparison uses identical frozen source and Rust flags against matched
 server-only release dependency graphs; the committed example differs only in
@@ -256,8 +315,8 @@ server hot paths use prepared shared data.
 That optimization did not add browser pooling, speculative mutation retries,
 shortened observation windows, unbounded buffers, or unmeasured HTTP pool tuning.
 Expiry pruning still scans cache entries during insertion. The later stateless
-identity increment removes lifetime token maps; store residency and compilation
-admission remain separate capacity work, described in `STATE_DESIGN.md`.
+identity increment removes lifetime token maps. Bounded mount admission is also
+implemented; store residency/preparation remain separate work in `STATE_DESIGN.md`.
 
 ## Release measurement
 
