@@ -1,5 +1,65 @@
 # Performance audit
 
+## Physical Chromium ownership and cleanup (2026-11-27)
+
+This increment establishes an ownership bound, with **no speedup claim**. One
+shared registry admits at most 64 queued startups, live owners and unfinished
+reapers combined; uncertain cleanup quarantines its slot. Five interleaved
+current-only Fat LTO release runs measure the following separate scopes:
+
+| Run | Reservation cycle mean, ns | Real Chromium lifecycle, µs | Startup, µs | Cleanup, µs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 67 | 533,511 | 32,695 | 500,815 |
+| 2 | 66 | 530,800 | 29,953 | 500,846 |
+| 3 | 64 | 531,570 | 30,739 | 500,830 |
+| 4 | 64 | 533,145 | 31,949 | 501,194 |
+| 5 | 61 | 532,356 | 31,541 | 500,814 |
+| Median | 64 | 532,356 | 31,541 | 500,830 |
+| Range | 61–67 | 530,800–533,511 | 29,953–32,695 | 500,814–501,194 |
+
+Each registry child performs 100,000 successful reserve/drop cycles with capacity
+64 and 63 retained owners. All **500,000 cycles** succeed, with **five expected
+full-capacity setup rejections** reported separately and zero errors. Timing
+includes lock/count bookkeeping, Arc ownership, black-box use and Drop. It
+excludes setup/final drain, the last-owner completion notification, browser or
+thread creation, sockets and I/O. No allocation count is inferred.
+
+Each real-browser child starts one installed Chromium, awaits its DevTools
+announcement, drops the owner, and waits for child exit, stderr join and profile
+removal. All **five browsers** start and finish cleanup, all **five profiles** are
+removed, admission is reusable, and there are zero errors. The full lifecycle
+timer includes native startup, isolated profile creation, threads, readiness,
+the preserved 500ms SIGTERM grace, final kill/wait, reader join, filesystem cleanup
+and completion waiting. It excludes executable discovery, page navigation and
+capture, synthesis, HTTP/MCP calls and external network access. This is complete
+browser startup/cleanup cost, not complete website compilation latency.
+
+Cleanup occupies approximately 94% of this lifecycle fixture and is dominated
+by the intentional 500ms grace. Child CPU/wall ratios are 0.125–0.172 for actual
+browsers and 0.951–0.964 for the short registry children, including child startup
+in those external ratios. No sampling/allocation profiler is installed, so no
+per-function attribution is claimed. The 63-retained microfixture excludes the
+idle lifecycle's final notification; these different operations cannot establish
+its removable share of whole-probe latency or a before/after improvement.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, `powersave` governor; load
+1.23/1.68/1.64 before and after measurement. Other desktop processes remained
+present. All compilation and checks finished before timing. Tests use Fat LTO,
+one codegen unit and unwinding; the separate production panic-abort build and CLI
+help pass. Chromium is Playwright headless shell **156.0.8078.4**, selected through
+the measured children's `REIFY_CHROMIUM_PATH`. The final test artifact SHA256 is
+`ac089c388420bd4575172f68a03a0c475fcaa8007eed1310e565c467111465a6`.
+Source hashes were checked before and after timing. Raw runs, binary/browser
+hashes, environment and the pre-measurement protocol are retained for this session
+in `/tmp/reify-process-runs`; the table above preserves the measurements.
+
+Reproduce with an installed Chromium executable:
+
+```sh
+cargo test --release -p reify-probe --lib process::admission::tests::benchmark_process_reservations -- --ignored --exact --nocapture
+REIFY_CHROMIUM_PATH=/path/to/chromium cargo test --release -p reify-probe --lib process::tests::unix::benchmark_real_chromium_cleanup -- --ignored --exact --nocapture
+```
+
 ## Expired compilation rejection with a live incumbent (2026-11-27)
 
 Compiler output is checked before preparation and again under the publication

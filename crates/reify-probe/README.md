@@ -99,14 +99,27 @@ requests are removed; redirects replace state for the reused request ID, capturi
 the final hop. Continuous requests, long polling, and missing load events can
 exhaust the overall deadline, which returns an error rather than partial output.
 
+One shared process registry admits at most **64 queued launches, live browser
+owners and unfinished reapers combined**. Explicit and discovered launches reserve
+before entering Tokio's blocking pool; excess launches immediately return
+`ReifyError::CapacityExceeded`. Cancellation transfers no capacity back while
+the actual queued/startup work or physical cleanup still owns it. This is an
+initial count policy, not a bound on browser RSS, threads or arbitrary descendants.
+
 On success, failure, or future cancellation, the browser owner starts a runtime-
 independent reaper thread. On Unix it signals the dedicated process group with
 SIGTERM, allows 500ms, sends SIGKILL to remaining group members, waits for the child,
-and removes the profile. The child is deliberately not reaped before the final
-group signal, preventing process ID reuse. Non-Unix platforms use child kill/wait;
-Unix process groups provide the descendant cleanup guarantee. Reaping runs in the
-background and can finish after `probe` returns. OS termination of the host process
-cannot guarantee execution of Rust destructors.
+joins its stderr reader, and removes the profile. The child is deliberately not
+reaped before the final group signal, preventing process ID reuse. Non-Unix
+platforms use child kill/wait. Descendants that escape the dedicated Unix group
+are outside that guarantee; an inherited stderr pipe can retain the reader and
+its admission slot. Reaping can finish after `probe` returns. Failed native reaper
+thread creation performs synchronous cleanup through the same owned task.
+
+Failed child wait, reader completion, or profile deletion quarantines that slot
+until process restart. Cleanup waiting reports the failure, and no public clear
+operation can admit more work on an uncertain cleanup. Already-removed profiles
+count as clean. OS termination of the host cannot guarantee Rust destructors run.
 
 ## Capture and credentials
 
@@ -144,17 +157,22 @@ or included in Debug output. This fresh browser has no pre-existing user login.
 
 `cargo test -p reify-probe` covers static/tracker and first-party filtering, API
 retention, cookie/auth/CSRF assembly, protocol parsing, real loopback WebSocket
-correlation and closure, mocked filesystem discovery, and (Unix) child cleanup
-with an executable that ignores SIGTERM. Internal tests cover capture joins,
+correlation and closure, mocked filesystem discovery, queued/canceled startup,
+completion notification, and (Unix) real child/profile cleanup. Linux 64-bit tests
+force native thread creation failures; filesystem and reader failures exercise
+quarantine. Internal tests cover capture joins,
 redirect/failure removal, Base64 JSON, and body limits. These deterministic fixtures
 need no browser installation or external HTTP service. A live website smoke test
 requires Chromium and network access and is separate from these unit tests.
 
 The CLI shuts down its owning runtime before calling the blocking
-`process::wait_for_cleanup` process-exit hook. Managed-child accounting includes
-both live children and independent reapers, preventing the binary from exiting
-before normal SIGKILL/reap/profile-cleanup work completes. Embedders must drop or
-cancel browser owners before calling this hook; it does not cancel live probes.
+`process::wait_for_cleanup` process-exit hook. Completion notifications include
+queued startup, live children, stderr-reader joins and profile cleanup. Embedders
+must stop new launches and drop or cancel browser owners before waiting. The hook
+does not cancel live probes or forget owners on timeout; it reports poisoned or
+quarantined state as an error. It needs no running async runtime and does not poll.
+The opt-in real Chromium lifecycle benchmark requires an installed executable;
+normal ownership fixtures need neither Chromium nor external network access.
 
 ## Speculative mutation discovery
 

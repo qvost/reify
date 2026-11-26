@@ -147,8 +147,11 @@ Cancellation releases mount admission/gates and drops the probe's browser owner.
 The server and CLI production builders hold two live pipeline permits, probe
 with their configured budget (30 seconds in the server builder), and transfer
 permits into blocking synthesis. Started synthesis keeps its permit until it
-actually finishes, including after awaiter cancellation. Physical browser reaping
-may lag probe cancellation; custom detached builder work is outside these bounds.
+actually finishes, including after awaiter cancellation. A separate process-wide
+64-owner registry in `reify-probe` retains admission from queued Chromium startup
+through physical child/reader/profile cleanup, including canceled probes. Failed
+cleanup quarantines its slot until process restart. Custom detached builder work
+and browser RSS are outside these count bounds.
 Bootstrap and recovery have a cooperative 45-second outer budget, including
 preparation/publication. Tokio timeouts do not preempt synchronous custom code
 or kill started blocking work. Compiled apps normally live for five minutes.

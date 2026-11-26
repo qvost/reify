@@ -1,3 +1,49 @@
+# Physical Chromium ownership verification (2026-11-27)
+
+`cargo test --workspace`: **343 passed**, no failures, thirteen opt-in benchmarks
+ignored; all 320 preceding cases remain. Workspace/all-target Clippy with warnings
+denied passes. Twenty-three new tests cover shared finite admission, concurrent
+reservation and completion notification, zero/extreme wait durations, poison and
+quarantine, canceled queued startup, runtime shutdown, failed spawn, endpoint
+failure, startup deadlines, reader joins, actual child/profile cleanup, missing
+profiles and real cleanup failures. No existing test was removed or disabled.
+
+An unchanged public integration regression first fails on `98d5c88`: a launch
+queued behind a held one-thread blocking pool is invisible to cleanup waiting.
+It passes after admission moves before queueing. Internal signal-driven tests
+also retain the reservation after cancellation and runtime shutdown. An actual
+reader join is held while the cleanup API reaches a one-second timeout; the slot
+and profile remain owned until that reader is released. A paused Tokio clock
+exercises the ten-second startup deadline while native cleanup still completes.
+
+Linux 64-bit fixtures force real native stderr/reaper thread creation failures
+using an unsupported stack size. The reaper fallback runs synchronously and the
+child PID/profile disappear before capacity is reused. A real filesystem error
+and a failed reader join quarantine capacity and report cleanup failure; removing
+the offending file does not clear quarantine. Reader panic/poison fixtures use
+test unwinding and do not claim production panic-abort recovery. Normal process
+fixtures require no Chromium installation or external network access.
+
+The first release attempt exposed intermittent Linux `ETXTBSY` when executing a
+newly written fixture. Static executable scripts now avoid writes during parallel
+child creation. All final harness/source changes precede the successful rebuild.
+Final Fat LTO release tests pass **75 cases** across Probe unit, process admission,
+probe, action and deep-crawl suites, with two opt-in benchmarks ignored. The old
+profile-deletion polling loop in an existing test now uses real cleanup completion.
+
+The production AST audit finds zero `unwrap()` calls and 32 existing `expect`
+calls, one fewer than before: a ready process now owns a mandatory endpoint.
+Formatting, shell syntax and diff checks pass. `scripts/verify-roadmap.sh` includes
+the release suites and both new benchmark scopes; the real lifecycle benchmark
+explicitly requires installed Chromium.
+
+The separate production Fat LTO/panic-abort build and resulting CLI help pass.
+Five final-artifact release runs complete 500,000 reservation cycles with five
+expected setup rejections and no errors. Five real Chromium startup/cleanup runs
+finish with five profiles removed and capacity reusable. Source hashes match
+before and after measurement. `PERFORMANCE.md` records all runs and exclusions;
+the microfixture does not establish whole-probe latency or a speedup.
+
 # Fresh compiler publication verification (2026-11-27)
 
 `cargo test --workspace`: **320 passed**, no failures, eleven opt-in benchmarks

@@ -1,44 +1,50 @@
 //! Chromium discovery, isolated profiles, startup detection, and independent reaping.
 use crate::failure;
 use reify_core::ReifyError;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 use tokio::sync::oneshot;
 use url::Url;
-static MANAGED_CHILDREN: AtomicUsize = AtomicUsize::new(0);
-struct ReapingChild;
-impl Drop for ReapingChild {
-    fn drop(&mut self) {
-        MANAGED_CHILDREN.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-/// Wait for managed children and reapers after their owning async runtime has
+mod admission;
+use admission::{Lease, Registry};
+
+const MAX_OWNERS: usize = 64;
+static OWNERS: LazyLock<Arc<Registry>> = LazyLock::new(|| Arc::new(Registry::new(MAX_OWNERS)));
+
+/// Wait for admitted startup work, managed children and reapers after their async runtime has
 /// shut down. This blocking process-exit hook lets SIGKILL/reaping finish before
-/// the host exits; callers must drop all browser owners first.
+/// the host exits; callers must stop new launches and drop browser owners first. Waits on completion
+/// notifications, without polling. A timeout does not kill or forget an owner.
 pub fn wait_for_cleanup(timeout: Duration) -> Result<(), ReifyError> {
-    let start = std::time::Instant::now();
-    while MANAGED_CHILDREN.load(Ordering::Acquire) != 0 {
-        if start.elapsed() >= timeout {
-            return Err(failure(
-                "Chromium cleanup",
-                "managed browser did not finish reaping",
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    Ok(())
+    OWNERS.wait(timeout)
 }
 
 /// A browser whose process group is terminated and reaped even if the async runtime exits.
 pub struct ChromiumProcess {
-    child: Option<Child>,
+    _owner: ProcessOwner,
+    endpoint: Url,
+}
+
+struct ProcessOwner(Option<ReapTask>);
+
+struct ReapTask {
+    child: Child,
+    reader: Option<std::thread::JoinHandle<()>>,
     profile: PathBuf,
-    endpoint: Option<Url>,
+    // Fields drop after the cleanup body, with the lease last.
+    _lease: Lease,
+}
+
+fn remove_profile(profile: &Path) -> bool {
+    match std::fs::remove_dir_all(profile) {
+        Ok(()) => true,
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
 }
 fn executable(path: &Path) -> bool {
     let Ok(meta) = path.metadata() else {
@@ -144,6 +150,8 @@ pub fn devtools_endpoint(line: &str) -> Option<Url> {
 }
 impl ChromiumProcess {
     /// Launch with a fresh profile and wait at most ten seconds for DevTools.
+    /// A shared 64-owner limit includes queued startup and physical cleanup;
+    /// excess launches return `ReifyError::CapacityExceeded` without waiting.
     pub async fn launch(binary: &Path) -> Result<Self, ReifyError> {
         Self::launch_optional(Some(binary.to_owned())).await
     }
@@ -151,26 +159,43 @@ impl ChromiumProcess {
         Self::launch_optional(None).await
     }
     async fn launch_optional(binary: Option<PathBuf>) -> Result<Self, ReifyError> {
+        Self::launch_in(binary, OWNERS.clone()).await
+    }
+    async fn launch_in(binary: Option<PathBuf>, owners: Arc<Registry>) -> Result<Self, ReifyError> {
+        let lease = owners.reserve()?;
         // The blocking closure owns its process guard. If the await is canceled,
-        // dropping the detached task's output still terminates/reaps its child.
-        let (mut process, rx) = tokio::task::spawn_blocking(move || {
+        // dropping its output still reaps its child. Admission is already visible
+        // to shutdown even while this closure is waiting in the blocking pool.
+        let (owner, rx) = tokio::task::spawn_blocking(move || {
             let binary = match binary {
                 Some(binary) => binary,
                 None => discover()?,
             };
-            Self::spawn(&binary)
+            Self::spawn(
+                &binary,
+                lease,
+                std::thread::Builder::new().name("reify-chromium-stderr".into()),
+            )
         })
         .await
         .map_err(|_| failure("Chromium launch", "blocking worker failed"))??;
-        process.endpoint = Some(
-            tokio::time::timeout(Duration::from_secs(10), rx)
-                .await
-                .map_err(|_| failure("Chromium startup", "DevTools timeout"))?
-                .map_err(|_| failure("Chromium startup", "exited without a DevTools endpoint"))?,
-        );
-        Ok(process)
+        Self::ready(owner, rx).await
     }
-    fn spawn(binary: &Path) -> Result<(Self, oneshot::Receiver<Url>), ReifyError> {
+    async fn ready(owner: ProcessOwner, rx: oneshot::Receiver<Url>) -> Result<Self, ReifyError> {
+        let endpoint = tokio::time::timeout(Duration::from_secs(10), rx)
+            .await
+            .map_err(|_| failure("Chromium startup", "DevTools timeout"))?
+            .map_err(|_| failure("Chromium startup", "exited without a DevTools endpoint"))?;
+        Ok(Self {
+            _owner: owner,
+            endpoint,
+        })
+    }
+    fn spawn(
+        binary: &Path,
+        mut lease: Lease,
+        reader_builder: std::thread::Builder,
+    ) -> Result<(ProcessOwner, oneshot::Receiver<Url>), ReifyError> {
         let profile = std::env::temp_dir().join(format!("reify-chromium-{}", uuid::Uuid::new_v4()));
         let mut directory = std::fs::DirBuilder::new();
         #[cfg(unix)]
@@ -215,82 +240,112 @@ impl ChromiumProcess {
         let child = match command.spawn() {
             Ok(c) => c,
             Err(e) => {
-                let _ = std::fs::remove_dir_all(&profile);
+                if !remove_profile(&profile) {
+                    lease.quarantine();
+                }
                 return Err(failure("spawn Chromium", e));
             }
         };
-        MANAGED_CHILDREN.fetch_add(1, Ordering::AcqRel);
-        let mut process = Self {
-            child: Some(child),
+        let mut owner = ProcessOwner(Some(ReapTask {
+            child,
+            reader: None,
             profile,
-            endpoint: None,
-        };
+            _lease: lease,
+        }));
+        let process = owner
+            .0
+            .as_mut()
+            .ok_or_else(|| failure("Chromium startup", "missing owner"))?;
         let stderr = process
             .child
-            .as_mut()
-            .and_then(|c| c.stderr.take())
+            .stderr
+            .take()
             .ok_or_else(|| failure("Chromium stderr", "pipe missing"))?;
         let (tx, rx) = oneshot::channel();
-        std::thread::spawn(move || {
-            let mut tx = Some(tx);
-            // Keep draining after discovery so browser logging cannot fill the pipe.
-            // read_until with take bounds individual lines, including malicious launch wrappers.
-            let mut reader = BufReader::new(stderr);
-            let mut line = Vec::with_capacity(256);
-            loop {
-                line.clear();
-                use std::io::Read;
-                match reader.by_ref().take(64 * 1024).read_until(b'\n', &mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if let Some(url) = devtools_endpoint(&String::from_utf8_lossy(&line))
-                            && let Some(tx) = tx.take()
-                        {
-                            let _ = tx.send(url);
+        process.reader = Some(
+            reader_builder
+                .spawn(move || {
+                    let mut tx = Some(tx);
+                    // Keep draining after discovery so browser logging cannot fill the pipe.
+                    // read_until with take bounds individual lines, including malicious launch wrappers.
+                    let mut reader = BufReader::new(stderr);
+                    let mut line = Vec::with_capacity(256);
+                    loop {
+                        line.clear();
+                        use std::io::Read;
+                        match reader.by_ref().take(64 * 1024).read_until(b'\n', &mut line) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                if let Some(url) =
+                                    devtools_endpoint(&String::from_utf8_lossy(&line))
+                                    && let Some(tx) = tx.take()
+                                {
+                                    let _ = tx.send(url);
+                                }
+                            }
                         }
                     }
-                }
-            }
-        });
-        Ok((process, rx))
+                })
+                .map_err(|error| failure("Chromium stderr reader", error))?,
+        );
+        Ok((owner, rx))
     }
     /// Announced endpoint; discovery uses its port with `/json/version`.
     pub fn endpoint(&self) -> &Url {
-        self.endpoint
-            .as_ref()
-            .expect("launch returns only after discovery")
+        &self.endpoint
     }
 }
-impl Drop for ChromiumProcess {
+
+impl ProcessOwner {
+    fn reap(&mut self, builder: std::thread::Builder) -> std::io::Result<()> {
+        if let Some(process) = self.0.take() {
+            // ReapTask also cleans up when a failed thread creation drops this
+            // closure. That rare fallback is synchronous, not a leaked child.
+            builder.spawn(move || drop(process))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for ProcessOwner {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let profile = self.profile.clone();
-            let registration = ReapingChild;
-            std::thread::spawn(move || {
-                let _registration = registration;
-                #[cfg(unix)]
-                {
-                    // The child starts a dedicated process group. Its PID remains owned
-                    // until wait(), so it cannot be recycled before these signals.
-                    unsafe {
-                        libc::kill(-(child.id() as i32), libc::SIGTERM);
-                    }
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = child.kill();
-                }
-                // Do not call try_wait before the final group signal: reaping the
-                // leader early would permit PID/process-group reuse.
-                std::thread::sleep(Duration::from_millis(500));
-                #[cfg(unix)]
-                unsafe {
-                    libc::kill(-(child.id() as i32), libc::SIGKILL);
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = std::fs::remove_dir_all(profile);
-            });
+        let _ = self.reap(std::thread::Builder::new().name("reify-chromium-reaper".into()));
+    }
+}
+
+impl Drop for ReapTask {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            // The child starts a dedicated process group. Its PID remains owned
+            // until wait(), so it cannot be recycled before these signals.
+            unsafe {
+                libc::kill(-(self.child.id() as i32), libc::SIGTERM);
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = self.child.kill();
+        }
+        // Do not call try_wait before the final group signal: reaping the
+        // leader early would permit PID/process-group reuse.
+        std::thread::sleep(Duration::from_millis(500));
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
+        }
+        let _ = self.child.kill();
+        let reaped = self.child.wait().is_ok();
+        let reader_finished = self
+            .reader
+            .take()
+            .is_none_or(|reader| reader.join().is_ok());
+        let profile_removed = remove_profile(&self.profile);
+        if !reaped || !reader_finished || !profile_removed {
+            self._lease.quarantine();
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

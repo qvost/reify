@@ -319,13 +319,11 @@ async fn process_drop_reaps_and_cleans_profile() {
     let profile = PathBuf::from(lines.next().unwrap());
     assert!(profile.exists());
     drop(process);
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while profile.exists() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    tokio::task::spawn_blocking(|| process::wait_for_cleanup(Duration::from_secs(3)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!profile.exists());
     assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
 }
 #[tokio::test]

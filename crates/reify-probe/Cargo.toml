@@ -27,6 +27,7 @@ base64.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 reify-synth = { path = "../reify-synth" }
 http.workspace = true
 bytes.workspace = true

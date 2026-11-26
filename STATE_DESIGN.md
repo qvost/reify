@@ -92,7 +92,8 @@ probing and transfer them into blocking synthesis. Started synthesis therefore
 stays charged when its caller/JoinHandle is canceled. The private server helper
 encodes that transfer; signal-based tests hold actual blocking work through
 awaiter cancellation and worker panic. This bounds built-in synthesis ownership,
-not custom detached tasks or physical browser reaping after probe cancellation.
+not custom detached tasks. Physical browser ownership has its separate shared
+registry described below.
 Healing still independently owns up to two jobs and 64 queued observations.
 
 ## Implemented shape: store residency and preparation
@@ -221,6 +222,45 @@ MCP errors. Late-expired prepared candidates are constructed explicitly at the
 publication boundary; virtual Tokio time is not treated as a clock for
 `std::Instant` or UTC credential expiry.
 
+## Implemented shape: physical browser ownership
+
+One runtime-independent `Registry` owns a mutex-protected active/quarantined
+count and a completion condition variable. Its shared initial limit is **64**
+startup/process/reaper reservations, covering explicit public launches and
+automatic discovery. A private non-Clone `Lease` reserves before `spawn_blocking`,
+moves into that actual closure, then follows the child and reaper. Cancellation,
+queued work and runtime shutdown cannot release admission ahead of their owner.
+Full admission returns the existing typed local capacity error without queueing.
+
+Startup owns `ProcessOwner` and its endpoint receiver; a ready `ChromiumProcess`
+owns that guard and a mandatory `Url`. This two-phase shape removes the former
+optional-endpoint expect. The guard transfers one `ReapTask` into a fallible
+native reaper thread; task destruction also performs synchronous cleanup when
+native thread creation fails. Stderr-reader thread creation is fallible too.
+
+The reaper preserves the 500ms SIGTERM grace, final process-group signal before
+leader wait, stderr join and profile deletion. The lease is the last field to
+drop. Failed child wait, reader join or profile deletion quarantines one slot
+until process restart; already-absent profiles are clean. This rejects future
+work rather than allowing uncertain cleanup to accumulate without a count bound.
+There is no public quarantine reset. Other slots remain reusable.
+
+`wait_for_cleanup` now waits on completion notifications and includes queued
+startup, live children, reader joins and reapers. Timeout preserves owners;
+poison and quarantine return errors. Admission/wait need no Tokio runtime, while
+lease destruction recovers poisoned storage solely to release and notify without
+a second panic. Callers must stop new launches and drop owners before waiting;
+this is a process-exit hook, not an admission-closing shutdown operation.
+
+The selected global registry covers built-in and direct public callers without
+adding a separate per-engine pool or aggregate tracking map. Sixty-four is an
+explicit initial count policy, not measured production sizing. Escaped process
+groups and arbitrary browser RSS/threads are outside the guarantee. An escaped
+descendant holding stderr can retain a slot indefinitely; cleanup waiting times
+out and admission stays bounded. Real Linux native-failure, filesystem-error and
+reader-completion fixtures exercise these paths. A public canceled queued-launch
+regression fails on the preceding implementation before passing with this owner.
+
 ## Synthesis decision
 
 Two complete design passes compared a finite retained UUID directory with
@@ -253,15 +293,11 @@ Performance and full gate results are recorded in `PERFORMANCE.md` and
 `VALIDATION.md`; `examples/mount_churn.rs` exercises real publication/prepared
 lookup/invalidation rather than only the codec.
 
-## Next state improvements
+## Remaining scope
 
-These are planned work, not guarantees of the completed increments:
-
-1. Extend resource ownership through physical Chromium reaping. Logical build
-   limits currently release on canceled probe futures before their independent
-   process-group reapers finish; this remaining gap is documented, not bounded.
-
-Chosen count defaults will be explicit initial policy, not measured production
-SLAs. Caller-held Arcs/clones, arbitrary payload sizes, custom detached builder
-internals, and physical browser reaping require separate guarantees. The count
-bounds above do not establish a whole-process memory limit.
+The staged identity, compilation, store, recovery and physical browser owner
+counts are implemented. Chosen defaults remain initial policy, not measured
+production SLAs. Caller-held Arcs/clones, arbitrary payload sizes, custom detached
+builder internals and escaped process groups require separate guarantees. These
+owner counts do not establish a whole-process memory limit. Further changes need
+fresh grounding and their own regression and measurement scope.

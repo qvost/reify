@@ -16,6 +16,7 @@ cargo test -p reify-server --release --test mount_identity
 cargo test -p reify-server --release --test compilation_admission
 cargo test -p reify-server --release --test store_capacity
 cargo test -p reify-server --release --test publication_freshness
+cargo test --release -p reify-probe --lib --test probe --test process_admission --test action --test deep_crawl
 cargo test -p reify-server --release --test publication_freshness benchmark_expired_mount_rejection -- --ignored --exact --nocapture
 cargo test -p reify-server --release --test store_capacity benchmark_full_store_replacement -- --ignored --exact --nocapture
 cargo test -p reify-server --release --test compilation_admission benchmark_warm_bootstrap_under_cold_saturation -- --ignored --exact --nocapture
@@ -24,6 +25,9 @@ cargo test -p reify-transport --lib --release tests::benchmark_transport_pool_an
 cargo test -p reify-server --lib --release response_cache::tests::benchmark_warm_lookup -- --ignored --nocapture
 cargo test -p reify-core --lib --release domain::body::tests::benchmark_form_encoding -- --ignored --nocapture
 cargo test -p reify-probe --release --test deep_crawl crawls_four_sections_in_parallel_and_follows_one_more_level -- --exact --nocapture
+cargo test -p reify-probe --lib --release process::admission::tests::benchmark_process_reservations -- --ignored --exact --nocapture
+# Requires installed Chromium; set REIFY_CHROMIUM_PATH to select an executable.
+cargo test -p reify-probe --lib --release process::tests::unix::benchmark_real_chromium_cleanup -- --ignored --exact --nocapture
 cargo test -p reify-server --release --test exports benchmark_prepared_export_lists -- --ignored --exact --nocapture
 cargo test -p reify-server --release --lib resilience::tests::benchmark_origin_admission -- --ignored --exact --nocapture
 cargo test -p reify-server --release --test resilience benchmark_rate_enforcement -- --ignored --exact --nocapture

@@ -1,0 +1,2 @@
+#!/bin/sh
+echo 'DevTools listening on ws://attacker.invalid:12345/' >&2

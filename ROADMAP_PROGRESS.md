@@ -133,8 +133,20 @@ trusted stale preloads and obsolete-CAS precedence. Nine new tests bring the
 workspace total to 320, including held-writer checks, all expiry forms, actual
 MCP error handling and successful later recovery.
 
-Next: extend resource admission through physical Chromium reaping, rather than
-only the logical lifetime of a canceled probe future.
-Parallel QUIC address selection and native duplex H3 uploads remain further
-candidates. Keep each increment separately verified and committed. The
-continuous objective remains active.
+The ninth additional increment bounds physical Chromium ownership at 64 queued
+startups, live owners and unfinished reapers together. One non-Clone reservation
+follows actual blocking startup through child wait, stderr join and profile
+cleanup. Completion notifications replace cleanup polling; native thread creation
+failures retain synchronous cleanup, and uncertain cleanup quarantines capacity.
+Twenty-three new tests bring the workspace total to **343**, with all preceding
+cases retained, warning-denied Clippy, 75 targeted Fat LTO release cases, the
+production panic-abort build and CLI help passing. The public queued-startup
+regression fails on the previous implementation. Five current-only release runs
+complete 500,000 reservation cycles at 63 retained owners, median mean 64 ns.
+Five real Chromium lifecycles complete with five profiles removed, median
+532.356 ms including the preserved 500ms cleanup grace. Both scopes report zero
+errors; no speedup or complete website compilation latency is claimed.
+
+Next audit: extreme transport deadline arithmetic, followed by parallel QUIC
+address selection and native duplex H3 uploads. Keep each increment separately
+verified and committed. The continuous objective remains active.
