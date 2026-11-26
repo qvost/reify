@@ -2,6 +2,7 @@
 use crate::{
     failure, handler,
     healing::SelfHealingCoordinator,
+    mount_token::MountTokens,
     proxy::UpstreamProxy,
     store::{CachedApp, ServerStore},
 };
@@ -121,18 +122,13 @@ pub fn prewarmed_app(target: Target) -> Result<Option<(&'static str, CachedApp)>
         },
     )))
 }
-#[derive(Default)]
-pub(crate) struct MountRegistry {
-    by_key: HashMap<CacheKey, Arc<str>>,
-    by_token: HashMap<Arc<str>, CacheKey>,
-}
 pub(crate) struct State {
     pub store: ServerStore,
     pub builder: Arc<dyn AppBuilder>,
     pub healing: SelfHealingCoordinator,
     pub proxy: std::sync::OnceLock<UpstreamProxy>,
     pub gates: Mutex<HashMap<CacheKey, Weak<AsyncMutex<()>>>>,
-    pub mounts: Mutex<MountRegistry>,
+    tokens: MountTokens,
     pub origins: Vec<String>,
 }
 impl State {
@@ -184,7 +180,7 @@ impl State {
             .ok_or_else(|| failure("compiled credentials are already expired"))?;
         Ok(MountedApp {
             key,
-            token: self.token(key),
+            token: self.tokens.issue(key),
             app,
             cache_hit: false,
         })
@@ -198,7 +194,7 @@ impl State {
             if let Some(app) = self.store.snapshot(&key).await {
                 return Some(MountedApp {
                     key,
-                    token: self.token(key),
+                    token: self.tokens.issue(key),
                     app,
                     cache_hit: true,
                 });
@@ -216,28 +212,8 @@ impl State {
         gates.insert(key, Arc::downgrade(&gate));
         gate
     }
-    pub fn token(&self, key: CacheKey) -> String {
-        let mut registry = self.mounts.lock().expect("mount registry mutex");
-        if let Some(token) = registry.by_key.get(&key) {
-            return token.to_string();
-        }
-        let token: Arc<str> = uuid::Uuid::new_v4().to_string().into();
-        registry.by_key.insert(key, token.clone());
-        registry.by_token.insert(token.clone(), key);
-        token.to_string()
-    }
     pub fn resolve(&self, token: &str) -> Option<CacheKey> {
-        // Every minted token is a hyphenated UUID. Reject oversized metadata
-        // before hashing it while holding the registry lock.
-        if token.len() != 36 {
-            return None;
-        }
-        self.mounts
-            .lock()
-            .expect("mount registry mutex")
-            .by_token
-            .get(token)
-            .copied()
+        self.tokens.resolve(token)
     }
 }
 /// Immutable result of resolving or compiling a mounted application.
@@ -275,7 +251,7 @@ impl ReifyServer {
                 healing,
                 proxy: std::sync::OnceLock::new(),
                 gates: Mutex::new(HashMap::new()),
-                mounts: Mutex::new(MountRegistry::default()),
+                tokens: MountTokens::new(),
                 origins: vec![],
             }),
         }

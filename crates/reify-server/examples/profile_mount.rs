@@ -25,7 +25,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut samples = Vec::with_capacity(1000);
     for _ in 0..1000 {
-        // Every sample starts with a separate empty cache and mount registry.
+        // Every sample starts with a separate empty cache and routing namespace.
         let server = ReifyServer::with_builder(builder.clone());
         let target = target.clone();
         let start = Instant::now();

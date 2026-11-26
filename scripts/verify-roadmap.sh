@@ -5,6 +5,9 @@ cd "$(dirname "$0")/.."
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p reify-transport --lib --release
+cargo test -p reify-server --lib --release mount_token::tests
+cargo test -p reify-server --release --test mount_identity
+cargo run --release -p reify-server --example mount_churn -- 100000
 cargo test -p reify-transport --lib --release tests::benchmark_transport_pool_and_resumption -- --ignored --exact --nocapture
 cargo test -p reify-server --lib --release response_cache::tests::benchmark_warm_lookup -- --ignored --nocapture
 cargo test -p reify-core --lib --release domain::body::tests::benchmark_form_encoding -- --ignored --nocapture

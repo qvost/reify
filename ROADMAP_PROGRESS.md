@@ -66,7 +66,20 @@ from 18.425 to 14.740 µs and prompt-list time from 26.182 to 18.175 µs. All 20
 timed responses return the expected catalog counts with no errors.
 The production Fat LTO/panic-abort build and CLI help check also pass.
 
-Further candidates include bounded mount/compilation state, parallel QUIC address
-selection, and native duplex H3 uploads. Select each increment from measured
-bottlenecks and verified correctness gaps. Keep changes
-separately verified and committed. The continuous objective remains active.
+The third additional increment removes both lifetime token maps. A server-scoped
+authenticated token derives stable identity from the actual compilation key and
+one 32-byte secret, preserving tokens across expiry, invalidation, remount and
+healing. All 260 workspace tests and warning-denied Clippy pass; all 12 new cases
+also pass under Fat LTO, as do the production build and CLI help check. Five
+alternating release runs complete two million real warm HTTP lists and one
+million mount/prepared-read/invalidate cycles without errors. The measured warm
+route cost is +187 ns (2.8%); churn RSS growth is 18,812 → 8–12 KiB for 100,000
+cycles. RSS is a diagnostic, not a whole-process memory bound. `STATE_DESIGN.md`
+records the architecture and staged limits still to implement.
+
+Next: bound admitted cold/fresh compilation before gate creation, keep warm hits
+independent, and carry built-in synthesis admission through blocking completion.
+Then bound current store generations/preparation and recovery authority state.
+Parallel QUIC address selection and native duplex H3 uploads remain further
+candidates. Keep each increment separately verified and committed. The
+continuous objective remains active.

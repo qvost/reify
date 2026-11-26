@@ -1,3 +1,30 @@
+# Stateless mount identity verification (2026-11-26)
+
+`cargo test --workspace`: **260 passed**, no failures, six opt-in benchmarks
+ignored, with all 248 prior tests retained. Workspace Clippy with warnings denied
+passes. Twelve new tests cover exact digest round trips, constant-size codec
+ownership through 10,000 distinct keys, all key/tag payload bytes, malformed and
+oversized metadata, versions, canonical base64, independent server namespaces,
+server clones, runtime-independent construction, successful fresh replacement,
+expiry/invalidation/remount token stability, historical goal churn, tools/
+resources/prompts routing, and bootstrap recovery with invalid old route data.
+The existing healing/document/export tests exercise the same new token path.
+
+`cargo test --release -p reify-server --lib --test mount_identity` also passes:
+30 unit tests and six identity integration tests, including all 12 added cases,
+with two opt-in unit benchmarks ignored. These test binaries use Fat LTO. The
+separate production `cargo build --workspace --release --bins --examples` passes
+with Fat LTO and panic abort; the resulting `reify --help` succeeds. No production
+unwrap/expect sites were added; both old registry-lock expect calls were removed.
+
+Five alternating matched release runs complete 2,000,000 successful real warm
+HTTP listings and 1,000,000 successful mount/prepared-read/invalidate cycles. The
+historical token is checked again after churn. Process RSS diagnostics and the
+measured CPU tradeoff are recorded in `PERFORMANCE.md`; neither is presented as a
+whole-process memory guarantee. `scripts/verify-roadmap.sh` includes the new
+release identity checks and public churn example. `STATE_DESIGN.md` records the
+two design alternatives, ownership decision, compatibility and remaining limits.
+
 # Prepared exporter verification (2026-11-26)
 
 `cargo test --workspace`: **248 passed**, no failures, six opt-in benchmarks

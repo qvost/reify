@@ -76,7 +76,10 @@ compiled `tools/call` requests. Each request routes independently; there is no
 implicit last-used target, connection affinity, MCP session header, or global
 listing of mounted credentials/tools. Scoped lists always include `reify`.
 Refresh a stale mount by calling `reify` again. Tokens remain stable for a cache
-key during the server's lifetime, including successful healing swaps.
+key during the server's lifetime, including expiry, invalidation/remount, and
+successful healing swaps. Cloned servers share a token namespace; independently
+constructed servers reject each other's tokens. Treat the returned string as
+opaque rather than parsing it as a UUID.
 
 `Mcp-Cache-Scope`, `Mcp-Ttl-Ms`, `Mcp-Stream`, and companion bridge hints are Reify
 extensions parsed through core's borrowed header view. Goal-specific mounts use
@@ -112,13 +115,22 @@ browser concurrency to two, probes with a 30-second budget, and runs synthesis o
 a blocking worker. Bootstrap and recovery builds each have a 45-second outer
 budget. Compiled apps normally live for five minutes.
 
-Core's BLAKE3 key intentionally includes canonical domain/port plus normalized
-goal and excludes path/query/scheme. Requests in that compilation scope share a
-mount. This is a compiled-app cache, not a response cache. Preloading via `store()`
-is a trusted embedding API; supply validated tools and appropriately scoped auth.
-The token registry retains one opaque token per mounted key for the server's
-lifetime; deployments with unlimited distinct targets should rotate/partition
-server instances or add a host-level capacity policy.
+Core's domain BLAKE3 key includes canonical domain/port plus normalized goal and
+excludes path/query/scheme. Wire plans share that compilation scope. Pure document
+plans instead include the full canonical page URL, preserving their fixed GET
+destination; mount lookup prefers that document entry over a domain fallback.
+Preloading via `store()` is a trusted embedding API; supply validated tools and
+appropriately scoped auth.
+
+Routing identity retains one 32-byte server secret rather than a collection of
+historical keys/tokens. The current opaque token is 89 bytes: a version marker,
+base64url compilation digest, and full keyed BLAKE3 tag. Fixed-width canonical
+decoding and constant-time tag verification precede key lookup. The digest is
+public routing data, not encrypted credentials; tokens still do not authenticate
+users. Missing/expired generations still require recompilation, while remounting
+the same key regenerates the same token. This removes historical token retention;
+it does not yet bound current app residency, queued compilation, caller-owned
+snapshots, or process memory. See [state ownership](../../STATE_DESIGN.md).
 
 The warm-route test times five successful in-process bootstrap cache hits and
 checks a median below 10ms. It is a small-fixture smoke budget, not a universal

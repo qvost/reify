@@ -1,5 +1,64 @@
 # Performance audit
 
+## Constant-size mount identity (2026-11-26)
+
+Removing lifetime token maps trades a small measured CPU cost for constant-size
+identity ownership. The actual warm `tools/list` route is **2.8% slower** in this
+fixture: median run mean **6.795 → 6.982 µs** (+187 ns). Complete profile
+mount/prepared-read/invalidate cycles are **5.6% slower**, **14.277 → 15.070 µs**.
+The codec itself retains one 32-byte secret, independent of historical keys.
+
+Five alternating runs per side, concurrency one, production Fat LTO/one codegen
+unit/panic-abort builds, baseline `764657b`:
+
+| Run | Warm list before, ns | Warm list after, ns | Mount cycle before, ns | Mount cycle after, ns | Churn RSS growth before/after, KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6,786 | 7,042 | 14,277 | 15,317 | 18,812 / 8 |
+| 2 | 6,862 | 6,982 | 14,296 | 15,261 | 18,812 / 8 |
+| 3 | 6,767 | 7,057 | 14,518 | 15,061 | 18,812 / 12 |
+| 4 | 6,803 | 6,912 | 14,233 | 15,068 | 18,812 / 8 |
+| 5 | 6,795 | 6,911 | 14,222 | 15,070 | 18,812 / 12 |
+| Median | 6,795 | 6,982 | 14,277 | 15,070 | 18,812 / 8 |
+| Range | 6,767–6,862 | 6,911–7,057 | 14,222–14,518 | 15,061–15,317 | 18,812 / 8–12 |
+
+The warm fixture is the existing `examples/hot_paths.rs`: 200,000 complete Axum
+responses per run, a synthesized 64-field tool and the root tool, including
+request construction/parsing, mount resolution, serialization and full body
+collection. It parses/checks the first and last responses. All **2,000,000** timed
+responses succeed. The longer opaque token (36 → 89 bytes) is included in the real
+request, so its parsing/wire cost is part of this comparison.
+
+`examples/mount_churn.rs` warms the catalog once, then uses one server to compile
+and install a profile for each goal, verify its fresh prepared tool, and invalidate
+it. Every timed iteration checks a cache miss, expected tool and prepared result;
+the final remount must return its original token. Only constant caller state is
+retained. All **1,000,000** timed mount cycles succeed. Each process samples Linux
+`VmRSS` after warmup and after 100,000 cycles. Those 18,812 versus 8–12 KiB deltas
+are diagnostic resident growth, including allocator behavior; they are not heap
+allocation counts, per-entry sizes, or proof of a whole-process memory cap. The
+constant identity-owner bound comes from the codec's type/implementation/tests.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, `powersave` governor; load averaged
+about 1.85/2.30/1.91 before and 1.26/2.06/1.86 after comparison. Child CPU/wall
+ratios were 0.9968–0.9974: the single-process drivers, routing, serializers and
+profile preparation are CPU limited. No sampling/allocation profiler was
+available, so no per-function cost is inferred. Setup, sockets, browsers, WAN
+I/O, simultaneous callers, and general arbitrary-schema memory use are excluded.
+Current store residency and queued compilation still need their own admission
+limits; see `STATE_DESIGN.md`.
+
+The churn comparison uses identical frozen source and Rust flags against matched
+server-only release dependency graphs; the committed example differs only in
+formatting. The warm source is unchanged between builds. Binaries, source hashes,
+CPU measurements, environment and raw runs are retained for this session in
+`/tmp/reify-state-runs`; the measurements above survive that temporary directory.
+Reproduce the current paths with:
+
+```sh
+cargo run --release -p reify-server --example hot_paths -- 200000
+cargo run --release -p reify-server --example mount_churn -- 100000
+```
+
 ## Prepared resource and prompt catalogs (2026-11-26)
 
 The complete in-process listing routes are faster: median run-mean latency fell
@@ -194,11 +253,11 @@ live only while readers hold snapshots. The store uses short Tokio locks, not a
 lock-free algorithm. Public owned lookup and one-shot rendering APIs remain;
 server hot paths use prepared shared data.
 
-No browser pooling, speculative mutation retries, shortened observation windows,
-unbounded buffers, or unmeasured HTTP pool tuning was added. Expiry pruning still
-scans cache entries during insertion, and the mount registry retains tokens for
-the server lifetime. Large-cardinality write contention and capacity policy need
-a separate workload measurement.
+That optimization did not add browser pooling, speculative mutation retries,
+shortened observation windows, unbounded buffers, or unmeasured HTTP pool tuning.
+Expiry pruning still scans cache entries during insertion. The later stateless
+identity increment removes lifetime token maps; store residency and compilation
+admission remain separate capacity work, described in `STATE_DESIGN.md`.
 
 ## Release measurement
 

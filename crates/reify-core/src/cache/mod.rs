@@ -5,6 +5,11 @@ use std::{borrow::Cow, fmt};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CacheKey([u8; 32]);
 impl CacheKey {
+    /// Restore an exact compilation digest without hashing it again.
+    /// This does not authenticate the key or establish a principal boundary.
+    pub const fn from_bytes(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
     /// Hash a versioned, length-prefixed domain and goal tuple. Paths, queries,
     /// fragments, credentials, and scheme are deliberately excluded. Nondefault
     /// ports remain part of the authority. This is a compilation key, not an
