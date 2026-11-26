@@ -203,9 +203,29 @@ matched cold-hostname median run p50 increases 0.428ms (about 1.0%) in this fixt
 Costs, overlapping ranges, common cold-control latency and measurement limits
 are recorded rather than claiming zero overhead.
 
-Next increment: a separately grounded native IPv6 URL identity correction.
-Serialized URL brackets currently flow into DNS and Quinn's TLS server name;
-the primitive rejects `[::1]` while bare `::1` resolves. A real trusted public
-IPv6 regression must establish the end-to-end failure before implementation.
-Native duplex H3 uploads remain a later candidate. Keep each increment separately
-verified and committed. The continuous objective remains active.
+The thirteenth additional increment fixes native IPv6 URL identity. A borrowed
+host removes serialization brackets only for typed IPv6; DNS and Quinn TLS share
+that bare identity while HTTP authority/origin/ticket keys retain their original
+form. The trusted baseline first reproduces H2 fallback where H3 is required.
+The corrected public IPv6 path works with zero DNS capacity, preserves authority
+and reuse, rejects wrong IP SANs without TCP replay, and resumes accepted early
+data. A portable host test and platform-aware fixture classifier complete five
+new normal cases, bringing the workspace total to **404**.
+
+Warning-denied Clippy, 86 transport Fat LTO cases, production panic-abort and CLI
+help pass. Static review's Windows fixture omission was corrected before the
+final freeze. Five current-only IPv6 runs plus five existing warm controls
+complete **1,415** checked calls with zero errors and all 150 eligible early
+redials accepted. IPv6 median run p50 is 1720.466µs cold, 140.063µs immediate
+reuse, 710.969µs early redial; no before/after speedup is claimed. Exact scope,
+platform limits and fixture differences are recorded in the design/performance
+records. Source/executable inventories and hashes match after measurement.
+
+Next audit: physical TCP connector ownership after Hyper backgrounds a started
+connection when pool checkout wins. Source traces show this can outlive Reify's
+logical lease and origin row, while ordinary cancellation/reuse/coalescing and
+connect timeouts provide important counterevidence. A controlled held-TLS
+experiment with a cold-cancel control must establish the behavior before any
+new admission feature is selected. Native duplex H3 uploads remain a later
+candidate. Keep each increment separately verified and committed; the continuous
+objective remains active.

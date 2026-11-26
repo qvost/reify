@@ -258,6 +258,46 @@ behind one held worker, then zero after drainage. It proves a lifetime gap, not
 a production incident rate. Grounding, proposals, static review and reproduction
 are retained for this session in `/tmp/reify-dns-ownership`.
 
-An existing native URL-bracket/IPv6-host concern is recorded for a separate
-regression and scope decision; this change does not silently normalize TLS names.
-Native duplex H3 uploads remain further work.
+The DNS increment deliberately left native IPv6 bracket normalization to the
+separately verified correction below. Native duplex H3 uploads remain further work.
+
+## Native IPv6 transport identity
+
+The native cold-flight boundary now borrows one transport host from the validated
+URL. Only a typed `Url::host()` IPv6 variant loses its serialization brackets;
+DNS/IPv4 names remain unchanged. That same borrowed string goes to both system
+resolution and Quinn's certificate server-name input. No allocation, URL rewrite,
+new public type or resolver bypass for DNS names is introduced. Missing or
+inconsistent host data returns ReifyError rather than relying on a panic.
+
+HTTP authority remains `[::1]:port`; the complete original URL still feeds the
+request URI and serialized origin/ticket key. Bare IPv6 parsing therefore uses
+the existing literal path even when DNS admission is full, while TLS verifies
+the actual IP SAN. A resolved IP never replaces a DNS certificate identity.
+Ticket scoping and conservative early-data/replay policy stay authoritative.
+
+The baseline `97e0dff` trusted public-client regression bootstraps H2 over real
+IPv6 loopback, learns H3, then incorrectly returns H2 at zero DNS capacity. The
+serialized bracketed host cannot take the literal bypass; OS primitive evidence
+also rejects `[::1]` while resolving `::1`. The correction selects H3 and reuses
+its actual connection with the same bracketed HTTP authority. A trusted wrong
+IP SAN (`::2`) is rejected on both paths; the native handshake reaches the peer
+and sends no application call or TCP replacement. Accepted anonymous IPv6 early
+redial proves the original origin/ticket identity is usable after normalization.
+
+The fixture's client-facing TCP/UDP legs use IPv6; its existing internal relay
+and QUIC server use IPv4. This is not an IPv6-only host deployment claim. Ordinary
+socket tests skip only known address/family unavailability; unrelated binding
+failures fail. A pure classifier covers Windows, Linux/Android and Apple/BSD raw
+address-family codes as well as typed errors, without claiming those platforms
+were executed. The opt-in benchmark requires IPv6 and fails if it is unavailable.
+Portable host cases always cover IPv6, mapped IPv6, IPv4, DNS/IDNA, TLS-name type,
+malformed/missing hosts and unchanged URL/origin serialization.
+
+A borrowed helper was chosen over a new typed DNS/TLS endpoint struct: one
+consumer needs the distinction, while two stored views would add surface without
+another invariant to enforce here. Static review found no production issue and
+caught a Windows fixture-classification omission, corrected with a portable
+classification test. Only the available model family reviewed this scope.
+Grounding, failing evidence, review and final measurement artifacts are retained
+for this session in `/tmp/reify-ipv6-identity`.

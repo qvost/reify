@@ -1,5 +1,72 @@
 # Performance audit
 
+## Native IPv6 identity (2026-11-27)
+
+This correctness increment has current-only measurements, not a before/after
+speedup claim. The saved trusted baseline `97e0dff` regression returns H2 instead
+of H3 after advertisement at zero DNS capacity. The corrected borrowed host
+identity enables actual IPv6 H3, preserves bracketed authority, and verifies the
+IP certificate. Final workspace/Clippy, 86 normal transport release cases, and
+the separate production Fat LTO/panic-abort build pass before measurement.
+
+Five release children each create ten trusted IPv6 peers and client pools with
+isolated DNS capacity zero. Each performs one untimed H2 bootstrap, timed cold
+H3, timed immediate H3 reuse, and timed accepted anonymous early redial. Ticket
+readiness and close are outside call timing. Bodies/status/protocols, bracketed
+authority, connection identity/reuse and early outcome are checked on every
+response. The client-facing TCP/UDP path uses IPv6; the existing relay's internal
+server leg is IPv4. The opt-in benchmark fails if IPv6 is unavailable.
+
+Run p50 values, in microseconds through full body consumption:
+
+| Run | Cold IPv6 H3 | Immediate reuse | Accepted early redial |
+| --- | ---: | ---: | ---: |
+| 1 | 1603.216 | 135.808 | 707.406 |
+| 2 | 1720.466 | 138.374 | 710.969 |
+| 3 | 1786.600 | 143.001 | 725.301 |
+| 4 | 1618.606 | 140.063 | 710.908 |
+| 5 | 1885.756 | 142.984 | 727.995 |
+| Median | 1720.466 | 140.063 | 710.969 |
+| Range | 1603.216–1885.756 | 135.808–143.001 | 707.406–727.995 |
+
+Each phase has ten individual samples; p50/p95 use indexes 5/9, so the printed
+p95 is the maximum, not a robust tail estimate. Median run maxima are 2495.239,
+151.010 and 783.459µs respectively. Timing includes request construction and
+response checks/body consumption, excludes peer/client/certificate construction,
+H2 bootstrap, ticket-readiness/close and teardown. It is not WAN, external DNS,
+whole-MCP, browser or compilation latency. No allocation count is measured.
+
+Each child proves **40 server calls: 30 timed + 10 controls = 10 H2 + 30 H3**,
+including ten accepted early redials. Across five children: 200 checked calls,
+150 timed + 50 controls, 50 accepted early redials, zero errors, DNS capacity zero.
+Five interleaved existing warm/resumption children add exactly 1,215 checked
+IPv4 calls, accepting all 100 eligible early redials and zero under Disabled.
+Their median run p50 values are 25µs warm H2 (25–26), 34µs warm H3 (34–35),
+763µs confirmed redial (761–784), 668µs early redial (655–679). These are current
+control observations, not matched gains. The IPv6 fixture echoes an extra
+response header and measures one immediate reuse per fresh peer; the older
+control measures 100 steady requests. Redial request-construction boundaries
+also differ. Do not infer an IP-family overhead from these different scopes.
+
+Suite total: **1,415 checked server calls, 1,350 timed + 65 controls, 150 accepted
+anonymous early redials, zero errors**. Source and executable hashes match before
+and after all samples; exact executable inventory contains 86 normal + 5 ignored
+tests, including every new case. No worktree switch/shared-cache comparison or
+linking occurs during timing. The earlier debug preflight is excluded.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 CPUs, powersave governor; normal desktop
+activity, load 1.31/1.73/1.44 at both endpoints. Measurement ran November 26,
+2026 22:13:13–22:13:16UTC (November 27 local time). Fat LTO/one codegen unit,
+test unwinding and test-util/private seams; production panic-abort separately
+verified. No profile overrides or CPU/allocation profiler. Full raw output,
+work counts, environment, source manifest and artifact hashes are retained for
+this session in `/tmp/reify-ipv6-identity`; `/tmp` is not permanent storage.
+The measured test executable SHA-256 begins `0c748e160062`.
+
+```sh
+cargo test -p reify-transport --lib --release dns::tests::ipv6::benchmark_ipv6_identity_paths -- --ignored --exact --nocapture
+```
+
 ## Shared physical DNS admission (2026-11-27)
 
 The production baseline is `9400bed`. Five alternating comparisons use identical

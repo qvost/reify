@@ -1,3 +1,4 @@
+mod ipv6;
 use super::*;
 use crate::{Client, Config, EarlyDataPolicy, Network, tests::Peer};
 use futures_util::FutureExt;

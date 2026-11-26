@@ -12,6 +12,58 @@ mod address_benchmark;
 mod deadlines;
 mod dns_benchmark;
 
+// Address-family errors may remain Uncategorized. Use only the current
+// platform's value; unrelated bind/resource failures must still fail tests.
+const IPV6_FAMILY_ERROR: Option<i32> = if cfg!(windows) {
+    Some(10047) // WSAEAFNOSUPPORT
+} else if cfg!(any(target_os = "linux", target_os = "android")) {
+    Some(97) // EAFNOSUPPORT
+} else if cfg!(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+)) {
+    Some(47) // BSD EAFNOSUPPORT
+} else {
+    None
+};
+fn ipv6_unavailable(error: &std::io::Error, family_error: Option<i32>) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::Unsupported
+    ) || family_error.is_some_and(|code| error.raw_os_error() == Some(code))
+}
+
+#[test]
+fn ipv6_fixture_classifies_only_known_unavailability() {
+    for code in [47, 97, 10047] {
+        let error = std::io::Error::from_raw_os_error(code);
+        assert!(ipv6_unavailable(&error, Some(code)));
+    }
+    for kind in [
+        std::io::ErrorKind::AddrNotAvailable,
+        std::io::ErrorKind::Unsupported,
+    ] {
+        assert!(ipv6_unavailable(&std::io::Error::from(kind), None));
+    }
+    for kind in [
+        std::io::ErrorKind::PermissionDenied,
+        std::io::ErrorKind::AddrInUse,
+        std::io::ErrorKind::Other,
+    ] {
+        assert!(!ipv6_unavailable(
+            &std::io::Error::from(kind),
+            IPV6_FAMILY_ERROR
+        ));
+    }
+    assert!(!ipv6_unavailable(
+        &std::io::Error::other("unclassified fixture error"),
+        None
+    ));
+}
+
 pub(crate) struct Peer {
     pub(crate) client: Client,
     pub(crate) url: url::Url,
@@ -19,8 +71,8 @@ pub(crate) struct Peer {
     tcp: JoinHandle<()>,
     quic: JoinHandle<()>,
     relay: JoinHandle<()>,
-    h2_connections: Arc<AtomicUsize>,
-    h3_connections: Arc<AtomicUsize>,
+    pub(crate) h2_connections: Arc<AtomicUsize>,
+    pub(crate) h3_connections: Arc<AtomicUsize>,
     pub(crate) h2_calls: Arc<AtomicUsize>,
     pub(crate) h3_calls: Arc<AtomicUsize>,
     pub(crate) tls: rustls::ServerConfig,
@@ -45,6 +97,23 @@ impl Peer {
         Self::with_names(vec!["localhost".into(), "127.0.0.1".into()]).await
     }
     async fn with_names(names: Vec<String>) -> Self {
+        let (listener, front) = fixture_sockets().await;
+        Self::on_sockets(names, listener, front).await
+    }
+    pub(crate) async fn ipv6(names: Vec<String>) -> Option<Self> {
+        match fixture_sockets_on(std::net::Ipv6Addr::LOCALHOST.into()).await {
+            Ok((listener, front)) => Some(Self::on_sockets(names, listener, front).await),
+            Err(error) => {
+                assert!(
+                    ipv6_unavailable(&error, IPV6_FAMILY_ERROR),
+                    "cannot construct IPv6 fixture: {error}"
+                );
+                eprintln!("IPv6 loopback unavailable; socket fixture skipped: {error}");
+                None
+            }
+        }
+    }
+    async fn on_sockets(names: Vec<String>, listener: TcpListener, front: UdpSocket) -> Self {
         let certificate = rcgen::generate_simple_self_signed(names).unwrap();
         let der = certificate.cert.der().clone();
         let key =
@@ -59,7 +128,6 @@ impl Peer {
         .unwrap();
         tls.max_early_data_size = u32::MAX;
         tls.alpn_protocols = vec![b"h3".to_vec()];
-        let (listener, front) = fixture_sockets().await;
         let address = listener.local_addr().unwrap();
         let endpoint =
             quinn::Endpoint::server(server_config(tls.clone()), ([127, 0, 0, 1], 0).into())
@@ -99,9 +167,9 @@ impl Peer {
             .add_root_certificate_der(der.as_ref())
             .build()
             .unwrap();
-        // localhost may resolve to ::1 first; the fixture uses the IPv4 address
-        // with an IP SAN as well, so no DNS-family fallback influences results.
-        let url = url::Url::parse(&format!("https://127.0.0.1:{}/", address.port())).unwrap();
+        // SocketAddr preserves brackets for the IPv6 HTTP authority. The
+        // default fixture still uses an IPv4 literal to exclude DNS ordering.
+        let url = url::Url::parse(&format!("https://{address}/")).unwrap();
         let h2_connections = Arc::new(AtomicUsize::new(0));
         let h3_connections = Arc::new(AtomicUsize::new(0));
         let h2_calls = Arc::new(AtomicUsize::new(0));
@@ -146,6 +214,15 @@ impl Peer {
                                 .header("content-length", "2")
                                 .header("set-cookie", "one=1")
                                 .header("set-cookie", "two=2");
+                            if request.uri().path() == "/authority" {
+                                response = response.header(
+                                    "x-fixture-authority",
+                                    request
+                                        .uri()
+                                        .authority()
+                                        .map_or("<missing>", |value| value.as_str()),
+                                );
+                            }
                             if advertised.load(Ordering::Relaxed) {
                                 response = response.header(
                                     "alt-svc",
@@ -238,6 +315,15 @@ impl Peer {
                                 .status(status)
                                 .header("set-cookie", "one=1")
                                 .header("set-cookie", "two=2");
+                            if path == "/authority" {
+                                response = response.header(
+                                    "x-fixture-authority",
+                                    request
+                                        .uri()
+                                        .authority()
+                                        .map_or("<missing>", |value| value.as_str()),
+                                );
+                            }
                             if !matches!(path, "/pending" | "/unknown") {
                                 response = response.header(
                                     "content-length",
@@ -327,15 +413,23 @@ impl Peer {
 // TCP and UDP ephemeral allocation are independent. Reserve both before making
 // any other endpoint, and retry only a genuine cross-protocol fixture collision.
 async fn fixture_sockets() -> (TcpListener, UdpSocket) {
+    fixture_sockets_on(std::net::Ipv4Addr::LOCALHOST.into())
+        .await
+        .unwrap()
+}
+async fn fixture_sockets_on(ip: std::net::IpAddr) -> std::io::Result<(TcpListener, UdpSocket)> {
     for _ in 0..64 {
-        let front = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let front = UdpSocket::bind(std::net::SocketAddr::new(ip, 0)).await?;
         match TcpListener::bind(front.local_addr().unwrap()).await {
-            Ok(listener) => return (listener, front),
+            Ok(listener) => return Ok((listener, front)),
             Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
-            Err(error) => panic!("cannot bind fixture TCP listener: {error}"),
+            Err(error) => return Err(error),
         }
     }
-    panic!("could not reserve a shared fixture TCP/UDP port after 64 attempts");
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AddrInUse,
+        "could not reserve a shared fixture TCP/UDP port after 64 attempts",
+    ))
 }
 pub(crate) fn server_config(tls: rustls::ServerConfig) -> quinn::ServerConfig {
     let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();

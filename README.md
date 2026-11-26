@@ -157,6 +157,8 @@ Queued/running lookups and retained successful results keep their slots after
 caller cancellation. Local DNS pressure can reuse an existing H2 connection;
 newly rejected lookups return typed capacity errors. OS resolver behavior is
 retained; this is a work-count bound, not a byte or latency guarantee.
+Native IPv6 URLs keep their bracketed HTTP authority while DNS and TLS use
+the bare IP identity; literal IPv6 does not consume system-DNS admission.
 
 QUIC 0-RTT requires explicit anonymous provenance, a body-absent GET/HEAD/OPTIONS,
 no query or URL credentials, and an allowlist of nonsensitive headers. TLS tickets
@@ -197,7 +199,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-All 399 workspace tests pass in the recorded validation environment, including
+All 404 workspace tests pass in the recorded validation environment, including
 local HTTP, TLS and QUIC fixtures. Release benchmarks are opt-in;
 see [VALIDATION.md](VALIDATION.md).
 The performance audit and scoped release measurements are in

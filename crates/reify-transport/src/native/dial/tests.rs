@@ -1107,3 +1107,32 @@ async fn canceling_after_confirmation_while_settings_are_withheld_drops_the_sess
     drop(raw);
     idle(&endpoints).await;
 }
+
+#[test]
+fn transport_host_borrows_typed_ip_identity_without_rewriting_url_authority() {
+    for (source, expected, ip) in [
+        ("https://[::1]:8443/a?b=c", "::1", true),
+        ("https://[2001:db8::1]/", "2001:db8::1", true),
+        ("https://[::ffff:127.0.0.1]/", "::ffff:7f00:1", true),
+        ("https://127.0.0.1:8443/", "127.0.0.1", true),
+        ("https://EXAMPLE.com:8443/", "example.com", false),
+        ("https://bücher.example/", "xn--bcher-kva.example", false),
+    ] {
+        let url = url::Url::parse(source).unwrap();
+        let original = url.as_str().to_owned();
+        let origin = url.origin().ascii_serialization();
+        let host = transport_host(&url).unwrap();
+        assert_eq!(host, expected);
+        assert_eq!(
+            matches!(
+                rustls::pki_types::ServerName::try_from(host).unwrap(),
+                rustls::pki_types::ServerName::IpAddress(_)
+            ),
+            ip
+        );
+        assert_eq!(url.as_str(), original);
+        assert_eq!(url.origin().ascii_serialization(), origin);
+    }
+    assert!(transport_host(&url::Url::parse("data:text/plain,test").unwrap()).is_err());
+    assert!(url::Url::parse("https://[:::1]/").is_err());
+}

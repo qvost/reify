@@ -18,6 +18,21 @@ const MAX_RESOLVED: usize = 64;
 const MAX_ATTEMPTS: usize = 2;
 const STAGGER: Duration = Duration::from_millis(100);
 
+fn transport_host(url: &url::Url) -> Result<&str, crate::ReifyError> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| failure("HTTP origin has no host"))?;
+    if matches!(url.host(), Some(url::Host::Ipv6(_))) {
+        // URL serialization brackets delimit HTTP authority, not the DNS/IP
+        // input or certificate identity. Borrow only the typed IPv6 interior.
+        host.strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .ok_or_else(|| failure("invalid IPv6 origin host"))
+    } else {
+        Ok(host)
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -224,9 +239,7 @@ impl<'a> Flight<'a> {
                 .get_or_try_init(|| async { Endpoints::new() })
                 .await
                 .map_err(|_| DialError::Unavailable)?;
-            let host = url
-                .host_str()
-                .ok_or_else(|| failure("HTTP origin has no host"))?;
+            let host = transport_host(url)?;
             let port = url
                 .port_or_known_default()
                 .ok_or_else(|| failure("HTTP origin has no port"))?;

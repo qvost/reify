@@ -1,3 +1,44 @@
+# Native IPv6 identity verification (2026-11-27)
+
+`cargo test --workspace`: **404 passed**, zero failures, seventeen opt-in
+benchmarks ignored. All 399 preceding cases remain; five normal cases were
+added. Warning-denied workspace all-target Clippy passes. All **86** normal
+transport tests pass under Fat LTO, with five opt-in fixtures ignored. Exact
+executable inventory is checked before copying the final artifact. The separate
+production Fat LTO/panic-abort workspace build and CLI help pass.
+
+A trusted public-client IPv6 regression first fails on `97e0dff`: bootstrap H2
+works, but the advertised native call returns H2 where H3 is required. With zero
+DNS admission, serialized URL brackets prevent the old literal path. The small
+borrowed transport-host correction now selects and reuses H3, preserving the
+original `[::1]:port` authority through both protocols. A trusted wrong-IP SAN
+reaches the native handshake and fails closed with zero application calls or
+TCP replay. IPv6 origin tickets resume with accepted anonymous early data.
+Portable cases cover IPv6, mapped IPv6, IPv4, DNS/IDNA, TLS-name kind, missing or
+malformed hosts, and unchanged URL/origin serialization.
+
+Static review found no production issue and identified a Windows fixture skip
+omission. A platform-aware pure classifier now covers known Winsock/Linux/BSD
+address-family codes and typed unavailable errors, while unrelated permission,
+port and Other failures remain failures. The classifier is tested on this Linux
+host; no Windows/BSD execution is claimed. All IPv6 socket cases and the opt-in
+benchmark actually run here. Their public TCP/UDP legs are IPv6; the existing
+relay's internal server leg remains IPv4, so this is not an IPv6-only deployment
+claim. Only the available model family reviewed the implementation.
+
+Final source/driver hashes were frozen before gates. Five final IPv6 children
+complete 200 checked server calls with DNS capacity zero; five interleaved
+existing warm children add 1,215. Total **1,415 checked calls, 1,350 timed + 65
+controls, all 150 eligible anonymous early redials accepted, none under Disabled,
+zero errors**. The standalone debug preflight is excluded from measured results.
+The IPv6 median run p50 values are 1720.466µs cold, 140.063µs immediate reuse,
+710.969µs early redial. These are current-only scopes, not a speedup claim;
+`PERFORMANCE.md` records boundaries, sample-size limits and fixture differences.
+
+Source and artifact hashes match afterward. Formatting, shell syntax, diff and
+AST checks pass: zero production unwraps, 32 existing expects and one existing
+unreachable invariant, with no new production panic sites. Nothing is pushed.
+
 # Physical DNS ownership verification (2026-11-27)
 
 `cargo test --workspace`: **399 passed**, no failures, sixteen opt-in benchmarks
