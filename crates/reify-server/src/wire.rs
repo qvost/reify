@@ -3,9 +3,12 @@ use axum::{
     Json,
     response::{IntoResponse, Response, Sse, sse::Event},
 };
-use futures_util::Stream;
+use futures_util::{Stream, stream};
 use http::{HeaderValue, StatusCode};
-use reify_core::mcp::{CacheHint, CacheScope, PROTOCOL_VERSION};
+use reify_core::{
+    ReifyError,
+    mcp::{CacheHint, CacheScope, PROTOCOL_VERSION},
+};
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, value::RawValue};
 use std::{convert::Infallible, sync::LazyLock, time::Duration};
@@ -63,6 +66,38 @@ struct Envelope<'a, T> {
     jsonrpc: &'static str,
     id: &'a Value,
     result: T,
+}
+/// Serialize a typed result once; the caller owns its exact result metadata.
+pub(crate) fn result_response<T: Serialize>(
+    id: &Value,
+    result: T,
+    ttl: Duration,
+    scope: CacheScope,
+    streaming: bool,
+) -> Result<Response, ReifyError> {
+    let envelope = Envelope {
+        jsonrpc: "2.0",
+        id,
+        result,
+    };
+    if streaming {
+        let event = Event::default()
+            .event("message")
+            .data(serde_json::to_string(&envelope)?);
+        Ok(sse_response(stream::iter([Ok(event)]), ttl, scope))
+    } else {
+        let bytes = serde_json::to_vec(&envelope)?;
+        Ok(finish(
+            (
+                StatusCode::OK,
+                [("content-type", "application/json")],
+                bytes,
+            )
+                .into_response(),
+            ttl,
+            scope,
+        ))
+    }
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -233,6 +268,27 @@ pub(crate) fn invalid_cache(id: Value) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typed_envelopes_propagate_serialization_errors_on_both_paths() {
+        struct Broken;
+        impl Serialize for Broken {
+            fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("test serializer failure"))
+            }
+        }
+        for streaming in [false, true] {
+            assert!(matches!(
+                result_response(
+                    &serde_json::json!(7),
+                    Broken,
+                    Duration::ZERO,
+                    CacheScope::Task,
+                    streaming
+                ),
+                Err(ReifyError::SerializationError(_))
+            ));
+        }
+    }
     #[tokio::test]
     async fn borrowed_wire_matches_owned_results_without_losing_json_escaping() {
         let id = serde_json::json!("id \" 世界");

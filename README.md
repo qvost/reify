@@ -155,6 +155,14 @@ uncertain mutations are never replayed. Responses retain original deadlines and
 stream leases through completion or cancellation. See [the transport design](TRANSPORT_DESIGN.md)
 and [verification record](VALIDATION.md) for limits and protocol fixtures.
 
+### MCP resources and prompts
+
+Mounted document tools expose resource listings and reads, including
+`reify://<domain>/content`, `reify://<domain>/links`, and page-specific views.
+Prompt listings and retrieval provide inert task templates tailored to the
+compiled tools, with warnings for mutations. Private catalogs are prepared once
+per application generation; IDs, remaining TTLs and metadata are written per request.
+
 ### Amortized Zero-Latency (<10ms)
 The first agent to access a site pays a ~1–2s probe and compilation cost. Every subsequent agent request hits Reify's content-addressed Blake3 cache in `<10ms`.
 
@@ -178,8 +186,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-The workspace contains 95 tests. In this sandbox, 89 pass and six TCP fixtures
-are blocked by OS socket restrictions; see [VALIDATION.md](VALIDATION.md).
+All 248 workspace tests pass in the recorded validation environment, including
+local HTTP, TLS and QUIC fixtures. Six release benchmarks are opt-in;
+see [VALIDATION.md](VALIDATION.md).
 The performance audit and scoped release measurements are in
 [PERFORMANCE.md](PERFORMANCE.md).
 

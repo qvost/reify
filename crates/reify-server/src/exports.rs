@@ -13,23 +13,28 @@ use reify_core::{
     domain::ToolKind,
     mcp::{
         CacheScope, Complete, ContentBlock, GetPromptParams, GetPromptResult, ListCacheScope,
-        ListPromptsResult, ListResourcesResult, McpRequest, PromptArgument, PromptDefinition,
-        PromptMessage, PromptRole, ReadResourceParams, ReadResourceResult, ResourceContent,
-        ResourceDefinition,
+        McpRequest, PromptArgument, PromptDefinition, PromptMessage, PromptRole,
+        ReadResourceParams, ReadResourceResult, ResourceContent, ResourceDefinition,
     },
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeSeq};
+use serde_json::{Value, json, value::RawValue};
 use std::{sync::Arc, time::Duration};
 
+#[derive(Serialize)]
+#[serde(transparent)]
 pub(crate) struct ResourceRoute {
     definition: ResourceDefinition,
+    #[serde(skip)]
     tool: usize,
+    #[serde(skip)]
     kind: ToolKind,
 }
 pub(crate) struct ExportCatalog {
     resources: Vec<ResourceRoute>,
     prompts: Vec<PromptDefinition>,
+    resources_json: Box<RawValue>,
+    prompts_json: Box<RawValue>,
 }
 impl ExportCatalog {
     pub(crate) fn new(app: &CachedApp) -> Result<Self, ReifyError> {
@@ -84,7 +89,7 @@ impl ExportCatalog {
                 });
             }
         }
-        let prompts = app
+        let prompts: Vec<_> = app
             .tools
             .iter()
             .map(|tool| PromptDefinition {
@@ -112,7 +117,71 @@ impl ExportCatalog {
                 ],
             })
             .collect();
-        Ok(Self { resources, prompts })
+        let resources_json = serde_json::value::to_raw_value(&resources)?;
+        let prompts_json = serde_json::value::to_raw_value(&prompts)?;
+        Ok(Self {
+            resources,
+            prompts,
+            resources_json,
+            prompts_json,
+        })
+    }
+}
+struct Array<'a>(Option<&'a RawValue>);
+impl Serialize for Array<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Some(raw) => raw.serialize(serializer),
+            None => serializer.serialize_seq(Some(0))?.end(),
+        }
+    }
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum ListItems<'a> {
+    Resources(Array<'a>),
+    Prompts(Array<'a>),
+    ResourceTemplates([(); 0]),
+}
+#[derive(Serialize)]
+struct ListMeta {
+    #[serde(rename = "io.modelcontextprotocol/serverInfo")]
+    server: crate::wire::ServerInfo,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Listing<'a> {
+    result_type: Complete,
+    #[serde(flatten)]
+    items: ListItems<'a>,
+    ttl_ms: u64,
+    cache_scope: ListCacheScope,
+    #[serde(rename = "_meta")]
+    meta: ListMeta,
+}
+impl<'a> Listing<'a> {
+    fn new(items: ListItems<'a>, ttl: Duration) -> Self {
+        Self {
+            result_type: Complete::Complete,
+            items,
+            ttl_ms: ttl.as_millis().min(u64::MAX as u128) as u64,
+            cache_scope: ListCacheScope::Private,
+            meta: ListMeta {
+                server: crate::wire::info(),
+            },
+        }
+    }
+}
+fn list_response(id: Value, items: ListItems<'_>, streaming: bool, ttl: Duration) -> Response {
+    match crate::wire::result_response(
+        &id,
+        Listing::new(items, ttl),
+        ttl,
+        CacheScope::Task,
+        streaming,
+    ) {
+        Ok(response) => response,
+        Err(_) => internal(id),
     }
 }
 fn finish<T: Serialize>(id: Value, value: &T, streaming: bool, ttl: Duration) -> Response {
@@ -175,49 +244,16 @@ pub(crate) async fn handle(
             {
                 return invalid(id, "Unknown pagination cursor");
             }
-            let ttl_ms = ttl.as_millis().min(u64::MAX as u128) as u64;
-            match request.method.as_str() {
-                "resources/list" => finish(
-                    id,
-                    &ListResourcesResult {
-                        result_type: Complete::Complete,
-                        resources: prepared
-                            .as_ref()
-                            .map(|p| {
-                                p.exports
-                                    .resources
-                                    .iter()
-                                    .map(|r| r.definition.clone())
-                                    .collect()
-                            })
-                            .unwrap_or_default(),
-                        ttl_ms,
-                        cache_scope: ListCacheScope::Private,
-                    },
-                    streaming,
-                    ttl,
-                ),
-                "prompts/list" => finish(
-                    id,
-                    &ListPromptsResult {
-                        result_type: Complete::Complete,
-                        prompts: prepared
-                            .as_ref()
-                            .map(|p| p.exports.prompts.clone())
-                            .unwrap_or_default(),
-                        ttl_ms,
-                        cache_scope: ListCacheScope::Private,
-                    },
-                    streaming,
-                    ttl,
-                ),
-                _ => finish(
-                    id,
-                    &json!({"resultType":"complete","resourceTemplates":[],"ttlMs":ttl_ms,"cacheScope":"private"}),
-                    streaming,
-                    ttl,
-                ),
-            }
+            let items = match request.method.as_str() {
+                "resources/list" => ListItems::Resources(Array(
+                    prepared.as_ref().map(|p| p.exports.resources_json.as_ref()),
+                )),
+                "prompts/list" => ListItems::Prompts(Array(
+                    prepared.as_ref().map(|p| p.exports.prompts_json.as_ref()),
+                )),
+                _ => ListItems::ResourceTemplates([]),
+            };
+            list_response(id, items, streaming, ttl)
         }
         "prompts/get" => {
             let Some(prepared) = prepared else {
@@ -306,6 +342,7 @@ pub(crate) async fn handle(
         _ => invalid(id, "Unknown export method"),
     }
 }
+
 async fn read(
     state: &State,
     prepared: &PreparedApp,
@@ -375,4 +412,43 @@ async fn read(
         finish(id, &result, streaming, Duration::ZERO),
         upstream.cache_status.as_str(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reify_core::mcp::ListResourcesResult;
+
+    #[test]
+    fn prepared_arrays_preserve_escaping_and_fresh_scalar_metadata() {
+        let definitions = vec![ResourceDefinition {
+            uri: "reify://example.test/content".into(),
+            name: "name \" 世界\n".into(),
+            description: "Quoted \" text \t and \\ slash".into(),
+            mime_type: "text/markdown".into(),
+        }];
+        let raw = serde_json::value::to_raw_value(&definitions).unwrap();
+        for ttl in [Duration::ZERO, Duration::from_millis(37), Duration::MAX] {
+            let actual =
+                serde_json::to_value(Listing::new(ListItems::Resources(Array(Some(&raw))), ttl))
+                    .unwrap();
+            let mut expected = serde_json::to_value(ListResourcesResult {
+                result_type: Complete::Complete,
+                resources: definitions.clone(),
+                ttl_ms: ttl.as_millis().min(u64::MAX as u128) as u64,
+                cache_scope: ListCacheScope::Private,
+            })
+            .unwrap();
+            expected["_meta"] = json!({"io.modelcontextprotocol/serverInfo": {
+                "name":"reify", "version":env!("CARGO_PKG_VERSION")
+            }});
+            assert_eq!(actual, expected);
+        }
+        let empty = serde_json::to_value(Listing::new(
+            ListItems::Resources(Array(None)),
+            Duration::ZERO,
+        ))
+        .unwrap();
+        assert_eq!(empty["resources"], json!([]));
+    }
 }

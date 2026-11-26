@@ -48,16 +48,25 @@ scope/results are documented in `PERFORMANCE.md`; tests are recorded in
 ## Continuing improvements
 
 The six roadmap features are implemented. The first additional correctness
-increment introduces typed local transport capacity errors. A real pending-body
-saturation fixture reproduced five false upstream failures before the change;
-local rejection now preserves normal circuit state and prior failure history,
+increment, `3699f17`, introduces typed local transport capacity errors. A real
+pending-body saturation fixture reproduced five false upstream failures before
+the change; local rejection now preserves normal circuit state and prior failure history,
 and freeing one stream allows immediate recovery. The existing abandoned
 half-open probe policy remains conservative. All 244 workspace tests and
 warning-denied Clippy pass. The new regression also passes under Fat LTO; both
 resilience release benchmarks complete with zero errors. The real HTTP fixture
 still observes 100 upstream calls in 9,003 ms at 10/s with burst 10.
 
-Further candidates include bounded parallel QUIC address selection, native duplex
-H3 uploads, and prepared borrowed resource/prompt list serialization. Select each
-increment from measured bottlenecks and verified correctness gaps. Keep changes
+The second additional increment prepares immutable resource and prompt arrays
+once per application generation and serializes borrowed listing envelopes directly for
+JSON/SSE. All 248 workspace tests and warning-denied Clippy pass, including
+generation replacement, wire-model equivalence and metadata/TTL preservation.
+Five alternating full-route release runs lower median run-mean resource-list time
+from 18.425 to 14.740 µs and prompt-list time from 26.182 to 18.175 µs. All 200,000
+timed responses return the expected catalog counts with no errors.
+The production Fat LTO/panic-abort build and CLI help check also pass.
+
+Further candidates include bounded mount/compilation state, parallel QUIC address
+selection, and native duplex H3 uploads. Select each increment from measured
+bottlenecks and verified correctness gaps. Keep changes
 separately verified and committed. The continuous objective remains active.

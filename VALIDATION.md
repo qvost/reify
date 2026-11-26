@@ -1,3 +1,24 @@
+# Prepared exporter verification (2026-11-26)
+
+`cargo test --workspace`: **248 passed**, no failures, six opt-in benchmarks
+ignored; workspace Clippy with warnings denied passes. All 12 exporter integration
+tests also pass with Fat LTO. Four additional tests compare JSON and SSE listings
+against owned wire models, root and mounted catalogs, escaped string/numeric IDs,
+exact server metadata, private/task visibility, one terminating SSE message,
+body/header TTL consistency, replacement generations while an old snapshot is
+retained, and invalidated mounts. Unit cases cover escaped catalog fields, empty
+arrays, fresh TTL inputs from zero through saturation, and explicit serialization
+errors on both response paths. New compatibility cases passed against the old
+implementation before the change.
+
+The matched release harness checks ID, success, catalog count, absence of errors,
+and complete body parsing on every timed response. Five alternating before/after
+runs (200,000 responses total) complete with zero errors. The prepared JSON arrays
+are owned by the existing application generation; TTLs and metadata are composed
+per request. No production unwrap or expect calls were introduced.
+The production `cargo build --workspace --release` also passes with Fat LTO and
+panic abort, and the resulting CLI help command succeeds.
+
 # Local capacity error boundary (2026-11-26)
 
 `cargo test --workspace`: **244 passed**, no failures; warning-denied workspace

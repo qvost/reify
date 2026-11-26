@@ -1,5 +1,59 @@
 # Performance audit
 
+## Prepared resource and prompt catalogs (2026-11-26)
+
+The complete in-process listing routes are faster: median run-mean latency fell
+from **18.425 to 14.740 µs** for resources (20.0% lower) and **26.182 to
+18.175 µs** for prompts (30.6% lower). Five alternating runs per side, 10,000
+requests per method per run, concurrency one; the ranges do not overlap. These
+are means per run, not individual-request latency percentiles.
+
+| Run | Resources before, ns | Resources after, ns | Prompts before, ns | Prompts after, ns |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 18,365 | 14,762 | 25,726 | 18,343 |
+| 2 | 18,641 | 14,658 | 26,338 | 18,181 |
+| 3 | 18,425 | 14,771 | 26,376 | 17,824 |
+| 4 | 18,627 | 14,740 | 26,042 | 18,175 |
+| 5 | 18,380 | 14,599 | 26,182 | 17,994 |
+| Median | 18,425 | 14,740 | 26,182 | 18,175 |
+| Range | 18,365–18,641 | 14,599–14,771 | 25,726–26,376 | 17,824–18,343 |
+
+The before source is `3699f17` with the same strengthened benchmark harness on
+both sides. Each of the **200,000** timed responses is fully collected and parsed,
+and checks HTTP success, the request ID, the expected two resources or three
+prompts, and absence of errors. Timing includes request construction, protocol and
+mount validation, routing, serialization, complete body collection and parsing.
+Server construction, mount compilation and catalog preparation are outside the
+timed region. There are no sockets, upstream calls, browsers or extraction work.
+This does not establish Internet latency, concurrent throughput or a whole-tool
+speedup. JSON/SSE shape equivalence is tested separately against the owned models.
+
+Linux x86-64, Rust 1.99.1, Fat LTO, one codegen unit, 16 exposed CPUs, governor
+`powersave`; load average was approximately 1.0/1.7/1.6 during the comparison.
+A separate process-usage diagnostic consumed 0.447 seconds CPU in 0.449 seconds
+wall time, with no major faults or block I/O: this fixture is limited by CPU work
+in the driver, router, serializers and parser sharing one process. No sampling or
+allocation profiler was available; no per-function cost or allocation count is
+inferred. The change removes definition clones and intermediate response JSON
+trees by inspection, while request parsing and response parsing remain.
+
+The tradeoff is two compact JSON arrays retained alongside the catalog's routing
+models, prepared once outside the store lock for each immutable generation.
+Catalog bytes contain public definitions; request IDs, remaining TTL, private
+visibility and server metadata remain per request. Replacement and invalidation
+use the existing generation lifetime rather than a separate global byte cache.
+
+```sh
+cargo test -p reify-server --release --test exports
+cargo test -p reify-server --release --test exports benchmark_prepared_export_lists -- --ignored --exact --nocapture
+```
+
+For a baseline reconstruction, use `3699f17` with this revision's
+`crates/reify-server/tests/exports.rs` harness. The compared executables, raw run
+logs, hashes and environment record are retained for this session at
+`/tmp/reify-export-lists-{before,after}` and `/tmp/reify-export-runs`; these paths
+are temporary, whereas all five measurements are recorded above.
+
 ## Native HTTP/2 and HTTP/3 transport (2026-11-26)
 
 Feature 6, Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, Fat LTO release.
@@ -103,8 +157,8 @@ in-process Axum routing, protocol/mount validation, serialization, collection,
 and parsing the complete result. It excludes sockets, upstream I/O, and browsers.
 These are single-run averages, not production latency percentiles or a comparison
 against an earlier implementation. Results contain the expected catalogs with
-zero errors. Unlike tool lists, these small exporter lists currently serialize
-owned models; borrowed serialization is a measurable future optimization.
+zero errors. That historical checkpoint serialized owned exporter models. The
+prepared-catalog comparison above records the subsequent borrowed implementation.
 
 ```sh
 cargo test -p reify-server --release --test exports benchmark_prepared_export_lists -- --ignored --exact --nocapture

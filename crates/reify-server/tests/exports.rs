@@ -475,17 +475,154 @@ async fn benchmark_prepared_export_lists() {
     )
     .await;
     for method in ["resources/list", "prompts/list"] {
+        let (field, count) = if method == "resources/list" {
+            ("resources", 2)
+        } else {
+            ("prompts", 3)
+        };
         let iterations = 10_000u32;
         let start = Instant::now();
         for _ in 0..iterations {
             let (status, _, body) = call(&server, method, json!({}), Some(&token)).await;
             assert_eq!(status, StatusCode::OK);
+            assert_eq!(body["id"], 7);
+            assert_eq!(body["result"][field].as_array().unwrap().len(), count);
+            assert!(body.get("error").is_none());
             std::hint::black_box(body);
         }
         println!(
             "prepared_export_list method={method} mean_ns={} iterations={iterations} errors=0 scope=in_process_request_build_route_serialize_parse excludes=network_browser",
             start.elapsed().as_nanos() / u128::from(iterations)
         );
+    }
+}
+
+#[tokio::test]
+async fn list_envelopes_match_owned_models_for_json_sse_and_escaped_ids() {
+    use reify_core::mcp::{ListPromptsResult, ListResourcesResult};
+    let server = server();
+    let (token, _) = mount(
+        &server,
+        "https://example.test/",
+        &[],
+        AuthContext::default(),
+    )
+    .await;
+    for mount in [None, Some(token.as_str())] {
+        for accept in ["application/json", "text/event-stream"] {
+            for id in [json!(7), json!("catalog \" 世界\n")] {
+                for (method, field) in [
+                    ("resources/list", "resources"),
+                    ("prompts/list", "prompts"),
+                    ("resources/templates/list", "resourceTemplates"),
+                ] {
+                    let req = request(method, json!({}), mount, accept);
+                    let (parts, body) = req.into_parts();
+                    let bytes = to_bytes(body, 100_000).await.unwrap();
+                    let mut body: Value = serde_json::from_slice(&bytes).unwrap();
+                    body["id"] = id.clone();
+                    let req = Request::from_parts(parts, Body::from(body.to_string()));
+                    let response = server.router().oneshot(req).await.unwrap();
+                    assert_eq!(response.status(), StatusCode::OK);
+                    let headers = response.headers().clone();
+                    let bytes = to_bytes(response.into_body(), 1_000_000).await.unwrap();
+                    let body: Value = if accept == "text/event-stream" {
+                        assert_eq!(headers["mcp-stream"], "true");
+                        assert_eq!(headers["cache-control"], "no-cache");
+                        let text = std::str::from_utf8(&bytes).unwrap();
+                        assert_eq!(text.matches("event: message").count(), 1);
+                        let messages: Vec<_> = text
+                            .lines()
+                            .filter_map(|line| line.strip_prefix("data:"))
+                            .collect();
+                        assert_eq!(messages.len(), 1);
+                        serde_json::from_str(messages[0].trim_start()).unwrap()
+                    } else {
+                        assert_eq!(headers["mcp-stream"], "false");
+                        assert_eq!(headers["cache-control"], "no-store");
+                        assert_eq!(headers["content-type"], "application/json");
+                        serde_json::from_slice(&bytes).unwrap()
+                    };
+                    assert_eq!(body["jsonrpc"], "2.0");
+                    assert_eq!(body["id"], id);
+                    assert_eq!(headers["mcp-cache-scope"], "task");
+                    let ttl = headers["mcp-ttl-ms"]
+                        .to_str()
+                        .unwrap()
+                        .parse::<u64>()
+                        .unwrap();
+                    assert_eq!(body["result"]["ttlMs"], ttl);
+                    assert_eq!(ttl == 0, mount.is_none());
+                    let result = &body["result"];
+                    let meta = json!({"io.modelcontextprotocol/serverInfo":{
+                        "name":"reify","version":env!("CARGO_PKG_VERSION")
+                    }});
+                    assert_eq!(result["_meta"], meta);
+                    let mut expected = match method {
+                        "resources/list" => serde_json::to_value(
+                            serde_json::from_value::<ListResourcesResult>(result.clone()).unwrap(),
+                        )
+                        .unwrap(),
+                        "prompts/list" => serde_json::to_value(
+                            serde_json::from_value::<ListPromptsResult>(result.clone()).unwrap(),
+                        )
+                        .unwrap(),
+                        _ => json!({"resultType":"complete","resourceTemplates":[],
+                            "ttlMs":ttl,"cacheScope":"private"}),
+                    };
+                    expected["_meta"] = meta;
+                    assert_eq!(*result, expected);
+                    let expected_count = match (mount.is_some(), method) {
+                        (true, "resources/list") => 2,
+                        (true, "prompts/list") => 3,
+                        _ => 0,
+                    };
+                    assert_eq!(result[field].as_array().unwrap().len(), expected_count);
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn export_catalogs_follow_replacement_generations_and_current_ttl() {
+    let server = server();
+    let (token, key) = mount(
+        &server,
+        "https://example.test/",
+        &[],
+        AuthContext::default(),
+    )
+    .await;
+    let old = server.store().prepared(&key).await.unwrap().unwrap();
+    let (_, _, before) = call(&server, "resources/list", json!({}), Some(&token)).await;
+    let mut replacement = server.store().get(&key).await.unwrap();
+    replacement.tools[0].definition.name = "fresh_document".into();
+    replacement.created_at = Instant::now() - Duration::from_secs(10);
+    server.store().insert(key, replacement).await;
+    let current = server.store().prepared(&key).await.unwrap().unwrap();
+    assert!(!Arc::ptr_eq(&old, &current));
+    assert_eq!(old.app.tools[0].definition.name, "read_document");
+    for (method, field, expected) in [
+        ("resources/list", "resources", "fresh_document_content"),
+        ("prompts/list", "prompts", "use_fresh_document"),
+    ] {
+        let (status, headers, body) = call(&server, method, json!({}), Some(&token)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["result"][field][0]["name"], expected);
+        let ttl = body["result"]["ttlMs"].as_u64().unwrap();
+        assert!((1..=50_000).contains(&ttl));
+        assert_eq!(headers["mcp-ttl-ms"], ttl.to_string());
+    }
+    assert_eq!(
+        before["result"]["resources"][0]["name"],
+        "read_document_content"
+    );
+    server.store().invalidate(&key).await;
+    for method in ["resources/list", "prompts/list"] {
+        let (_, _, body) = call(&server, method, json!({}), Some(&token)).await;
+        assert_eq!(body["error"]["code"], -32602);
+        assert!(body.get("result").is_none());
     }
 }
 
