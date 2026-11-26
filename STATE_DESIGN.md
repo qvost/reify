@@ -145,6 +145,37 @@ claimed. Full-capacity publication still scans at most the configured resident
 map to reclaim expiry; its measured cost is recorded separately from one-row
 churn in `PERFORMANCE.md`.
 
+## Implemented shape: recovery authority reservations
+
+Recovery's 64-event queue and two jobs now share a separate finite authority
+registry: **256 active/cooling rows** in total. A new authority claims its row
+before a job is spawned; completion transitions that same row to Cooling.
+Expired cooling rows can be reclaimed, while active and unexpired cooling rows
+are never evicted to admit another authority. Known active/cooling lookups are
+scan-free, and an expired known authority can reuse its own slot. Unknown or
+duplicate completion cannot insert a row or extend an existing cooldown.
+
+The registry replaces both the unbounded recent map and the active-domain set.
+The at-most-two task identities supply active-key deduplication and map both
+normal and failed job completion to the reserved authority. Authority scope
+remains canonical host/explicit port, excluding goal, path and scheme. Full state
+drops best-effort recovery observations; foreground failure handling and mutation
+non-replay are unchanged. `submit(true)` means queued, not guaranteed admission.
+
+The cooperative 45-second timeout encloses the entire build/validation/fallible
+CAS pipeline, including preparation and publication. Started blocking work is
+not killed: builder/store permits stay in the actual workers/results, while
+canceled async jobs cannot publish those results afterward. Signal-driven tests
+hold the real blocking pool, advance virtual time, prove new logical jobs start,
+and verify incumbent generations again after the detached workers drain. Panic
+identity tests use unwinding; production's panic-abort setting is not panic
+recovery. Synchronous non-yielding custom code cannot be preempted by Tokio.
+
+Queued events still carry keys; the worker captures its expected generation at
+dequeue. Fencing an observation to the original failed generation remains a
+separate next improvement. Authority entries and queue/job counts do not bound
+arbitrary public event payload bytes or whole-process memory.
+
 ## Synthesis decision
 
 Two complete design passes compared a finite retained UUID directory with
@@ -177,13 +208,12 @@ Performance and full gate results are recorded in `PERFORMANCE.md` and
 `VALIDATION.md`; `examples/mount_churn.rs` exercises real publication/prepared
 lookup/invalidation rather than only the codec.
 
-## Next bounded increments
+## Next state improvements
 
 These are planned work, not guarantees of the completed increments:
 
-1. Reserve bounded active/cooling authority state for recovery and include
-   preparation in its deadline. Queued observations currently carry keys; the
-   expected generation is captured at dequeue, not at the original failed call.
+1. Fence queued recovery observations to the failed generation, rather than
+   choosing whichever generation is current at dequeue.
 
 Chosen count defaults will be explicit initial policy, not measured production
 SLAs. Caller-held Arcs/clones, arbitrary payload sizes, custom detached builder

@@ -1,5 +1,59 @@
 # Performance audit
 
+## Bounded recovery authority bookkeeping (2026-11-27)
+
+Recovery now retains at most **256 active/cooling authorities**, in addition to
+its existing 64 queued events and two jobs. Admission reserves a row before job
+creation; completion changes that row to cooldown. Saturation does not evict an
+active or unexpired cooling authority. Tests establish these ownership bounds;
+they are not inferred from throughput or process RSS.
+
+Five current-only Fat LTO release runs of
+`healing::authority::tests::benchmark_authority_churn_at_capacity` measure:
+
+| Run | Reserve/complete cycle mean, ns |
+| --- | ---: |
+| 1 | 1,626 |
+| 2 | 1,647 |
+| 3 | 1,679 |
+| 4 | 1,633 |
+| 5 | 1,692 |
+| Median | 1,647 |
+| Range | 1,626–1,692 |
+
+Each child prefills 256 cooling authorities, checks one additional admission is
+rejected, then completes 100,000 successful distinct-authority reserve/complete
+cycles while checking occupancy stays exactly 256. All **500,000** timed cycles
+succeed with zero errors; **five expected setup rejections** are separate. Timing
+includes name formatting/allocation, hash lookup, expiry reclamation, insertion,
+completion and assertions. It exercises new-authority reclamation at capacity,
+rather than only the scan-free known-authority path.
+
+The deterministic **model clock** advances 1 ns per iteration with a 256 ns
+cooldown, expiring one entry per admission. This models the retained window and
+avoids sleeping; it does **not** measure real recovery throughput, the production
+30-second cooldown rate, or browser/tool response latency. Actual `now()` sampling,
+Tokio scheduling, queued jobs, probing, synthesis, preparation, sockets, browsers
+and network I/O are excluded. Full pipeline behavior is tested separately with
+real worker futures and a held blocking pool. There is no before/after speedup
+claim or arbitrary payload/process-byte guarantee.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, `powersave` governor. Load was
+1.51/2.01/1.72 before and 1.18/1.91/1.69 after measurement, with release linking
+finished before timing. Child CPU/wall ratios are 0.9931–0.9948, consistent with
+CPU-bound bookkeeping in this single-process fixture. No sampling/allocation
+profiler was available, so no per-function cost or allocation count is inferred.
+The test binary uses Fat LTO/one codegen unit with test unwinding; the separate
+production panic-abort build also passes.
+
+Raw runs, source/binary hashes, environment and the pre-measurement claim are
+retained for this session in `/tmp/reify-recovery-runs`. The measurements above
+survive that temporary directory. Reproduce:
+
+```sh
+cargo test --release -p reify-server --lib healing::authority::tests::benchmark_authority_churn_at_capacity -- --ignored --exact --nocapture
+```
+
 ## Bounded generation residency and preparation (2026-11-27)
 
 The default store now owns at most 1,024 installed generations and four admitted

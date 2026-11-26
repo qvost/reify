@@ -7,6 +7,8 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::mpsc, task::JoinSet, time::Instant};
+mod authority;
+use authority::AuthorityRegistry;
 
 /// Passive evidence of upstream authentication or endpoint/schema changes.
 #[derive(Debug, Clone)]
@@ -108,6 +110,8 @@ impl SelfHealingCoordinator {
     }
     /// Queue a drift observation without delaying the failed tool response.
     /// False means the bounded queue is full/closed; a later invocation may retry.
+    /// True means queued, not a guaranteed rebuild: active/cooling authorities
+    /// and excess authority reservations are coalesced/dropped by the worker.
     pub fn submit(&self, event: DriftEvent) -> bool {
         if tokio::runtime::Handle::try_current().is_err() {
             return false;
@@ -122,7 +126,12 @@ impl SelfHealingCoordinator {
             let store = self.inner.store.clone();
             let builder = self.inner.builder.clone();
             let cooldown = self.inner.cooldown;
-            let task = tokio::spawn(worker(receiver, store, builder, cooldown));
+            let task = tokio::spawn(worker(
+                receiver,
+                store,
+                builder,
+                AuthorityRegistry::new(cooldown),
+            ));
             *self.inner.task.lock().expect("coordinator task mutex") = Some(task.abort_handle());
         }
         self.inner.sender.try_send(event).is_ok()
@@ -132,40 +141,47 @@ async fn worker(
     mut receiver: mpsc::Receiver<DriftEvent>,
     store: ServerStore,
     builder: Arc<dyn AppBuilder>,
-    cooldown: Duration,
+    mut authorities: AuthorityRegistry,
 ) {
     let mut jobs = JoinSet::new();
-    let mut recent: HashMap<String, Instant> = HashMap::new();
-    let mut active = std::collections::HashSet::new();
-    let mut identities = HashMap::new();
-    let mut active_domains = std::collections::HashSet::new();
+    let mut identities: HashMap<tokio::task::Id, (CacheKey, String)> = HashMap::new();
     loop {
         tokio::select! {
             event = receiver.recv(), if jobs.len() < 2 => {
                 let Some(event) = event else { break; }; let key = event.key();
-                recent.retain(|_,at| at.elapsed() < cooldown);
-                if active.contains(&key) { continue; }
+                if identities.values().any(|(active,_)| *active == key) { continue; }
                 let Some(previous) = store.current(&key).await else { continue; };
-                let domain = format!("{}:{:?}",previous.target.url.host_str().unwrap_or(""),previous.target.url.port());
-                if active_domains.contains(&domain) || recent.contains_key(&domain) { continue; }
-                active_domains.insert(domain.clone());
-                active.insert(key); let builder = builder.clone(); let store = store.clone();
+                let domain = authority(&previous.target);
+                if !authorities.reserve(&domain, Instant::now()) { continue; }
+                let builder = builder.clone(); let store = store.clone();
                 let job = jobs.spawn(async move {
-                    let result = tokio::time::timeout(Duration::from_secs(45),builder.build_live(previous.target.clone())).await;
-                    if let Ok(Ok(updated)) = result && updated.valid_for(key) {
-                        let _ = store.replace_if_current(key,&previous,updated).await;
-                    }
-                    key
+                    // The deadline covers validation, bounded preparation and
+                    // publication too. Actual blocking work retains its own slot
+                    // after cancellation; it cannot publish without this future.
+                    let _ = tokio::time::timeout(Duration::from_secs(45), async {
+                        if let Ok(updated) = builder.build_live(previous.target.clone()).await
+                            && updated.valid_for(key) {
+                            let _ = store.replace_if_current(key,&previous,updated).await;
+                        }
+                    }).await;
                 });
                 identities.insert(job.id(),(key,domain));
             }
             Some(done) = jobs.join_next_with_id(), if !jobs.is_empty() => {
                 let id = match &done { Ok((id,_)) => *id, Err(error) => error.id() };
-                if let Some((key,domain)) = identities.remove(&id) { active.remove(&key); active_domains.remove(&domain); recent.insert(domain,Instant::now()); }
+                if let Some((_,domain)) = identities.remove(&id) { authorities.complete(&domain,Instant::now()); }
             }
         }
     }
     jobs.abort_all();
+}
+
+fn authority(target: &reify_core::domain::Target) -> String {
+    format!(
+        "{}:{:?}",
+        target.url.host_str().unwrap_or(""),
+        target.url.port()
+    )
 }
 
 impl Drop for Coordinator {
@@ -175,3 +191,6 @@ impl Drop for Coordinator {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

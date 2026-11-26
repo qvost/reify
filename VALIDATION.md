@@ -1,3 +1,38 @@
+# Recovery authority and deadline verification (2026-11-27)
+
+`cargo test --workspace`: **303 passed**, no failures, nine opt-in benchmarks
+ignored; all 289 prior tests remain. Workspace Clippy with warnings denied passes.
+Fourteen added tests cover the shared 256-row active/cooling limit, no eviction
+of active/unexpired owners, exact completion-based cooldown boundaries, expired
+slot reuse, unknown/duplicate completions, zero/extreme cooldowns, backward model
+clock inputs, 10,000 distinct authorities with bounded retention, canonical
+host/port scope, cross-goal deduplication, and failure/panic completion accounting.
+Panic cases exercise an unwinding runtime, not production panic-abort recovery.
+
+Worker tests use paused virtual time without sleeps. A signal-driven test holds
+a real one-thread blocking pool, queues two actual non-profile preparations and
+proves their permits are occupied. The full 45-second timeout releases logical
+recovery jobs so a third authority starts, while real preparation remains charged.
+Both incumbents are unchanged before and after detached workers drain, and store
+admission is reusable afterward. A one-row registry test proves saturation drops
+new authorities through active work and cooldown, then admits one after expiry.
+
+`cargo test --release -p reify-server --lib --test server` passes **83 tests**
+with three opt-in benchmarks ignored, including all 14 new cases and the existing
+18 server integration scenarios. The separate production
+`cargo build --workspace --release --bins` and resulting CLI help pass with Fat
+LTO and panic abort. Formatting, shell syntax and diff checks pass; no production
+unwrap/expect calls were added. Deadlines are cooperative and cannot preempt
+non-yielding custom code or kill started blocking work.
+
+Five release bookkeeping runs complete 500,000 successful reserve/complete cycles
+at 256-row occupancy, reporting five expected setup rejections separately. The
+model clock, measured cost and exclusions are explicit in `PERFORMANCE.md`.
+`scripts/verify-roadmap.sh` includes the release recovery tests and fixture.
+`STATE_DESIGN.md` distinguishes queue acceptance, authority admission, current-at-
+dequeue generation selection, blocking lifetime and the remaining observation
+fencing improvement.
+
 # Store residency and preparation verification (2026-11-27)
 
 `cargo test --workspace`: **289 passed**, no failures, eight opt-in benchmarks

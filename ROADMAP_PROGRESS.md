@@ -105,8 +105,20 @@ establish no speed change. Five current-only full-store runs complete 50,000
 checked replacements/prepared reads at 1,024 rows, median run mean 56.998 µs.
 These are owner counts and fixture costs, not whole-process byte bounds.
 
-Next: bound active/cooling recovery authority state and include preparation in
-its recovery deadline.
+The sixth additional increment reserves bounded authority state before recovery
+jobs start: at most 256 active/cooling authorities, without eviction of active
+or unexpired owners. Completion reuses its reserved row, including failure and
+panic handling under unwinding. Recovery's cooperative 45-second deadline now
+includes validation, preparation and publication. A real held blocking-pool test
+proves timed-out jobs free logical capacity while actual preparation remains
+charged and cannot publish later. All 303 workspace tests, warning-denied Clippy,
+83 targeted release tests, the production Fat LTO/panic-abort build and CLI help
+pass. Five model-clock bookkeeping runs complete 500,000 checked cycles at
+256-row occupancy, median run mean 1.647 µs; this is not recovery throughput or
+browser latency.
+
+Next: fence queued recovery observations to their original failed generation;
+the current public event captures expected generation at dequeue.
 Parallel QUIC address selection and native duplex H3 uploads remain further
 candidates. Keep each increment separately verified and committed. The
 continuous objective remains active.

@@ -9,6 +9,8 @@ cargo test -p reify-server --lib --release mount_token::tests
 cargo test -p reify-server --lib --release admission::tests
 cargo test -p reify-server --lib --release store::tests
 cargo test -p reify-server --lib --release server::tests
+cargo test -p reify-server --lib --release healing::
+cargo test -p reify-server --lib --release healing::authority::tests::benchmark_authority_churn_at_capacity -- --ignored --exact --nocapture
 cargo test -p reify-server --release --test mount_identity
 cargo test -p reify-server --release --test compilation_admission
 cargo test -p reify-server --release --test store_capacity

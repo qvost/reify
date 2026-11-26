@@ -141,8 +141,9 @@ with their configured budget (30 seconds in the server builder), and transfer
 permits into blocking synthesis. Started synthesis keeps its permit until it
 actually finishes, including after awaiter cancellation. Physical browser reaping
 may lag probe cancellation; custom detached builder work is outside these bounds.
-Bootstrap has a 45-second outer budget; recovery currently budgets its build
-phase for 45 seconds. Compiled apps normally live for five minutes.
+Bootstrap and recovery have a cooperative 45-second outer budget, including
+preparation/publication. Tokio timeouts do not preempt synchronous custom code
+or kill started blocking work. Compiled apps normally live for five minutes.
 
 Core's domain BLAKE3 key includes canonical domain/port plus normalized goal and
 excludes path/query/scheme. Wire plans share that compilation scope. Pure document
@@ -239,7 +240,7 @@ stateDiagram-v2
     [*] --> Idle
     Idle --> Queued: drift evidence
     Queued --> Rebuilding: capacity and authority gate available
-    Queued --> Idle: duplicate, cooldown, or deleted target
+    Queued --> Idle: duplicate, cooldown, authority capacity, or deleted target
     Rebuilding --> Cooldown: successful conditional swap
     Rebuilding --> Cooldown: failure, timeout, or newer generation
     Cooldown --> Idle: 30 seconds elapsed
@@ -252,14 +253,29 @@ not upstream credentials or arbitrary diagnostic bodies. The foreground returns
 the actual failed call once and never replays it after rebuilding.
 
 The coordinator lazily starts on first drift. Its queue holds 64 events, at most
-two recovery jobs run at once, and active/cooldown checks suppress storms across
-all goals for the same canonical authority. A different goal on a cooling authority
-can trigger its own rebuild after cooldown on a later failed invocation. The worker
-bounds build duration, tracks task identities even on panic, and keeps old state
-when probing/synthesis fails. Queue submission never waits for a rebuild; a full
-queue returns false and a subsequent failed invocation can retry reporting.
+two recovery jobs run at once, and **256 authority reservations** bound active
+and cooling state together. Each job reserves authority state before it starts;
+completion converts that reservation to cooldown without adding a row. Full
+authority state drops excess recovery observations without evicting an active
+or unexpired cooling authority. Expired cooldowns are reclaimed on admission.
+Known-authority checks require no scan/allocation in the registry. These are
+initial count policies, not whole-process memory or throughput guarantees.
 
-A worker holds the exact Arc generation that triggered recovery. Replacement
+Authority scope remains canonical host/explicit port, ignoring goal, page and
+scheme. A different goal on a cooling authority can rebuild after cooldown on a
+later failed invocation. The cooperative 45-second deadline includes building,
+validation, store preparation and publication. Timed-out preparation cannot
+publish later, while actual blocking work keeps its builder/store slot through
+completion. Build errors, timeout and admission rejection retain the incumbent
+and enter cooldown. Task-ID completion also accounts for panics under an unwinding runtime;
+the production panic-abort build does not promise panic recovery.
+
+Queue submission never waits for a rebuild. False means full/closed queue;
+true means queued, not guaranteed rebuilding, since authority admission and
+deduplication happen in the worker. A subsequent failed invocation can retry.
+
+A worker captures the current Arc generation when dequeuing the observation;
+the public queued event contains a key, not an original generation. Replacement
 compares that Arc under the write lock before atomically swapping the entire app,
 including tools and auth. Invalidation or a newer insert therefore wins over a
 late healer. Foreground calls also avoid reporting drift from obsolete snapshots.
@@ -274,12 +290,16 @@ cargo test -p reify-server
 cargo fmt --all --check
 ```
 
-The source contains 18 tests, including the five requested named scenarios,
+The original server integration suite contains 18 tests, including the five
+requested named scenarios,
 concurrent cold misses, generation checks, credential expiry, failure retention,
 401 and 404 rebuilding, header/Origin rejection, schema-specific mirrors, and
 credential injection prevention. HTTP tests use in-process Axum dispatch and a
 real loopback mock upstream. The alternate `AppBuilder` fixture executes real
-synthesis without Chromium; production uses `BrowserAppBuilder`.
+synthesis without Chromium; production uses `BrowserAppBuilder`. Additional
+unit/integration suites cover bounded compilation/store ownership and recovery,
+including virtual-time deadlines with a real held blocking pool. Current totals
+and release checks are recorded in the workspace verification notes.
 
 The suite requires loopback socket permissions for its mock-upstream cases.
 See [workspace verification notes](../../VALIDATION.md) for sandbox results.
