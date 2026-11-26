@@ -1,0 +1,119 @@
+# Shared HTTP transport
+
+## Problem and caller usage
+
+Server execution and static probing need HTTP/2 multiplexing, HTTP/3 reuse, and real
+QUIC early requests without changing caller-owned authentication, cache fencing,
+redirect decisions, byte limits, or progressive response delivery.
+
+```rust,ignore
+let transport = reify_transport::Client::builder()
+    .connect_timeout(Duration::from_secs(5))
+    .timeout(Duration::from_secs(20))
+    .build()?;
+let request = transport.get(url).build()?;
+let response = transport.execute(request, original_deadline,
+    reify_transport::EarlyDataPolicy::Anonymous).await?;
+```
+
+Only the transport executes outbound page, script, and tool requests. Reqwest
+request/response types remain an intentional interoperability boundary: existing
+SSR fake-response seams and server completion/cache/mutation guards keep their
+current ownership. A response extension reports observed protocol and early-data
+outcome; a pool lookup is not evidence that a socket was reused.
+
+## Shape
+
+`reify-transport` privately owns the bounded origin directory, per-origin TCP/H2
+clients, native H3 pool, certificate roots, TLS tickets, cancellation adapter,
+Alt-Svc policy, absolute deadlines, and body leases. Probe and server retain their
+different budgets and application policies. Per-origin TCP clients make idle
+eviction effective. Active bodies pin their origin and admission permits.
+
+Early requests require body-absent GET/HEAD/OPTIONS, HTTPS, no URL credentials or
+query, and an allowlist of nonsensitive public headers. Any other header excludes
+early data, including custom credentials. A first-flight sender stays private;
+other callers await confirmation. Mutations and authenticated calls use confirmed
+connections only. Only a proven TLS early rejection or HTTP 425 permits one late
+replacement. Ordinary ambiguous dispatch errors never trigger TCP replay.
+
+The private Quinn adapter keeps receive streams owned during pending reads and
+cancels both directions on drop. It observes bounded control SETTINGS, links
+snapshots to individual single-use TLS tickets, enforces remembered header limits,
+and checks accepted-session compatibility before exposing a response. QPACK
+remains stateless and extensions disabled. This avoids relying on unfinished
+0-RTT settings and pending-read cancellation in the stock h3-quinn adapter.
+
+Alt-Svc is learned only from certificate-validated HTTPS, scoped to the exact
+origin, and conservatively supports same-host/same-port `h3=":port"` routes.
+Advertisements expire, honor clear, and receive failure suppression. Negotiation
+is bounded and may fall back to TCP only before application dispatch. Certificates
+and hostnames are verified on both transports. Decompression, cookies, proxies,
+automatic redirects, and implicit network retries remain disabled.
+
+## Synthesis decision
+
+Two independent sketches were compared against five criteria, scored 0–3:
+
+| Candidate | Safety | Streaming/bounds | Protocol proof | Migration | Interface |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reqwest interoperability | 3 | 3 | 2 | 3 | 2 |
+| Owned exchange and native TCP | 3 | 3 | 2 | 1 | 3 |
+
+Protocol-proof scores remain conditional until real fixtures pass. The first
+candidate is the base; ticket-linked SETTINGS and explicit accepted-session
+compatibility checks come from the second. The proposed native H2 rewrite and
+public header/body wrappers add migration without improving the immediate safety
+boundary. Default-only HTTP settings were rejected in favor of remembered state.
+Only the available model family could run; no independent cross-family judging
+is claimed. Grounding and two isolated sketches are retained in the session's
+`/tmp/reify-transport-design` directory.
+
+## Bounds and accepted limits
+
+Each configured client owns an isolated pool; cloning shares it. The server and
+SSR share this implementation while retaining their different timeout defaults.
+Each pool retains at most 64 origins, 256 active exchanges, 32 streams per origin,
+two H3 TLS tickets per origin, and one idle TCP connection per origin. Socket
+idle time is 30 seconds; origin metadata survives for ten minutes so tickets can
+resume a closed connection. Pinned origins cannot be evicted; saturation fails
+without an unbounded queue. A pool holds one reusable H3 connection per origin;
+failed connections can drain while their already active body leases complete.
+
+QUIC negotiation gets at most 250ms and half the remaining exchange budget.
+Failed routes are suppressed for 60 seconds. Alt-Svc lifetime is capped at one
+day. Incoming headers are limited to 64KiB decoded and 64KiB per encoded metadata
+frame; aggregate encoded metadata is capped at 128KiB per stream before h3 can
+accumulate it. DATA remains incremental and subject to the existing caller caps.
+QUIC receive windows are 256KiB per stream and 8MiB per connection, with eight
+incoming unidirectional streams and no server-initiated bidirectional streams.
+
+The initial implementation chooses the first supported DNS address for QUIC;
+TCP retains its resolver/fallback behavior. Parallel address selection and native
+duplex uploads are follow-up work. Body-bearing requests and explicit Host or
+connection-specific fields retain TCP/H2. These restrictions do not relax early
+data eligibility, retry limits, origin isolation, or certificate validation.
+
+## Tradeoffs, alternatives, and implementation gate
+
+We accept Reqwest interoperability and a private Quinn adapter to preserve the
+tested streaming boundary. Rejection discards the early H3 connection and makes
+one full-handshake replacement rather than reconstructing rejected control
+streams. Conservative early eligibility reduces coverage in exchange for a small
+auditable replay policy. Different Alt-Svc ports and cross-origin coalescing are
+unsupported. Connection and stream limits are explicit initial policy values,
+not performance conclusions.
+
+The implemented fixtures use trusted local TLS peers: prove H2/H3 ALPN, overlapping streams
+on one connection, accepted early request delivery before handshake confirmation,
+rejected early recovery exactly once, and pending-read cancellation without
+damaging sibling streams. A UDP relay holds every server handshake packet while
+the server decodes the resumed application request and its handshake future is
+still pending. Only after that assertion does the fixture release the packets.
+Both SSR send paths and server execution use the transport. All 243 workspace
+tests and warning-denied Clippy pass. `scripts/verify-roadmap.sh` additionally
+reproduces the protocol suite and scoped transport measurements under Fat LTO.
+
+Primary protocol constraints: RFC 9114 sections 4.1.1, 4.1.2 and 7.2.4.2; RFC 8470
+sections 4 and 5.2. Installed dependencies inspected: Reqwest 0.12.28, h3 0.0.8,
+h3-quinn 0.0.10, Quinn 0.11.12, and rustls 0.23.46.

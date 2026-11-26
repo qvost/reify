@@ -12,7 +12,8 @@ use chrono::{DateTime, Utc};
 use futures_util::future::join_all;
 use memchr::memchr;
 use reify_core::domain::{CapturedFrame, ResourceType, Target};
-use reqwest::{Client, Response, header};
+use reify_transport::{Client, EarlyDataPolicy};
+use reqwest::{Response, header};
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -77,20 +78,15 @@ impl SsrProbe {
             .client
             .get_or_init(|| {
                 Client::builder()
-                    .no_proxy()
-                    .no_gzip()
-                    .no_brotli()
-                    .no_deflate()
-                    .no_zstd()
-                    .redirect(reqwest::redirect::Policy::none())
                     .connect_timeout(Duration::from_millis(500))
                     .timeout(Duration::from_millis(500))
                     .build()
                     .ok()
             })
             .as_ref()?;
-        fetch_page(client, target, same_origin, |request| {
-            client.execute(request)
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        fetch_page(client, target, same_origin, deadline, |request| {
+            client.execute(request, deadline, EarlyDataPolicy::Anonymous)
         })
         .await
     }
@@ -99,10 +95,11 @@ async fn fetch_page<F>(
     client: &Client,
     target: &Target,
     same_origin: bool,
+    deadline: tokio::time::Instant,
     mut send: impl FnMut(reqwest::Request) -> F,
 ) -> Option<ProbeOutput>
 where
-    F: std::future::Future<Output = Result<Response, reqwest::Error>>,
+    F: std::future::Future<Output = Result<Response, reify_core::ReifyError>>,
 {
     let mut url = target.url.clone();
     for redirects in 0..=3 {
@@ -132,7 +129,7 @@ where
             url = next;
             continue;
         }
-        return from_response(response, Some(client)).await;
+        return from_response(response, Some((client, deadline))).await;
     }
     None
 }
@@ -142,7 +139,10 @@ fn redirect_allowed(target: &Url, previous: &Url, next: &Url) -> bool {
         && next.username().is_empty()
         && next.password().is_none()
 }
-async fn from_response(mut response: Response, client: Option<&Client>) -> Option<ProbeOutput> {
+async fn from_response(
+    mut response: Response,
+    client: Option<(&Client, tokio::time::Instant)>,
+) -> Option<ProbeOutput> {
     if !response.status().is_success()
         || response
             .content_length()
@@ -275,7 +275,7 @@ async fn from_response(mut response: Response, client: Option<&Client>) -> Optio
 }
 
 async fn presentation_scripts(
-    client: Option<&Client>,
+    client: Option<(&Client, tokio::time::Instant)>,
     page: &Url,
     base: Option<&str>,
     scripts: Vec<&str>,
@@ -318,25 +318,28 @@ async fn presentation_scripts(
     if sources.is_empty() {
         return true;
     }
-    let Some(client) = client else {
+    let Some((client, deadline)) = client else {
         return false;
     };
     join_all(
         sources
             .into_iter()
-            .map(|url| presentation_script(client, url)),
+            .map(|url| presentation_script(client, url, deadline)),
     )
     .await
     .into_iter()
     .all(|presentation| presentation)
 }
 
-async fn presentation_script(client: &Client, url: Url) -> bool {
+async fn presentation_script(client: &Client, url: Url, deadline: tokio::time::Instant) -> bool {
     let result = async {
-        let mut response = client
+        let request = client
             .get(url)
             .header(header::ACCEPT_ENCODING, "identity")
-            .send()
+            .build()
+            .ok()?;
+        let mut response = client
+            .execute(request, deadline, EarlyDataPolicy::Anonymous)
             .await
             .ok()?;
         if !response.status().is_success()
@@ -1257,15 +1260,12 @@ mod tests {
     }
     #[tokio::test]
     async fn http_dispatch_builds_real_get_requests_and_follows_only_safe_redirects() {
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap();
+        let client = Client::builder().build().unwrap();
         let target = Target::new("https://example.com/start", None).unwrap();
         let mut requests = Vec::new();
         let mut step = 0;
-        let output = fetch_page(&client, &target, false, |request| {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+        let output = fetch_page(&client, &target, false, deadline, |request| {
             assert_eq!(request.method(), reqwest::Method::GET);
             assert_eq!(request.headers()[header::ACCEPT], ACCEPT);
             assert_eq!(request.headers()[header::ACCEPT_ENCODING], "identity");
@@ -1299,7 +1299,7 @@ mod tests {
             ("/loop", false, 4),
         ] {
             let mut calls = 0;
-            let miss = fetch_page(&client, &target, false, |request| {
+            let miss = fetch_page(&client, &target, false, deadline, |request| {
                 calls += 1;
                 let mut response = http::Response::builder()
                     .url(request.url().clone())

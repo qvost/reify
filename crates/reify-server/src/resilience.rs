@@ -297,8 +297,9 @@ impl Resilience {
     }
     pub(crate) async fn execute(
         &self,
-        client: &reqwest::Client,
+        client: &reify_transport::Client,
         request: reqwest::Request,
+        early: reify_transport::EarlyDataPolicy,
     ) -> Result<(reqwest::Response, Completion), ReifyError> {
         let origin = self.origin(request.url())?;
         let deadline = Instant::now()
@@ -325,16 +326,19 @@ impl Resilience {
             if remaining.is_zero() {
                 return Err(failure("upstream execution deadline exceeded"));
             }
-            let response = match tokio::time::timeout_at(deadline, client.execute(pending)).await {
-                Ok(Ok(response)) => response,
-                _ => {
-                    attempt.finish(Outcome::Failed {
-                        overloaded: false,
-                        defer: Duration::ZERO,
-                    });
-                    return Err(failure("upstream request failed or timed out"));
-                }
-            };
+            let response =
+                match tokio::time::timeout_at(deadline, client.execute(pending, deadline, early))
+                    .await
+                {
+                    Ok(Ok(response)) => response,
+                    _ => {
+                        attempt.finish(Outcome::Failed {
+                            overloaded: false,
+                            defer: Duration::ZERO,
+                        });
+                        return Err(failure("upstream request failed or timed out"));
+                    }
+                };
             let status = response.status();
             let overloaded = matches!(
                 status,
@@ -657,17 +661,16 @@ mod tests {
             .await
             .unwrap();
         });
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .retry(reqwest::retry::never())
-            .build()
-            .unwrap();
+        let client = reify_transport::Client::builder().build().unwrap();
         let request = client
             .get(&url)
             .timeout(Duration::from_secs(2))
             .build()
             .unwrap();
-        let (mut response, completion) = Resilience::new().execute(&client, request).await.unwrap();
+        let (mut response, completion) = Resilience::new()
+            .execute(&client, request, reify_transport::EarlyDataPolicy::Disabled)
+            .await
+            .unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert_eq!(
             completion.chunk(&mut response).await.unwrap().unwrap(),

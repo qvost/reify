@@ -1,0 +1,599 @@
+//! Shared bounded HTTP/1.1, HTTP/2 and native HTTP/3 transport.
+//!
+//! Authentication, redirects, status retries and representation caching belong
+//! to callers. This crate never follows a redirect or replays an uncertain call.
+mod body;
+mod framing;
+mod native;
+mod quic;
+mod settings;
+
+use body::Leased;
+use http::{Method, Version, header};
+use reify_core::ReifyError;
+use reqwest::{Request, Response, ResponseBuilderExt};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    sync::{OnceCell, OwnedSemaphorePermit, Semaphore},
+    time::Instant,
+};
+
+const MAX_ORIGINS: usize = 64;
+const MAX_ACTIVE: usize = 256;
+const MAX_STREAMS: usize = 32;
+const IDLE: Duration = Duration::from_secs(30);
+const ORIGIN_IDLE: Duration = Duration::from_secs(600);
+
+/// Caller provenance; anonymity is additionally checked against wire fields.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EarlyDataPolicy {
+    /// Credentials or invocation provenance might be sensitive.
+    #[default]
+    Disabled,
+    /// Caller has proved no bridge, authentication or credential requirements.
+    Anonymous,
+}
+/// Observed early-request outcome, independent of HTTP response caching.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EarlyData {
+    /// No application request was sent before handshake confirmation.
+    #[default]
+    NotAttempted,
+    /// A resumed early request was accepted by TLS.
+    Accepted,
+    /// TLS rejected early data; one confirmed replacement was sent.
+    RejectedRecovered,
+    /// The early request received 425; one confirmed replacement was sent.
+    TooEarlyRecovered,
+}
+/// Transport evidence attached to the returned response's extensions.
+#[derive(Clone, Copy, Debug)]
+pub struct Observation {
+    /// Negotiated HTTP protocol, obtained from the response.
+    pub protocol: Version,
+    /// Stable process-local QUIC connection identity, when applicable.
+    pub quic_connection: Option<usize>,
+    /// Whether this request selected an already confirmed QUIC connection.
+    pub reused_quic: bool,
+    /// Early application request outcome.
+    pub early: EarlyData,
+}
+
+#[derive(Clone)]
+struct Config {
+    tls: rustls::ClientConfig,
+    timeout: Duration,
+    connect_timeout: Duration,
+    agent: Option<http::HeaderValue>,
+}
+impl Config {
+    fn tcp(&self) -> Result<reqwest::Client, ReifyError> {
+        let mut tls = self.tls.clone();
+        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        tls.enable_early_data = false;
+        tls.resumption = rustls::client::Resumption::in_memory_sessions(2);
+        reqwest::Client::builder()
+            .no_proxy()
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
+            .no_zstd()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .use_preconfigured_tls(tls)
+            .connect_timeout(self.connect_timeout)
+            .timeout(self.timeout)
+            .pool_idle_timeout(IDLE)
+            .pool_max_idle_per_host(1)
+            .http2_max_header_list_size(65536)
+            .build()
+            .map_err(|_| failure("cannot build HTTP transport"))
+    }
+}
+/// Transport construction with identical validated roots for TCP and QUIC.
+pub struct Builder {
+    timeout: Duration,
+    connect_timeout: Duration,
+    agent: Option<String>,
+    roots: Vec<Vec<u8>>,
+}
+impl Default for Builder {
+    fn default() -> Self {
+        Self {
+            timeout: Duration::from_secs(20),
+            connect_timeout: Duration::from_secs(5),
+            agent: None,
+            roots: Vec::new(),
+        }
+    }
+}
+impl Builder {
+    /// Cap the whole exchange, including its streamed body.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+    /// Cap TCP establishment and the bounded QUIC negotiation attempt.
+    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
+    }
+    /// Supply a default User-Agent without overwriting an explicit request field.
+    pub fn user_agent(mut self, agent: impl Into<String>) -> Self {
+        self.agent = Some(agent.into());
+        self
+    }
+    /// Add a DER root certificate while retaining public WebPKI roots.
+    pub fn add_root_certificate_der(mut self, der: &[u8]) -> Self {
+        self.roots.push(der.to_vec());
+        self
+    }
+    /// Construct a cloneable pool; no network or runtime is required until use.
+    pub fn build(self) -> Result<Client, ReifyError> {
+        if self.timeout.is_zero() || self.connect_timeout.is_zero() {
+            return Err(failure("HTTP timeout must be positive"));
+        }
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        for root in self.roots {
+            roots
+                .add(rustls::pki_types::CertificateDer::from(root))
+                .map_err(|_| failure("invalid HTTP root certificate"))?;
+        }
+        let provider = rustls::crypto::ring::default_provider();
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|_| failure("cannot configure HTTP TLS"))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let config = Config {
+            tls,
+            timeout: self.timeout,
+            connect_timeout: self.connect_timeout,
+            agent: self
+                .agent
+                .map(|agent| {
+                    http::HeaderValue::from_str(&agent)
+                        .map_err(|_| failure("invalid HTTP User-Agent"))
+                })
+                .transpose()?,
+        };
+        let requests = config.tcp()?;
+        Ok(Client(Arc::new(Pool {
+            config,
+            requests,
+            origins: Mutex::new(HashMap::new()),
+            active: Arc::new(Semaphore::new(MAX_ACTIVE)),
+            endpoints: OnceCell::new(),
+        })))
+    }
+}
+struct Pool {
+    config: Config,
+    requests: reqwest::Client,
+    origins: Mutex<HashMap<String, (Arc<Origin>, Instant)>>,
+    active: Arc<Semaphore>,
+    endpoints: OnceCell<native::Endpoints>,
+}
+struct Origin {
+    tcp: reqwest::Client,
+    state: tokio::sync::Mutex<State>,
+    streams: Arc<Semaphore>,
+    tickets: Arc<settings::Vault>,
+}
+#[derive(Default)]
+struct State {
+    hint: Option<Instant>,
+    suppressed: Option<Instant>,
+    session: Option<Arc<native::Session>>,
+}
+struct Lease {
+    _origin: Arc<Origin>,
+    _global: OwnedSemaphorePermit,
+    _stream: OwnedSemaphorePermit,
+}
+
+/// Cloneable shared protocol engine with bounded per-origin pools.
+#[derive(Clone)]
+pub struct Client(Arc<Pool>);
+impl Client {
+    /// Configure an isolated pool; clones share every connection and ticket.
+    pub fn builder() -> Builder {
+        Builder::default()
+    }
+    /// Construct a request. Call `.build()` and pass it to `execute`.
+    pub fn get(&self, url: impl reqwest::IntoUrl) -> reqwest::RequestBuilder {
+        self.0.requests.get(url)
+    }
+    /// Construct a request using the existing exact body/header encoders.
+    pub fn request(&self, method: Method, url: impl reqwest::IntoUrl) -> reqwest::RequestBuilder {
+        self.0.requests.request(method, url)
+    }
+    fn origin(&self, url: &url::Url) -> Result<Arc<Origin>, ReifyError> {
+        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+            return Err(failure("unsupported HTTP origin"));
+        }
+        let key = url.origin().ascii_serialization();
+        let mut origins = self
+            .0
+            .origins
+            .lock()
+            .map_err(|_| failure("HTTP origin state unavailable"))?;
+        let now = Instant::now();
+        origins.retain(|_, (origin, used)| {
+            now.duration_since(*used) < ORIGIN_IDLE || Arc::strong_count(origin) != 1
+        });
+        if let Some((origin, used)) = origins.get_mut(&key) {
+            *used = now;
+            return Ok(origin.clone());
+        }
+        if origins.len() == MAX_ORIGINS {
+            let oldest = origins
+                .iter()
+                .filter(|(_, (origin, _))| Arc::strong_count(origin) == 1)
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                origins.remove(&oldest);
+            } else {
+                return Err(failure("HTTP origin capacity exhausted"));
+            }
+        }
+        let origin = Arc::new(Origin {
+            tcp: self.0.config.tcp()?,
+            state: tokio::sync::Mutex::new(State::default()),
+            streams: Arc::new(Semaphore::new(MAX_STREAMS)),
+            tickets: Arc::new(settings::Vault::default()),
+        });
+        origins.insert(key, (origin.clone(), now));
+        Ok(origin)
+    }
+    /// Execute within the caller's original deadline, including every body read.
+    /// Only a proven early rejection permits a single transport replacement.
+    pub async fn execute(
+        &self,
+        mut request: Request,
+        deadline: Instant,
+        policy: EarlyDataPolicy,
+    ) -> Result<Response, ReifyError> {
+        let deadline = deadline.min(
+            Instant::now()
+                + request
+                    .timeout()
+                    .copied()
+                    .unwrap_or(self.0.config.timeout)
+                    .min(self.0.config.timeout),
+        );
+        if deadline <= Instant::now() {
+            return Err(failure("HTTP transport deadline exceeded"));
+        }
+        if let Some(agent) = &self.0.config.agent {
+            request
+                .headers_mut()
+                .entry(header::USER_AGENT)
+                .or_insert_with(|| agent.clone());
+        }
+        let global = self
+            .0
+            .active
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| failure("HTTP exchange capacity exhausted"))?;
+        let origin = self.origin(request.url())?;
+        let stream = origin
+            .streams
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| failure("HTTP origin stream capacity exhausted"))?;
+        let lease = Lease {
+            _origin: origin.clone(),
+            _global: global,
+            _stream: stream,
+        };
+        tokio::time::timeout_at(deadline, async {
+            if let Some((response, observation)) =
+                self.h3(&origin, &request, deadline, policy).await?
+            {
+                let mut response =
+                    response.map(|body| reqwest::Body::wrap(Leased::new(body, deadline, lease)));
+                response.extensions_mut().insert(observation);
+                let response = Response::from(with_url(response, request.url().clone())?);
+                self.learn(&origin, &response).await;
+                return Ok(response);
+            }
+            budget(deadline)?;
+            *request.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
+            let response = origin
+                .tcp
+                .execute(request)
+                .await
+                .map_err(|_| failure("HTTP request failed"))?;
+            self.learn(&origin, &response).await;
+            let url = response.url().clone();
+            let observation = Observation {
+                protocol: response.version(),
+                quic_connection: None,
+                reused_quic: false,
+                early: EarlyData::NotAttempted,
+            };
+            let mut response: http::Response<reqwest::Body> = response.into();
+            response.extensions_mut().insert(observation);
+            Ok(Response::from(with_url(
+                response.map(|body| reqwest::Body::wrap(Leased::new(body, deadline, lease))),
+                url,
+            )?))
+        })
+        .await
+        .map_err(|_| failure("HTTP transport deadline exceeded"))?
+    }
+    async fn learn(&self, origin: &Origin, response: &Response) {
+        if response.url().scheme() != "https" {
+            return;
+        }
+        let Some(lifetime) = alt_svc(
+            response.headers(),
+            response.url().port_or_known_default().unwrap_or(443),
+        ) else {
+            return;
+        };
+        let mut state = origin.state.lock().await;
+        state.hint = (!lifetime.is_zero()).then(|| Instant::now() + lifetime);
+        if lifetime.is_zero() {
+            state.session.take();
+        }
+    }
+    async fn h3(
+        &self,
+        origin: &Arc<Origin>,
+        request: &Request,
+        deadline: Instant,
+        policy: EarlyDataPolicy,
+    ) -> Result<Option<(http::Response<body::NativeBody>, Observation)>, ReifyError> {
+        // Streaming/body-bearing uploads retain the mature TCP/H2 duplex path.
+        if request.url().scheme() != "https"
+            || request.body().is_some()
+            || !request.url().username().is_empty()
+            || request.url().password().is_some()
+            || request.headers().contains_key(header::HOST)
+            || native::forbidden(request.headers())
+        {
+            return Ok(None);
+        }
+        let mut state = origin.state.lock().await;
+        let now = Instant::now();
+        if state.hint.is_none_or(|expires| expires <= now)
+            || state.suppressed.is_some_and(|until| until > now)
+        {
+            return Ok(None);
+        }
+        let ready = state
+            .session
+            .as_ref()
+            .filter(|session| session.raw.close_reason().is_none())
+            .cloned();
+        let reused = ready.is_some();
+        let mut early = EarlyData::NotAttempted;
+        let (session, body) = if let Some(session) = ready {
+            drop(state);
+            budget(deadline)?;
+            let body = match session.request(request).await {
+                Ok(body) => body,
+                Err(error) => {
+                    forget(origin, &session).await;
+                    return Err(error);
+                }
+            };
+            (session, body)
+        } else {
+            state.session.take();
+            let dial_budget = self
+                .0
+                .config
+                .connect_timeout
+                .min(Duration::from_millis(250))
+                .min(deadline.saturating_duration_since(now) / 2);
+            let dial_deadline = now + dial_budget;
+            let mut late = false;
+            loop {
+                let fresh = match tokio::time::timeout_at(
+                    dial_deadline,
+                    native::connect(
+                        &self.0.endpoints,
+                        &self.0.config.tls,
+                        origin.tickets.clone(),
+                        request.url(),
+                        !late && early_eligible(request, policy),
+                    ),
+                )
+                .await
+                {
+                    Ok(Ok(fresh)) => fresh,
+                    Ok(Err(native::DialError::Fatal(error))) => return Err(error),
+                    Err(_) | Ok(Err(native::DialError::Unavailable)) => {
+                        state.suppressed = Some(Instant::now() + Duration::from_secs(60));
+                        return Ok(None);
+                    }
+                };
+                let sent_early = fresh.early()
+                    && !late
+                    && early_eligible(request, policy)
+                    && fresh
+                        .remembered_limit()
+                        .is_some_and(|limit| header_size(request) + 43 <= limit);
+                let sent = if sent_early {
+                    budget(deadline)?;
+                    Some(fresh.request(request, true).await)
+                } else {
+                    None
+                };
+                let session = match fresh.confirm().await {
+                    Ok(session) => session,
+                    Err(native::ConfirmError::Rejected) if !late => {
+                        drop(sent);
+                        late = true;
+                        early = EarlyData::RejectedRecovered;
+                        continue;
+                    }
+                    Err(native::ConfirmError::Rejected) => {
+                        return Err(failure("repeated QUIC early rejection"));
+                    }
+                    Err(native::ConfirmError::Failed(error)) => return Err(error),
+                };
+                let body = if let Some(sent) = sent {
+                    early = EarlyData::Accepted;
+                    sent?
+                } else {
+                    budget(deadline)?;
+                    session.request(request).await?
+                };
+                state.session = Some(session.clone());
+                drop(state);
+                break (session, body);
+            }
+        };
+        let result = async {
+            let (mut response, _) = native::response(body, request, session.clone(), early).await?;
+            if response.status() == http::StatusCode::TOO_EARLY && early == EarlyData::Accepted {
+                drop(response);
+                early = EarlyData::TooEarlyRecovered;
+                budget(deadline)?;
+                response = native::response(
+                    session.request(request).await?,
+                    request,
+                    session.clone(),
+                    early,
+                )
+                .await?
+                .0;
+            }
+            Ok::<_, ReifyError>(response)
+        }
+        .await;
+        let response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                forget(origin, &session).await;
+                return Err(error);
+            }
+        };
+        let observation = Observation {
+            protocol: Version::HTTP_3,
+            quic_connection: Some(session.raw.stable_id()),
+            reused_quic: reused,
+            early,
+        };
+        Ok(Some((response, observation)))
+    }
+}
+fn early_eligible(request: &Request, policy: EarlyDataPolicy) -> bool {
+    policy == EarlyDataPolicy::Anonymous
+        && request.url().scheme() == "https"
+        && matches!(
+            *request.method(),
+            Method::GET | Method::HEAD | Method::OPTIONS
+        )
+        && request.body().is_none()
+        && request.url().username().is_empty()
+        && request.url().password().is_none()
+        && request.url().query().is_none()
+        && header_size(request) <= 65536
+        && request.headers().iter().all(|(name, value)| {
+            !value.is_sensitive()
+                && matches!(
+                    name.as_str(),
+                    "accept"
+                        | "accept-encoding"
+                        | "user-agent"
+                        | "if-none-match"
+                        | "if-modified-since"
+                )
+        })
+}
+fn header_size(request: &Request) -> u64 {
+    request
+        .headers()
+        .iter()
+        .map(|(name, value)| (name.as_str().len() + value.len() + 32) as u64)
+        .sum::<u64>()
+        + request.url().as_str().len() as u64
+        + request.method().as_str().len() as u64
+        + 200
+}
+fn alt_svc(headers: &http::HeaderMap, port: u16) -> Option<Duration> {
+    let mut values = headers.get_all("alt-svc").iter();
+    let value = values.next()?.to_str().ok()?;
+    if values.next().is_some() || value.len() > 2048 {
+        return None;
+    }
+    if value.trim() == "clear" {
+        return Some(Duration::ZERO);
+    }
+    for alternative in value.split(',') {
+        let mut parts = alternative.trim().split(';');
+        let protocol = parts.next()?.trim();
+        if !protocol.starts_with("h3=") {
+            continue;
+        }
+        let authority = protocol.strip_prefix("h3=\":")?.strip_suffix('"')?;
+        if authority.parse::<u16>().ok()? != port {
+            continue;
+        }
+        let mut age = None;
+        for parameter in parts {
+            if let Some(value) = parameter.trim().strip_prefix("ma=") {
+                if age.is_some() || value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                age = Some(value.parse::<u64>().ok()?);
+            }
+        }
+        return Some(Duration::from_secs(age.unwrap_or(86400).min(86400)));
+    }
+    None
+}
+fn failure(message: &str) -> ReifyError {
+    ReifyError::ExecutionError(message.into())
+}
+fn budget(deadline: Instant) -> Result<(), ReifyError> {
+    if Instant::now() >= deadline {
+        Err(failure("HTTP transport deadline exceeded"))
+    } else {
+        Ok(())
+    }
+}
+async fn forget(origin: &Origin, session: &Arc<native::Session>) {
+    let mut state = origin.state.lock().await;
+    if state
+        .session
+        .as_ref()
+        .is_some_and(|current| Arc::ptr_eq(current, session))
+    {
+        state.session.take();
+    }
+}
+fn with_url<B>(
+    response: http::Response<B>,
+    url: url::Url,
+) -> Result<http::Response<B>, ReifyError> {
+    let (parts, body) = response.into_parts();
+    let mut builder = http::Response::builder()
+        .status(parts.status)
+        .version(parts.version);
+    *builder
+        .headers_mut()
+        .ok_or_else(|| failure("invalid HTTP response"))? = parts.headers;
+    *builder
+        .extensions_mut()
+        .ok_or_else(|| failure("invalid HTTP response"))? = parts.extensions;
+    builder
+        .url(url)
+        .body(body)
+        .map_err(|_| failure("invalid HTTP response"))
+}
+
+#[cfg(test)]
+mod tests;

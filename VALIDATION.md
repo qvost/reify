@@ -1,3 +1,46 @@
+# Native HTTP transport verification (2026-11-26)
+
+`cargo test --workspace`: **243 passed**, no failures. Workspace Clippy with
+warnings denied passes. The new transport suite adds 25 tests; all 218 prior
+workspace tests remain. The 25 transport tests also pass under Fat LTO release.
+
+Local peers use explicit trusted roots and real TLS/QUIC. Tests prove H2 ALPN and
+overlapping streams on one TCP connection, H3 ALPN and overlapping streams on one
+QUIC connection, and single-flight cold H3 establishment. A UDP relay holds every
+server handshake packet while the server decodes a resumed application request;
+the server's handshake future must still be pending. The client exposes its
+response only after packets are released and TLS confirms acceptance. This is
+application delivery before handshake completion, beyond a configuration flag.
+Rejecting TLS early data produces exactly one confirmed application call. HTTP
+425 receives at most one confirmed replacement. A concurrent protected request
+waits behind the private first flight and uses the confirmed connection.
+
+Other fixtures cover unknown roots and wrong hostnames on both transports,
+incompatible accepted-session SETTINGS, remembered/omitted/duplicate/malformed
+settings, fragmented and oversized encoded metadata, unbounded DATA declarations
+without metadata buffering, actual short/long/zero Content-Length failures,
+unknown-length streaming, HEAD/304 semantics, repeated Set-Cookie values, URL and
+protocol preservation, original body deadlines, pending-read wakeups, canceled
+reads with surviving sibling streams, released admission leases, exact origin
+ticket isolation, bounded origin/global/stream admission, route expiry/clear,
+same-port advertisement validation, UDP blackhole fallback and suppression, and
+zero TCP replay after an ambiguous mutating dispatch. Authorization, cookies,
+custom headers, sensitive values, queries, bodies and mutation methods cannot
+produce early requests. Both SSR page and presentation-script fetches, buffered
+tool/resource calls, streaming calls, and SWR refreshes use the shared engine.
+Their existing auth, redirect, extraction, cache and health policies remain tested.
+
+The warm-ticket benchmark synchronizes on TLS ticket receipt and its peer SETTINGS
+before closing a connection. It does not assume that receiving a response means
+a new resumption ticket has arrived. Five repeated release runs each complete
+100 warm calls per protocol and 20 redials per policy with valid bodies and no
+errors; every anonymous warm-ticket redial reports accepted early data. The
+separate held-packet test supplies the stronger delivery-timing proof.
+
+Limits and conservative protocol coverage are recorded in `TRANSPORT_DESIGN.md`.
+Run `scripts/verify-roadmap.sh` for correctness, release protocol tests and all
+roadmap benchmark fixtures. Performance scope is in `PERFORMANCE.md`.
+
 # Upstream resilience verification (2026-11-26)
 
 `cargo test --workspace`: **218 passed**, no failures. Workspace Clippy with

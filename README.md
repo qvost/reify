@@ -116,11 +116,12 @@ documents the catalog, API authentication, and timing measurements.
 
 ## Architecture
 
-Reify is organized as a modular Rust workspace across 6 crates:
+Reify is organized as a modular Rust workspace across 7 crates:
 
 | Crate | Responsibility |
 | :--- | :--- |
 | [`reify-core`](crates/reify-core) | Domain types, Blake3 content-addressed keys, and the stateless **2026-07-28 Streamable HTTP MCP** protocol implementation. |
+| [`reify-transport`](crates/reify-transport) | Bounded per-origin HTTP/2 and native HTTP/3 pools, validated TLS, replay-safe QUIC early requests, streamed bodies, and shared execution deadlines. Used by SSR pages, presentation scripts, and tool execution. |
 | [`reify-probe`](crates/reify-probe) | Direct Chrome DevTools Protocol (CDP) client over WebSocket. Discards static assets (images, CSS, fonts, audio, video) and third-party trackers (Segment, Datadog, Google Analytics) at the network socket layer. Captures raw XHR, Fetch, and GraphQL frames with session cookies and CSRF tokens. |
 | [`reify-synth`](crates/reify-synth) | Algorithmic path clustering (`/items/{id}`), deterministic JSON Schema Draft 2020-12 type induction, optionality inference, and goal-directed tool pruning (strictly 3–5 tools to prevent context bloat). |
 | [`reify-server`](crates/reify-server) | High-performance `POST /mcp` handler with `Mcp-Method` / `Mcp-Name` routing, streaming support, and in-memory Blake3 store. Proxies tool calls upstream and passively monitors status codes (`401/403` auth drift, `404/400` schema drift) to trigger background re-synthesis before agents fail. |
@@ -137,6 +138,22 @@ Legacy MCP implementations required persistent WebSocket connections, sticky ses
 - Headers: `Mcp-Method: tools/call`, `Mcp-Name: <tool>`, `Mcp-Stream: true|false`
 - Edge caching directives: `Mcp-Cache-Scope: domain|task`, `Mcp-Ttl-Ms: <ms>`
 - Fully edge-compatible: Runs on serverless edge runtimes, Cloudflare Workers, or native local binaries with zero persistent session overhead.
+
+### HTTP/2 and HTTP/3 transport
+
+TCP connections negotiate HTTP/2 when supported. Certificate-validated HTTPS
+responses can advertise same-port HTTP/3 through Alt-Svc. Eligible bodyless calls
+then reuse a native QUIC connection; bounded pre-dispatch negotiation can fall
+back to TCP. Uploads retain the HTTP/2 path. Redirects, cookies, decompression,
+ambient proxies, and implicit network retries are disabled in the shared engine.
+
+QUIC 0-RTT requires explicit anonymous provenance, a body-absent GET/HEAD/OPTIONS,
+no query or URL credentials, and an allowlist of nonsensitive headers. TLS tickets
+are single-use and scoped to an origin and its remembered HTTP/3 settings. A
+rejected early request or HTTP 425 can receive one confirmed replacement;
+uncertain mutations are never replayed. Responses retain original deadlines and
+stream leases through completion or cancellation. See [the transport design](TRANSPORT_DESIGN.md)
+and [verification record](VALIDATION.md) for limits and protocol fixtures.
 
 ### Amortized Zero-Latency (<10ms)
 The first agent to access a site pays a ~1–2s probe and compilation cost. Every subsequent agent request hits Reify's content-addressed Blake3 cache in `<10ms`.

@@ -90,7 +90,7 @@ pub struct ProxyResponse {
 /// Connection-pooled upstream client with bounded timeouts and TLS support.
 #[derive(Clone)]
 pub struct UpstreamProxy {
-    client: reqwest::Client,
+    client: reify_transport::Client,
     bridge: Option<reify_bridge::BridgeClient>,
     cache: ResponseCache,
     resilience: crate::resilience::Resilience,
@@ -98,11 +98,8 @@ pub struct UpstreamProxy {
 impl UpstreamProxy {
     /// Configure a pooled client; no automatic retries of mutation methods.
     pub fn new() -> Result<Self, ReifyError> {
-        let client = reqwest::Client::builder()
-            .no_proxy()
+        let client = reify_transport::Client::builder()
             .user_agent(concat!("reify/", env!("CARGO_PKG_VERSION")))
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(20))
             .build()
@@ -264,7 +261,15 @@ impl UpstreamProxy {
         }
         let mutation = self.mutation_guard(&request);
         let start = Instant::now();
-        let (response, completion) = self.resilience.execute(&self.client, request).await?;
+        let early = if key.is_some() {
+            reify_transport::EarlyDataPolicy::Anonymous
+        } else {
+            reify_transport::EarlyDataPolicy::Disabled
+        };
+        let (response, completion) = self
+            .resilience
+            .execute(&self.client, request, early)
+            .await?;
         let status = response.status().as_u16();
         let response_headers = response.headers().clone();
         let policy = if status == 200 && key.is_some() {
@@ -406,7 +411,15 @@ impl UpstreamProxy {
         }
         let _mutation = self.mutation_guard(&request);
         let start = Instant::now();
-        let (mut response, completion) = self.resilience.execute(&self.client, request).await?;
+        let early = if key.is_some() {
+            reify_transport::EarlyDataPolicy::Anonymous
+        } else {
+            reify_transport::EarlyDataPolicy::Disabled
+        };
+        let (mut response, completion) = self
+            .resilience
+            .execute(&self.client, request, early)
+            .await?;
         let delay = start.elapsed();
         let status = response.status().as_u16();
         let mut headers = response.headers().clone();
@@ -669,8 +682,7 @@ mod tests {
             .unwrap();
         });
         let mut proxy = UpstreamProxy::new().unwrap();
-        proxy.client = reqwest::Client::builder()
-            .no_proxy()
+        proxy.client = reify_transport::Client::builder()
             .timeout(Duration::from_millis(20))
             .build()
             .unwrap();
@@ -842,9 +854,7 @@ mod tests {
             .unwrap();
         });
         let mut proxy = UpstreamProxy::new().unwrap();
-        proxy.client = reqwest::Client::builder()
-            .no_proxy()
-            .retry(reqwest::retry::never())
+        proxy.client = reify_transport::Client::builder()
             .timeout(Duration::from_millis(30))
             .build()
             .unwrap();

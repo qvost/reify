@@ -1,5 +1,55 @@
 # Performance audit
 
+## Native HTTP/2 and HTTP/3 transport (2026-11-26)
+
+Feature 6, Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, Fat LTO release.
+Five independent local TLS fixture runs; the table gives the median of each
+run's latency percentile and its observed range. No protocol winner or WAN
+speedup is inferred: H2 uses direct loopback TCP, whereas H3 includes a two-socket
+UDP relay used by the protocol-proof fixtures. The initial observed load average
+was 3.99/1.84/1.32 while release linking was active; unrelated linking could use
+one CPU during these repeats. Scheduling and local protocol/serialization work
+dominate this tiny response workload.
+
+| Fixture | Requests per run | Median P50 (range), µs | Median P95 (range), µs |
+| --- | ---: | ---: | ---: |
+| Warm H2 | 100 | 24 (24–25) | 32 (30–88) |
+| Warm H3 | 100 | 34 (33–35) | 47 (44–51) |
+| H3 redial, early disabled | 20 | 747 (741–752) | 819 (784–1,005) |
+| H3 redial, anonymous early eligible | 20 | 653 (646–656) | 699 (684–714) |
+
+Each warm-protocol run reports one server-observed connection for that protocol;
+separate barrier fixtures prove simultaneous streams. All calls consume and
+check the full two-byte response and observed protocol. There are no response
+caches or mocks in this transport fixture. Warm-call timings include request
+construction, public transport execution, protocol work, and full-body checking.
+Redial per-call latency excludes closing the previous connection and synchronizing
+on an available TLS ticket/settings snapshot; whole-loop elapsed time includes
+that setup. Every early-eligible run reports **20/20 accepted resumptions**, and
+every disabled run reports **0/20 early attempts**. All five runs have zero errors.
+The separate held-server-packet test proves that an application request can be
+decoded before the handshake completes; an accepted-resumption counter alone is
+not packet-timing evidence.
+
+This measures the shared HTTP engine with an in-process TLS peer. It excludes MCP
+routing, schema rendering, HTML extraction, server admission delays, browser work,
+DNS on these IP-address fixtures, Internet latency and packet loss. It does not
+establish unrestricted throughput, a whole-tool SLA, or a production speedup.
+
+```sh
+cargo test -p reify-transport --lib --release
+cargo test -p reify-transport --lib --release tests::benchmark_transport_pool_and_resumption -- --ignored --exact --nocapture
+```
+
+The combined post-transport gate also reran every earlier roadmap fixture with
+zero errors: warmed cache lookup batch-mean P50 **222.9 ns**, four-field form
+encoding **379 ns** mean, six-page/four-worker crawl **3,155 µs**, resource/prompt
+list routes **18,114/25,511 ns** mean, and synthetic origin admission **182 ns**
+mean. The uncached rate-enforcement fixture observed all **100 upstream calls**
+in **9,003 ms**, P50 **99,606 µs**, P95 **100,678 µs**, at 10/s with burst 10.
+These are single-run checkpoints with the individual scopes described below,
+not comparisons or new service-level guarantees.
+
 ## Upstream resilience (2026-11-26)
 
 Feature 5, Linux x86-64, Rust/Cargo 1.99.1, Fat LTO release, 16 exposed CPUs;
@@ -46,7 +96,7 @@ owned models; borrowed serialization is a measurable future optimization.
 cargo test -p reify-server --release --test exports benchmark_prepared_export_lists -- --ignored --exact --nocapture
 ```
 
-The audit covers all six crates. Repeated work moves to compilation or cache
+The audit now covers seven crates. Repeated work moves to compilation or cache
 installation while protocol validation, credential scope, resource bounds, and
 process cleanup remain enforced.
 
