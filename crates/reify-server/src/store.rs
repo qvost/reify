@@ -66,6 +66,7 @@ impl CachedApp {
 pub struct PreparedApp {
     /// The exact immutable generation described by the prepared data.
     pub app: Arc<CachedApp>,
+    pub(crate) exports: crate::exports::ExportCatalog,
     pub(crate) definitions: Vec<Box<serde_json::value::RawValue>>,
     pub(crate) renderers: Vec<Result<reify_synth::compiler::PreparedTool, String>>,
     pub(crate) mirrors: Vec<Result<crate::parameter_headers::ParameterMirrors, ()>>,
@@ -179,7 +180,9 @@ impl PreparedApp {
             (definitions, renderers, mirrors)
         };
         let headers = app.auth.to_headers().map_err(|e| e.to_string());
+        let exports = crate::exports::ExportCatalog::new(&app).map_err(|e| e.to_string())?;
         Ok(Self {
+            exports,
             app,
             definitions,
             renderers,

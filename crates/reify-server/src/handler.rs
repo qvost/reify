@@ -28,7 +28,7 @@ pub fn meta_tool() -> ToolDefinition {
 fn server_info() -> Value {
     json!({"name":"reify","version":env!("CARGO_PKG_VERSION")})
 }
-fn response(
+pub(crate) fn response(
     status: StatusCode,
     id: Value,
     result: Result<Value, (i64, &str, Option<Value>)>,
@@ -37,7 +37,10 @@ fn response(
     let (body, scope) = rpc_body(id, result);
     crate::wire::finish((status, Json(body)).into_response(), ttl, scope)
 }
-fn rpc_body(id: Value, result: Result<Value, (i64, &str, Option<Value>)>) -> (Value, CacheScope) {
+pub(crate) fn rpc_body(
+    id: Value,
+    result: Result<Value, (i64, &str, Option<Value>)>,
+) -> (Value, CacheScope) {
     let scope = match result
         .as_ref()
         .ok()
@@ -197,7 +200,7 @@ struct ReifyArguments {
     #[serde(default)]
     fresh: bool,
 }
-fn mount_key(
+pub(crate) fn mount_key(
     state: &State,
     request: &McpRequest,
     headers: &HeaderMap,
@@ -323,7 +326,7 @@ pub(crate) async fn handle(
             StatusCode::OK,
             id,
             Ok(
-                json!({"resultType":"complete","protocolVersion":PROTOCOL_VERSION,"capabilities":{"tools":{}},"serverInfo":server_info()}),
+                json!({"resultType":"complete","protocolVersion":PROTOCOL_VERSION,"capabilities":{"tools":{},"resources":{},"prompts":{}},"serverInfo":server_info()}),
             ),
             Duration::ZERO,
         ),
@@ -331,10 +334,17 @@ pub(crate) async fn handle(
             StatusCode::OK,
             id,
             Ok(
-                json!({"resultType":"complete","supportedVersions":[PROTOCOL_VERSION],"capabilities":{"tools":{}},"ttlMs":0,"cacheScope":"private"}),
+                json!({"resultType":"complete","supportedVersions":[PROTOCOL_VERSION],"capabilities":{"tools":{},"resources":{},"prompts":{}},"ttlMs":0,"cacheScope":"private"}),
             ),
             Duration::ZERO,
         ),
+        "resources/list"
+        | "resources/read"
+        | "resources/templates/list"
+        | "prompts/list"
+        | "prompts/get" => {
+            crate::exports::handle(&state, &request, &headers, id, stream_response).await
+        }
         "tools/list" => {
             let key = match mount_key(&state, &request, &headers) {
                 Ok(key) => key,
@@ -664,7 +674,7 @@ fn tool_failure_result(message: &str) -> Value {
     .expect("text result serializes")
 }
 
-fn cache_header(mut response: Response, status: &'static str) -> Response {
+pub(crate) fn cache_header(mut response: Response, status: &'static str) -> Response {
     response
         .headers_mut()
         .insert("x-reify-cache", http::HeaderValue::from_static(status));

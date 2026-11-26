@@ -1,5 +1,21 @@
 # Performance audit
 
+## MCP resource and prompt lists (2026-11-26)
+
+Feature 4 Fat LTO fixture, 10,000 successful requests per method, one mount with
+two resources and three prompts: `resources/list` **17,302 ns** mean;
+`prompts/list` **24,869 ns** mean. This includes constructing each request,
+in-process Axum routing, protocol/mount validation, serialization, collection,
+and parsing the complete result. It excludes sockets, upstream I/O, and browsers.
+These are single-run averages, not production latency percentiles or a comparison
+against an earlier implementation. Results contain the expected catalogs with
+zero errors. Unlike tool lists, these small exporter lists currently serialize
+owned models; borrowed serialization is a measurable future optimization.
+
+```sh
+cargo test -p reify-server --release --test exports benchmark_prepared_export_lists -- --ignored --exact --nocapture
+```
+
 The audit covers all six crates. Repeated work moves to compilation or cache
 installation while protocol validation, credential scope, resource bounds, and
 process cleanup remain enforced.

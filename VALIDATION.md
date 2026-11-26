@@ -1,3 +1,19 @@
+# MCP resource and prompt verification (2026-11-26)
+
+`cargo test --workspace`: **199 passed**, no failures. Clippy with
+`--workspace --all-targets -- -D warnings` passes. Thirteen additional tests cover
+portable result types, string-only prompt inputs, capability discovery, empty
+root catalogs, mounted resource/cache sharing, mount/URI isolation, stale mount
+generations, authenticated cache bypass, inert prompts and mutation warnings,
+header mirrors, SSE completion, unsafe document-plan filtering, IPv6 authorities,
+and sanitized upstream failures. Existing tests are retained.
+
+The implemented methods are `resources/list`, `resources/read`,
+`resources/templates/list` (empty because all resources are concrete),
+`prompts/list`, and `prompts/get`. No subscriptions or change notifications are
+advertised. Listings are single-page, private, generation-bound catalogs; unknown
+cursors are rejected. Unknown resource URIs use the protocol's `-32602` error.
+
 # Parallel document crawl verification (2026-11-26)
 
 **186 workspace tests pass** (181 before this feature), and workspace Clippy
