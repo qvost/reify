@@ -147,6 +147,11 @@ then reuse a native QUIC connection; bounded pre-dispatch negotiation can fall
 back to TCP. Uploads retain the HTTP/2 path. Redirects, cookies, decompression,
 ambient proxies, and implicit network retries are disabled in the shared engine.
 
+Cold QUIC calls interleave supported DNS families with two owned attempts and
+100ms start spacing. One selected transport sends the request; losing handshakes
+cannot publish resumption tickets. Each client pool caps pending, live and
+draining native connections together at 320; local pressure permits TCP fallback.
+
 QUIC 0-RTT requires explicit anonymous provenance, a body-absent GET/HEAD/OPTIONS,
 no query or URL credentials, and an allowlist of nonsensitive headers. TLS tickets
 are single-use and scoped to an origin and its remembered HTTP/3 settings. A
@@ -186,7 +191,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-All 349 workspace tests pass in the recorded validation environment, including
+All 380 workspace tests pass in the recorded validation environment, including
 local HTTP, TLS and QUIC fixtures. Release benchmarks are opt-in;
 see [VALIDATION.md](VALIDATION.md).
 The performance audit and scoped release measurements are in

@@ -88,9 +88,9 @@ accumulate it. DATA remains incremental and subject to the existing caller caps.
 QUIC receive windows are 256KiB per stream and 8MiB per connection, with eight
 incoming unidirectional streams and no server-initiated bidirectional streams.
 
-The initial implementation chooses the first supported DNS address for QUIC;
-TCP retains its resolver/fallback behavior. Parallel address selection and native
-duplex uploads are follow-up work. Body-bearing requests and explicit Host or
+QUIC uses the bounded multi-address selector below; TCP retains its own
+resolver/fallback behavior. Native duplex uploads remain follow-up work.
+Body-bearing requests and explicit Host or
 connection-specific fields retain TCP/H2. These restrictions do not relax early
 data eligibility, retry limits, origin isolation, or certificate validation.
 
@@ -110,8 +110,9 @@ rejected early recovery exactly once, and pending-read cancellation without
 damaging sibling streams. A UDP relay holds every server handshake packet while
 the server decodes the resumed application request and its handshake future is
 still pending. Only after that assertion does the fixture release the packets.
-Both SSR send paths and server execution use the transport. All 243 workspace
-tests and warning-denied Clippy pass. `scripts/verify-roadmap.sh` additionally
+Both SSR send paths and server execution use the transport. The original 243
+workspace tests and warning-denied Clippy passed at introduction; current gate
+results are recorded in `VALIDATION.md`. `scripts/verify-roadmap.sh` additionally
 reproduces the protocol suite and scoped transport measurements under Fat LTO.
 
 Primary protocol constraints: RFC 9114 sections 4.1.1, 4.1.2 and 7.2.4.2; RFC 8470
@@ -144,3 +145,64 @@ first reproduced the arithmetic panic. Benchmark server counters now assert
 exactly 243 successful calls per run, separating 240 timed requests from three
 setup controls. Full gate results and measurement scope are in `VALIDATION.md`
 and `PERFORMANCE.md`.
+
+## Bounded QUIC address selection
+
+The original first-supported-address policy could miss live IPv4 QUIC when an
+IPv6-first resolver result was blackholed. The cold path now owns resolution,
+raw transport selection and the first request behind `native::first`. It retains
+at most four distinct supported addresses per family while examining at most 64
+resolver outputs, interleaving families from the first supported resolver result.
+System resolver allocation and scheduling remain outside that retained-plan bound.
+
+At most two owned attempt futures overlap. Starts are separated by at least
+100ms, measured after the actual synchronous Quinn start returns, including
+across the one proven early-rejection replacement. This is an initial policy
+using RFC 8305's recommended minimum within the existing 250ms maximum dial
+opportunity; it is not the RFC's full DNS/connection algorithm or a measured
+internet optimum. Short budgets can fit only one start, and two blackholes can
+leave later addresses untried. The existing short absolute deadline covers DNS,
+all candidates and HTTP/3 initialization without resetting for another address.
+Early request dispatch/confirmation and the streamed body retain the original
+whole-exchange deadline, as before.
+
+Each attempt gets an independent TLS session store, remembered settings and peer
+observer. Only the primary may consume an old ticket; canceled consumption is
+never refunded. Usable early keys win immediately only for an eligible request
+that fits the remembered field limit. An anonymous call without such keys, or
+with an insufficient field limit, joins the confirmed-handshake race. Pending
+losers are dropped before initializing a single HTTP/3 connection. An observed
+validation failure wins over currently ready successes; tied ready successes
+prefer resolver order. A selected winner does not wait for pending losers' future
+errors. Once a request may have escaped, another address cannot rescue an
+uncertain outcome. Thus immediate genuine 0-RTT on a blackholed resumable primary
+retains the existing no-replay tradeoff.
+
+New tickets remain provisional per attempt, at most two each. Only a successfully
+confirmed, SETTINGS-compatible winner can publish into the origin's two-ticket
+vault, and only once its peer SETTINGS are known. Selection, ticket arrival and
+SETTINGS arrival serialize under one small per-store mutex; the observer holds
+only a weak store reference. This avoids a loser evicting usable winner tickets,
+without making confirmed non-early requests wait for SETTINGS or spawning ticket
+tasks. Poisoned ticket-cache locks disable that optimization. No new public
+transport configuration or resolver interface is introduced.
+
+One private endpoint gate serializes the sum of both Quinn `open_connections()`
+counts with `connect_with`. The default **320** entry limit derives from the
+existing 64-origin plus 256-active-exchange policies. Quinn 0.11.12/proto 0.11.19
+insert synchronously and retain entries until `Drained`; canceled connections
+therefore remain counted while closing/draining. Client-only endpoints cannot
+add inbound entries, and concurrent draining can only make the sampled sum
+conservative. No shadow permits or guessed drain timers duplicate that authority.
+Local saturation preserves any existing attempt and pooled session, then falls
+back to TCP before dispatch if necessary, without adding 60s upstream suppression.
+A poisoned start gate follows the same local-capacity path. These are per-client
+connection and ticket counts, not exact heap/RSS bounds or process-global limits.
+
+Normal tests use actual IPv4 UDP sinks and trusted live QUIC routes, independent
+of host DNS ordering. They cover concurrent both-family admission when IPv6 is
+available, physical drain/reuse, repeated cancellation, ticket eviction, actual
+TLS failure with another live candidate, early rejection spacing and ownership
+during critical-stream and SETTINGS waits. The manual public-API comparison
+explicitly requires IPv6-first localhost and checks every body, protocol and
+actual server call. See `VALIDATION.md` and `PERFORMANCE.md` for final results.

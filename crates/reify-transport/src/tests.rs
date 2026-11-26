@@ -8,26 +8,27 @@ use tokio::{
     task::JoinHandle,
 };
 
+mod address_benchmark;
 mod deadlines;
 
-struct Peer {
-    client: Client,
-    url: url::Url,
-    endpoint: quinn::Endpoint,
+pub(crate) struct Peer {
+    pub(crate) client: Client,
+    pub(crate) url: url::Url,
+    pub(crate) endpoint: quinn::Endpoint,
     tcp: JoinHandle<()>,
     quic: JoinHandle<()>,
     relay: JoinHandle<()>,
     h2_connections: Arc<AtomicUsize>,
     h3_connections: Arc<AtomicUsize>,
-    h2_calls: Arc<AtomicUsize>,
-    h3_calls: Arc<AtomicUsize>,
-    tls: rustls::ServerConfig,
+    pub(crate) h2_calls: Arc<AtomicUsize>,
+    pub(crate) h3_calls: Arc<AtomicUsize>,
+    pub(crate) tls: rustls::ServerConfig,
     gate: Arc<Notify>,
-    hold: Arc<AtomicBool>,
-    release: Arc<Notify>,
+    pub(crate) hold: Arc<AtomicBool>,
+    pub(crate) release: Arc<Notify>,
     proof: Arc<Notify>,
     early_before_handshake: Arc<AtomicBool>,
-    header_limit: Arc<AtomicU64>,
+    pub(crate) header_limit: Arc<AtomicU64>,
     advertise: Arc<AtomicBool>,
 }
 impl Drop for Peer {
@@ -39,7 +40,7 @@ impl Drop for Peer {
     }
 }
 impl Peer {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         Self::with_names(vec!["localhost".into(), "127.0.0.1".into()]).await
     }
     async fn with_names(names: Vec<String>) -> Self {
@@ -57,12 +58,11 @@ impl Peer {
         .unwrap();
         tls.max_early_data_size = u32::MAX;
         tls.alpn_protocols = vec![b"h3".to_vec()];
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (listener, front) = fixture_sockets().await;
         let address = listener.local_addr().unwrap();
         let endpoint =
             quinn::Endpoint::server(server_config(tls.clone()), ([127, 0, 0, 1], 0).into())
                 .unwrap();
-        let front = UdpSocket::bind(address).await.unwrap();
         let back = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let upstream = endpoint.local_addr().unwrap();
         let hold = Arc::new(AtomicBool::new(false));
@@ -293,7 +293,7 @@ impl Peer {
             advertise,
         }
     }
-    async fn call(&self, path: &str) -> Response {
+    pub(crate) async fn call(&self, path: &str) -> Response {
         let request = self
             .client
             .get(self.url.join(path).unwrap())
@@ -308,12 +308,12 @@ impl Peer {
             .await
             .unwrap()
     }
-    async fn seed(&self) {
+    pub(crate) async fn seed(&self) {
         let response = self.call("/").await;
         assert_eq!(response.version(), Version::HTTP_2);
         assert_eq!(response.bytes().await.unwrap(), "ok");
     }
-    async fn close_quic(&self) {
+    pub(crate) async fn close_quic(&self) {
         let origin = self.client.origin(&self.url).unwrap();
         if origin.state.lock().await.session.is_some() {
             tokio::time::timeout(Duration::from_secs(2), origin.tickets.ready_ticket())
@@ -323,7 +323,20 @@ impl Peer {
         origin.state.lock().await.session.take();
     }
 }
-fn server_config(tls: rustls::ServerConfig) -> quinn::ServerConfig {
+// TCP and UDP ephemeral allocation are independent. Reserve both before making
+// any other endpoint, and retry only a genuine cross-protocol fixture collision.
+async fn fixture_sockets() -> (TcpListener, UdpSocket) {
+    for _ in 0..64 {
+        let front = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        match TcpListener::bind(front.local_addr().unwrap()).await {
+            Ok(listener) => return (listener, front),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("cannot bind fixture TCP listener: {error}"),
+        }
+    }
+    panic!("could not reserve a shared fixture TCP/UDP port after 64 attempts");
+}
+pub(crate) fn server_config(tls: rustls::ServerConfig) -> quinn::ServerConfig {
     let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap();
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     let mut transport = quinn::TransportConfig::default();

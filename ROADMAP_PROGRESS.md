@@ -161,6 +161,27 @@ production panic-abort build and CLI help pass. Five final-artifact runs complet
 median run p50 values are 25/34 µs; scope and limits are in `PERFORMANCE.md`, with
 no before/after performance claim.
 
-Next audit: parallel QUIC address selection and native duplex H3 uploads. Keep
-each increment separately verified and committed. The continuous objective
-remains active.
+The eleventh additional increment replaces first-address QUIC starvation with
+bounded family-interleaved raw transport selection. Two owned attempts use
+100ms actual-start spacing under one dial deadline; one selected connection
+initializes H3 before application dispatch. Actual pending/live/draining entries
+share a 320-count gate per client, and local pressure permits neutral TCP
+fallback. Each attempt stages two tickets; only a confirmed compatible winner
+with known SETTINGS can publish, preserving real resumption after races.
+
+Thirty-one new normal cases bring the workspace total to **380**, with all prior
+cases retained. Warning-denied Clippy, 62 transport Fat LTO cases, the production
+panic-abort build and CLI help pass. Real regressions reproduce both the original
+IPv6-first blackhole defect and an initially discovered loser-ticket eviction.
+Cancellation through the post-confirmation SETTINGS wait is proven by a remote
+Session close code. Five alternating matched comparisons finish 800 checked
+calls, and five warm runs finish another 1,215, all without errors. Blackhole
+median run p50 is 251.351ms before (H2 fallback) and 103.422ms after (live IPv4 H3);
+healthy ranges overlap. All 100 eligible warm early redials are accepted. These
+are local fixture results, with exact bounds and limits in the design and
+performance records.
+
+Next audit: shared DNS work ownership across TCP and QUIC, including queued and
+running system resolution after cancellation; native duplex H3 uploads remain a
+later candidate. Source grounding has begun. Keep each increment separately
+verified and committed. The continuous objective remains active.

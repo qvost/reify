@@ -399,63 +399,30 @@ impl Client {
                 .min(Duration::from_millis(250))
                 .min(deadline.saturating_duration_since(now) / 2);
             let dial_deadline = now + dial_budget;
-            let mut late = false;
-            loop {
-                let fresh = match tokio::time::timeout_at(
-                    dial_deadline,
-                    native::connect(
-                        &self.0.endpoints,
-                        &self.0.config.tls,
-                        origin.tickets.clone(),
-                        request.url(),
-                        !late && early_eligible(request, policy),
-                    ),
-                )
-                .await
-                {
-                    Ok(Ok(fresh)) => fresh,
-                    Ok(Err(native::DialError::Fatal(error))) => return Err(error),
-                    Err(_) | Ok(Err(native::DialError::Unavailable)) => {
-                        state.suppressed = Some(Instant::now() + Duration::from_secs(60));
-                        return Ok(None);
-                    }
-                };
-                let sent_early = fresh.early()
-                    && !late
-                    && early_eligible(request, policy)
-                    && fresh
-                        .remembered_limit()
-                        .is_some_and(|limit| header_size(request) + 43 <= limit);
-                let sent = if sent_early {
-                    budget(deadline)?;
-                    Some(fresh.request(request, true).await)
-                } else {
-                    None
-                };
-                let session = match fresh.confirm().await {
-                    Ok(session) => session,
-                    Err(native::ConfirmError::Rejected) if !late => {
-                        drop(sent);
-                        late = true;
-                        early = EarlyData::RejectedRecovered;
-                        continue;
-                    }
-                    Err(native::ConfirmError::Rejected) => {
-                        return Err(failure("repeated QUIC early rejection"));
-                    }
-                    Err(native::ConfirmError::Failed(error)) => return Err(error),
-                };
-                let body = if let Some(sent) = sent {
-                    early = EarlyData::Accepted;
-                    sent?
-                } else {
-                    budget(deadline)?;
-                    session.request(request).await?
-                };
-                state.session = Some(session.clone());
-                drop(state);
-                break (session, body);
-            }
+            let sent = match native::first(
+                &self.0.endpoints,
+                &self.0.config.tls,
+                origin.tickets.clone(),
+                request,
+                deadline,
+                dial_deadline,
+                policy,
+            )
+            .await
+            {
+                Ok(sent) => sent,
+                Err(native::DialError::Fatal(error)) => return Err(error),
+                Err(native::DialError::Unavailable) => {
+                    state.suppressed = Some(Instant::now() + Duration::from_secs(60));
+                    return Ok(None);
+                }
+                // Native draining pressure is local, not an upstream fault.
+                Err(native::DialError::LocalCapacity) => return Ok(None),
+            };
+            early = sent.early;
+            state.session = Some(sent.session.clone());
+            drop(state);
+            (sent.session, sent.body)
         };
         let result = async {
             let (mut response, _) = native::response(body, request, session.clone(), early).await?;

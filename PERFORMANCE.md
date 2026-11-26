@@ -1,5 +1,101 @@
 # Performance audit
 
+## Bounded QUIC address selection (2026-11-27)
+
+Five alternating matched release comparisons use production baseline `3cf5040`
+and the final source-frozen implementation. Each child uses ten healthy fresh
+clients and thirty clients whose first IPv6 localhost UDP route is a bound silent
+socket while IPv4 QUIC is live. Both artifacts use the same public-API harness
+and test-only TCP/UDP port-reservation correction. The fixture explicitly asserts
+IPv6-first localhost and IPv6 loopback availability. These are the printed
+per-call p50 values, in microseconds, through complete two-byte body consumption:
+
+| Run | Healthy before, µs | Healthy after, µs | Blackhole before, µs | Blackhole after, µs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 1,557 | 1,594 | 251,075 | 103,374 |
+| 2 | 1,568 | 1,560 | 251,659 | 103,453 |
+| 3 | 2,291 | 1,592 | 251,024 | 103,422 |
+| 4 | 1,543 | 1,618 | 251,819 | 103,622 |
+| 5 | 1,629 | 1,675 | 251,351 | 103,365 |
+| Median | 1,568 | 1,594 | 251,351 | 103,422 |
+| Range | 1,543–2,291 | 1,560–1,675 | 251,024–251,819 | 103,365–103,622 |
+
+The blackholed-primary fixture improves from **251.351ms H2 fallback** to
+**103.422ms live IPv4 H3**, comparing medians of the five run p50 values. This is
+address recovery under the chosen 100ms stagger versus the previous 250ms
+opportunity timeout; it is not a raw H3-versus-H2 speed comparison or general
+internet result. Healthy p50 ranges overlap; no healthy-route speed improvement
+is established. Blackhole run p95 medians are 252,031µs before (251,342–252,274)
+and 104,749µs after (104,383–104,996). Healthy p95 medians are 3,228µs before
+(3,061–3,925) and 3,210µs after (3,089–3,325). With ten healthy samples the printed
+index-9 "p95" is the maximum; blackhole uses index 28 of thirty. P50 indexes are
+5 and 15 respectively, not interpolated quantiles.
+
+Every child checks **80 actual server calls**: 40 timed successes plus 40 untimed
+H2 advertisement controls. Healthy calls return H3 on both artifacts; blackhole
+calls return H2 before and H3 after. Anonymous/no-ticket and Disabled policies
+alternate, with 15 of each per blackhole child. Every response is 200 with body
+`ok` and no early application attempt. The silent first UDP route must receive
+real traffic. Per-child counters are 70 H2 + 10 H3 before and 40 H2 + 40 H3 after.
+Across ten children: **400 timed successes, 400 controls, 800 server calls, zero
+errors**. This establishes completed protocol/application work, beyond loop
+iterations. Setup, root/certificate/client creation, H2 control and teardown are
+outside per-call timing, but included in external child CPU/wall.
+
+Five interleaved current-only warm/resumption children preserve the existing
+scope of 243 calls each (240 timed plus three controls), exactly 102 H2 + 141 H3,
+with all response bodies checked. All **100** anonymous early redials are accepted;
+Disabled accepts zero. Current warm/redial run p50 values are:
+
+| Run | Warm H2, µs | Warm H3, µs | Confirmed redial, µs | Early redial, µs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 25 | 34 | 757 | 658 |
+| 2 | 25 | 35 | 763 | 666 |
+| 3 | 26 | 35 | 782 | 668 |
+| 4 | 25 | 34 | 762 | 641 |
+| 5 | 26 | 35 | 759 | 658 |
+| Median | 25 | 35 | 762 | 658 |
+| Range | 25–26 | 34–35 | 757–782 | 641–668 |
+
+Warm phase elapsed medians are 3,381µs H2 (2,674–3,800), 3,989µs H3
+(3,905–4,100), 15,674µs confirmed redial (15,205–15,757), and 14,559µs early
+redial (14,319–14,785). Their printed p95 medians are respectively 90, 49, 846
+and 734µs; redial's index 19 of twenty is the maximum. Phase timing includes
+loop overhead and redial ticket-readiness/close waits; individual call timing
+excludes those waits. These are current-only observations, not matched warm
+speedup claims. Warm children add **1,215** successful server calls, for **2,015**
+total across the complete comparison, with zero errors.
+
+All calls are serial within trusted local TLS/TCP/UDP fixtures; no WAN delay,
+external DNS server, MCP/JSON, browser, synthesis or website compilation is
+measured. Native start/ticket test instrumentation is included. Physical pending
+and draining entry bounds are checked separately by actual-socket invariant
+tests, not inferred from timing or presented as RSS/byte measurements. No
+sampling/allocation profiler is available, so no allocation or hot-function
+attribution is made. The CPU/wall ratios below include setup and teardown and
+do not isolate transport costs: before 0.0146–0.0159, after 0.0340–0.0346,
+warm 0.4963–0.5127. Fixed fixture timers dominate the blackhole scopes.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 CPUs, `powersave`; load 0.87/1.50/1.33
+before and 0.48/1.25/1.26 after, with desktop activity present. No linking runs
+during measurement. Final sources/harness were frozen before successful workspace,
+Clippy, 62-case Fat LTO transport and separate production panic-abort gates;
+there are no profile overrides. Test artifacts use unwinding/Tokio test-util.
+Baseline artifact SHA256:
+`6adb4bdd71f42228620ba5622c6a71109b4b6039c891c94803bcc09eff561b30`.
+Current artifact SHA256:
+`5ff21473af4a135ea8e79018b976358c63e7c9344eeaf2a6d448b990ee556428`.
+Both source and artifact hashes match afterward. Claims declared before builds,
+raw outputs, environment, profile/source hashes and results are retained for this
+session in `/tmp/reify-quic-address`; `/tmp` is not permanent project storage.
+
+Reproduce the current side (requires the stated dualstack environment):
+
+```sh
+REIFY_BENCH_EXPECT_PROTOCOL=h3 cargo test --release -p reify-transport --lib tests::address_benchmark::benchmark_cold_address_selection -- --ignored --exact --nocapture
+cargo test --release -p reify-transport --lib tests::benchmark_transport_pool_and_resumption -- --ignored --exact --nocapture
+```
+
 ## Overflow-safe transport deadline composition (2026-11-27)
 
 This is a correctness fix, with **no before/after performance claim**. Three

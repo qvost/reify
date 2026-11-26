@@ -22,6 +22,8 @@ cargo test -p reify-server --release --test store_capacity benchmark_full_store_
 cargo test -p reify-server --release --test compilation_admission benchmark_warm_bootstrap_under_cold_saturation -- --ignored --exact --nocapture
 cargo run --release -p reify-server --example mount_churn -- 100000
 cargo test -p reify-transport --lib --release tests::benchmark_transport_pool_and_resumption -- --ignored --exact --nocapture
+# Requires IPv6-first localhost and an IPv6 loopback interface.
+REIFY_BENCH_EXPECT_PROTOCOL=h3 cargo test -p reify-transport --lib --release tests::address_benchmark::benchmark_cold_address_selection -- --ignored --exact --nocapture
 cargo test -p reify-server --lib --release response_cache::tests::benchmark_warm_lookup -- --ignored --nocapture
 cargo test -p reify-core --lib --release domain::body::tests::benchmark_form_encoding -- --ignored --nocapture
 cargo test -p reify-probe --release --test deep_crawl crawls_four_sections_in_parallel_and_follows_one_more_level -- --exact --nocapture

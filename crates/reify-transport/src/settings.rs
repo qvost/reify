@@ -6,7 +6,7 @@ use rustls::{
 };
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 use tokio::sync::Notify;
 
@@ -36,6 +36,7 @@ impl Settings {
 pub(crate) struct Peer {
     pub(crate) settings: OnceLock<Settings>,
     pub(crate) changed: Notify,
+    owner: Weak<Sessions>,
 }
 impl Peer {
     pub(crate) async fn get(&self) -> Settings {
@@ -113,6 +114,9 @@ impl Observer {
         if peer.settings.set(settings).is_err() {
             return Err(());
         }
+        if let Some(owner) = peer.owner.upgrade() {
+            owner.publish();
+        }
         peer.changed.notify_waiters();
         self.done = true;
         self.prefix.clear();
@@ -139,6 +143,8 @@ pub(crate) struct Vault {
     group: Mutex<Option<NamedGroup>>,
     #[cfg(test)]
     changed: Notify,
+    #[cfg(test)]
+    pub(crate) takes: std::sync::atomic::AtomicUsize,
 }
 #[cfg(test)]
 impl Vault {
@@ -170,6 +176,83 @@ pub(crate) struct Sessions {
     pub(crate) vault: Arc<Vault>,
     pub(crate) peer: Arc<Peer>,
     pub(crate) resumed: OnceLock<Settings>,
+    take_tickets: bool,
+    provisional: Mutex<Provisional>,
+    #[cfg(test)]
+    received: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    issued: Notify,
+}
+#[derive(Default)]
+struct Provisional {
+    selected: bool,
+    tickets: VecDeque<Tls13ClientSessionValue>,
+}
+impl std::fmt::Debug for Provisional {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Provisional")
+            .field("selected", &self.selected)
+            .field("tickets", &self.tickets.len())
+            .finish()
+    }
+}
+impl Sessions {
+    pub(crate) fn new(vault: Arc<Vault>, take_tickets: bool) -> Arc<Self> {
+        Arc::new_cyclic(|owner| Self {
+            vault,
+            peer: Arc::new(Peer {
+                owner: owner.clone(),
+                ..Peer::default()
+            }),
+            resumed: OnceLock::new(),
+            take_tickets,
+            provisional: Mutex::new(Provisional::default()),
+            #[cfg(test)]
+            received: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            issued: Notify::new(),
+        })
+    }
+    // Only a successfully confirmed/compatible connection may publish tickets.
+    pub(crate) fn select(&self) {
+        if let Ok(mut provisional) = self.provisional.lock() {
+            provisional.selected = true;
+            self.publish_locked(&mut provisional);
+        }
+    }
+    fn publish(&self) {
+        if let Ok(mut provisional) = self.provisional.lock() {
+            self.publish_locked(&mut provisional);
+        }
+    }
+    fn publish_locked(&self, provisional: &mut Provisional) {
+        if !provisional.selected || self.peer.settings.get().is_none() {
+            return;
+        }
+        if let Ok(mut tickets) = self.vault.tickets.lock() {
+            for value in provisional.tickets.drain(..) {
+                if tickets.len() == 2 {
+                    tickets.pop_front();
+                }
+                tickets.push_back(Ticket {
+                    value,
+                    peer: self.peer.clone(),
+                });
+            }
+            #[cfg(test)]
+            self.vault.changed.notify_waiters();
+        }
+    }
+    #[cfg(test)]
+    pub(crate) async fn received_tickets(&self, minimum: usize) {
+        loop {
+            let issued = self.issued.notified();
+            if self.received.load(std::sync::atomic::Ordering::Relaxed) >= minimum {
+                return;
+            }
+            issued.await;
+        }
+    }
 }
 impl ClientSessionStore for Sessions {
     fn set_kx_hint(&self, _: ServerName<'static>, group: NamedGroup) {
@@ -186,23 +269,34 @@ impl ClientSessionStore for Sessions {
     }
     fn remove_tls12_session(&self, _: &ServerName<'static>) {}
     fn insert_tls13_ticket(&self, _: ServerName<'static>, value: Tls13ClientSessionValue) {
-        if let Ok(mut tickets) = self.vault.tickets.lock() {
-            if tickets.len() == 2 {
-                tickets.pop_front();
+        // Unselected raw handshakes never write the origin vault. Selection,
+        // SETTINGS and ticket arrival may occur in any order under this lock.
+        if let Ok(mut provisional) = self.provisional.lock() {
+            if provisional.tickets.len() == 2 {
+                provisional.tickets.pop_front();
             }
-            tickets.push_back(Ticket {
-                value,
-                peer: Arc::clone(&self.peer),
-            });
-            #[cfg(test)]
-            self.vault.changed.notify_waiters();
+            provisional.tickets.push_back(value);
+            self.publish_locked(&mut provisional);
+        }
+        #[cfg(test)]
+        {
+            self.received
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.issued.notify_waiters();
         }
     }
     fn take_tls13_ticket(&self, _: &ServerName<'static>) -> Option<Tls13ClientSessionValue> {
+        if !self.take_tickets {
+            return None;
+        }
         let mut tickets = self.vault.tickets.lock().ok()?;
         while let Some(ticket) = tickets.pop_back() {
             if let Some(settings) = ticket.peer.settings.get() {
                 self.resumed.set(*settings).ok()?;
+                #[cfg(test)]
+                self.vault
+                    .takes
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return Some(ticket.value);
             }
         }
@@ -213,6 +307,18 @@ impl ClientSessionStore for Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_retained_settings_observer_cannot_keep_its_ticket_store_or_vault_alive() {
+        let vault = Arc::<Vault>::default();
+        let weak_vault = Arc::downgrade(&vault);
+        let sessions = Sessions::new(vault, true);
+        let weak_store = Arc::downgrade(&sessions);
+        let peer = sessions.peer.clone();
+        drop(sessions);
+        assert!(weak_store.upgrade().is_none());
+        assert!(weak_vault.upgrade().is_none());
+        assert!(peer.owner.upgrade().is_none());
+    }
     #[test]
     fn fragmented_settings_and_early_compatibility() {
         let peer = Peer::default();

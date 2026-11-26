@@ -1,3 +1,70 @@
+# Bounded QUIC multi-address verification (2026-11-27)
+
+`cargo test --workspace`: **380 passed**, no failures, fourteen opt-in benchmarks
+ignored. All 349 preceding cases remain; 31 normal tests were added. Workspace
+all-target Clippy with warnings denied passes. Source hashes were frozen before
+the final workspace, Clippy and release/production pipeline. The Rust AST audit
+still finds zero production unwraps, 32 existing expects and one existing
+unreachable invariant; no production panic sites were added.
+
+The unchanged `3cf5040` public client first reproduces the defect: IPv6-first
+localhost points to a bound silent UDP socket, trusted IPv4 QUIC is live, but the
+call returns H2 after its QUIC opportunity expires. Portable normal regressions
+use two actual IPv4 destinations through the production selector instead of
+assuming DNS order or IPv6 support. Both cold Anonymous/no-ticket and Disabled
+policies select the live backup and dispatch exactly one H3 request. Tests cover
+healthy first routes, interleaving, duplicate/unsupported addresses, retention and
+scan bounds, short/expired/shared deadlines, actual start spacing after delayed
+polling and across early rejection, fatal TLS with another live candidate, and
+no ambiguous replay. Ready-result tie/fatal reduction also has focused tests.
+
+Actual socket fixtures hold pending connections, refuse concurrent starts at a
+small configured test cap, retain canceled entries through Quinn draining, wait
+on endpoint idle events, and then reuse admission. Repeated cancellation and
+both real families (when IPv6 is available) share the same authoritative gate.
+Local saturation spends no ticket, preserves expired suppression history,
+falls back to H2 without a new upstream suppression interval, and later recovers
+H3. A full gate preserves an existing reusable session and a viable owned
+primary. Cancellation during critical-stream setup, early acceptance and the
+later SETTINGS wait closes the right owner. Remote close code `0x100` proves
+Session cleanup after Fresh disarms; unrelated pooled streams remain usable.
+
+Read-only implementation review found a ticket-eviction bug in the initial
+attempt: an unselected handshake could replace usable origin tickets with ones
+whose SETTINGS would never be known. A real two-handshake regression first fails
+with NotAttempted versus Accepted. Each store now stages at most two new tickets;
+only the confirmed compatible winner publishes after its own SETTINGS are known.
+The fixed regression resumes with accepted early data, and a weak-observer test
+checks the cache graph cannot retain the store/vault. The real held-handshake
+early-delivery, rejected-once, HTTP 425, incompatible SETTINGS and protected-call
+fixtures remain passing. Focused follow-up review found no further concrete
+race, ownership or deadlock issue; only one model family was available.
+
+The first broad run exposed an old test-fixture TCP/UDP ephemeral-port collision.
+The fixture now reserves both protocols before other endpoints and retries only
+AddrInUse setup collisions, bounded to 64 tries. This same fixture correction
+and exact public benchmark harness are applied to the detached baseline. The
+failed fixture run and ticket regression are retained rather than counted as
+successful gates or measurements.
+
+All **62** normal transport cases pass under Fat LTO, with two opt-in fixtures
+ignored. The separate production Fat LTO/panic-abort workspace build and CLI
+help pass, without profile overrides. Formatting, shell syntax, diff, source and
+artifact hash checks pass. Frozen current and baseline test executables are
+copied outside the shared target directory before timing; no linking occurs
+during samples.
+
+Five alternating comparisons complete **800** checked server calls: 400 timed
+requests and 400 controls, split equally between production baseline and current
+code. Each side includes 150 blackholed-primary calls and 50 healthy calls;
+every fixed blackhole call returns H3, while baseline returns H2. Five current
+warm runs add exactly **1,215** calls (1,200 timed plus 15 controls), with all
+100 eligible early redials accepted and none under Disabled. Total **2,015**
+server calls, zero errors. Source and artifact hashes match afterward. Timings,
+healthy-range overlap, protocol differences and scope are in `PERFORMANCE.md`;
+this is not a general H3 or internet speed claim.
+
+
 # Transport deadline composition verification (2026-11-27)
 
 `cargo test --workspace`: **349 passed**, no failures, thirteen opt-in benchmarks

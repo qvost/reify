@@ -1,35 +1,20 @@
 use crate::{
-    EarlyData,
+    EarlyData, EarlyDataPolicy,
     body::NativeBody,
-    failure, quic,
-    settings::{Peer, Sessions, Vault},
+    budget, early_eligible, failure, header_size, quic,
+    settings::{Sessions, Vault},
 };
 use bytes::Bytes;
 use http::{Method, StatusCode, header};
 use reify_core::ReifyError;
-use std::{
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
-use tokio::{sync::OnceCell, task::JoinHandle};
+use std::sync::Arc;
+use tokio::{sync::OnceCell, task::JoinHandle, time::Instant};
+
+mod dial;
+pub(crate) use dial::Endpoints;
 
 type Sender = h3::client::SendRequest<quic::Open, Bytes>;
 type Driver = h3::client::Connection<quic::Connection, Bytes>;
-
-pub(crate) struct Endpoints {
-    v4: Option<quinn::Endpoint>,
-    v6: Option<quinn::Endpoint>,
-}
-impl Endpoints {
-    pub(crate) fn new() -> Result<Self, ReifyError> {
-        let v4 = quinn::Endpoint::client(([0, 0, 0, 0], 0).into()).ok();
-        let v6 = quinn::Endpoint::client(([0u16; 8], 0).into()).ok();
-        if v4.is_none() && v6.is_none() {
-            return Err(failure("cannot bind QUIC endpoint"));
-        }
-        Ok(Self { v4, v6 })
-    }
-}
 
 pub(crate) struct Session {
     pub(crate) raw: quinn::Connection,
@@ -43,7 +28,7 @@ impl Drop for Session {
         self.driver.abort();
     }
 }
-pub(crate) struct Fresh {
+struct Fresh {
     raw: quinn::Connection,
     sender: Option<Sender>,
     driver: Option<Driver>,
@@ -51,12 +36,14 @@ pub(crate) struct Fresh {
     sessions: Arc<Sessions>,
     armed: bool,
 }
-pub(crate) enum ConfirmError {
+enum ConfirmError {
     Rejected,
     Failed(ReifyError),
 }
+#[derive(Debug)]
 pub(crate) enum DialError {
     Unavailable,
+    LocalCapacity,
     Fatal(ReifyError),
 }
 impl From<ReifyError> for DialError {
@@ -85,16 +72,24 @@ impl Drop for Fresh {
     }
 }
 impl Fresh {
-    pub(crate) fn early(&self) -> bool {
+    fn early(&self) -> bool {
         self.acceptance.is_some()
     }
-    pub(crate) fn remembered_limit(&self) -> Option<u64> {
-        self.sessions
-            .resumed
-            .get()
-            .map(|settings| settings.header_limit())
+    async fn initialize(mut self) -> Result<Self, DialError> {
+        let (driver, sender) = h3::client::builder()
+            .max_field_section_size(65536)
+            .send_grease(false)
+            .build(quic::Connection::new(
+                self.raw.clone(),
+                Some(self.sessions.peer.clone()),
+            ))
+            .await
+            .map_err(|_| failure("cannot initialize HTTP/3"))?;
+        self.driver = Some(driver);
+        self.sender = Some(sender);
+        Ok(self)
     }
-    pub(crate) async fn request(
+    async fn request(
         &self,
         request: &reqwest::Request,
         early: bool,
@@ -105,7 +100,7 @@ impl Fresh {
             .ok_or_else(|| failure("HTTP/3 sender unavailable"))?;
         send(sender.clone(), request, early).await
     }
-    pub(crate) async fn confirm(mut self) -> Result<Arc<Session>, ConfirmError> {
+    async fn confirm(mut self) -> Result<Arc<Session>, ConfirmError> {
         let early = self.acceptance.is_some();
         if let Some(accepted) = self.acceptance.take()
             && !accepted.await
@@ -158,104 +153,76 @@ impl Fresh {
                 )));
             }
         }
+        self.sessions.select();
         Ok(session)
     }
 }
 
-/// No request has been sent while this function is running.
-pub(crate) async fn connect(
+pub(crate) struct Sent {
+    pub(crate) session: Arc<Session>,
+    pub(crate) body: NativeBody,
+    pub(crate) early: EarlyData,
+}
+
+/// Select a transport before committing the single cold application request.
+pub(crate) async fn first(
     endpoints: &OnceCell<Endpoints>,
     tls: &rustls::ClientConfig,
     vault: Arc<Vault>,
-    url: &url::Url,
-    early: bool,
-) -> Result<Fresh, DialError> {
-    let endpoints = endpoints
-        .get_or_try_init(|| async { Endpoints::new() })
-        .await
-        .map_err(|_| DialError::Unavailable)?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| failure("HTTP origin has no host"))?;
-    let port = url
-        .port_or_known_default()
-        .ok_or_else(|| failure("HTTP origin has no port"))?;
-    let sessions = Arc::new(Sessions {
-        vault,
-        peer: Arc::new(Peer::default()),
-        resumed: OnceLock::new(),
-    });
-    let mut tls = tls.clone();
-    tls.alpn_protocols = vec![b"h3".to_vec()];
-    tls.enable_early_data = early;
-    tls.resumption = rustls::client::Resumption::store(sessions.clone());
-    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls)
-        .map_err(|_| failure("cannot configure QUIC TLS"))?;
-    let mut config = quinn::ClientConfig::new(Arc::new(crypto));
-    let mut transport = quinn::TransportConfig::default();
-    transport
-        .max_concurrent_bidi_streams(0u32.into())
-        .max_concurrent_uni_streams(8u32.into())
-        .stream_receive_window((256 * 1024u32).into())
-        .receive_window((8 * 1024 * 1024u32).into())
-        .send_window(1024 * 1024)
-        .max_idle_timeout(Some(
-            Duration::from_secs(30)
-                .try_into()
-                .map_err(|_| failure("invalid QUIC idle timeout"))?,
-        ));
-    config.transport_config(Arc::new(transport));
-    let mut addresses = tokio::net::lookup_host((host, port))
-        .await
-        .map_err(|_| DialError::Unavailable)?;
-    let address = addresses
-        .find(|address| {
-            if address.is_ipv4() {
-                endpoints.v4.is_some()
-            } else {
-                endpoints.v6.is_some()
+    request: &reqwest::Request,
+    deadline: Instant,
+    dial_deadline: Instant,
+    policy: EarlyDataPolicy,
+) -> Result<Sent, DialError> {
+    let mut flight =
+        dial::Flight::resolve(endpoints, tls, vault, request.url(), dial_deadline).await?;
+    first_on(&mut flight, request, deadline, policy).await
+}
+
+// Resolution and proven rejection share this flight; only it may dispatch.
+async fn first_on(
+    flight: &mut dial::Flight<'_>,
+    request: &reqwest::Request,
+    deadline: Instant,
+    policy: EarlyDataPolicy,
+) -> Result<Sent, DialError> {
+    let mut late = false;
+    let mut early = EarlyData::NotAttempted;
+    loop {
+        let offer = (!late && early_eligible(request, policy)).then(|| header_size(request) + 43);
+        let fresh = flight.connect(offer).await?;
+        let sent = if fresh.early() {
+            budget(deadline)?;
+            Some(fresh.request(request, true).await)
+        } else {
+            None
+        };
+        let session = match fresh.confirm().await {
+            Ok(session) => session,
+            Err(ConfirmError::Rejected) if !late => {
+                drop(sent);
+                late = true;
+                early = EarlyData::RejectedRecovered;
+                continue;
             }
-        })
-        .ok_or_else(|| failure("no supported QUIC address"))?;
-    let endpoint = if address.is_ipv4() {
-        &endpoints.v4
-    } else {
-        &endpoints.v6
-    };
-    let connecting = endpoint
-        .as_ref()
-        .ok_or_else(|| failure("QUIC endpoint unavailable"))?
-        .connect_with(config, address, host)
-        .map_err(|_| failure("cannot start QUIC connection"))?;
-    let (raw, acceptance) = if early {
-        match connecting.into_0rtt() {
-            Ok((raw, acceptance)) => (raw, Some(acceptance)),
-            Err(connecting) => (connecting.await.map_err(dial_error)?, None),
-        }
-    } else {
-        (connecting.await.map_err(dial_error)?, None)
-    };
-    // Guard raw ownership even if building critical streams is canceled.
-    let mut fresh = Fresh {
-        raw,
-        sender: None,
-        driver: None,
-        acceptance,
-        sessions,
-        armed: true,
-    };
-    let (driver, sender) = h3::client::builder()
-        .max_field_section_size(65536)
-        .send_grease(false)
-        .build(quic::Connection::new(
-            fresh.raw.clone(),
-            Some(fresh.sessions.peer.clone()),
-        ))
-        .await
-        .map_err(|_| failure("cannot initialize HTTP/3"))?;
-    fresh.driver = Some(driver);
-    fresh.sender = Some(sender);
-    Ok(fresh)
+            Err(ConfirmError::Rejected) => {
+                return Err(failure("repeated QUIC early rejection").into());
+            }
+            Err(ConfirmError::Failed(error)) => return Err(error.into()),
+        };
+        let body = if let Some(sent) = sent {
+            early = EarlyData::Accepted;
+            sent?
+        } else {
+            budget(deadline)?;
+            session.request(request).await?
+        };
+        return Ok(Sent {
+            session,
+            body,
+            early,
+        });
+    }
 }
 async fn send(
     mut sender: Sender,
