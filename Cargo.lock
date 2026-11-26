@@ -1936,6 +1936,7 @@ dependencies = [
  "rustls",
  "tokio",
  "tokio-rustls",
+ "tower",
  "url",
  "webpki-roots",
 ]

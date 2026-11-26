@@ -1,5 +1,65 @@
 # Performance audit
 
+## Pending TCP establishment ownership (2026-11-27)
+
+The performance verdict is **inconclusive**: all four scopes' run-p50 ranges
+overlap, the process executions are short, and no hot-stage profile is available
+to attribute a limiting stage. This ownership/count correction makes no speedup
+or zero-overhead claim. Reqwest's layered connector adds type-erasure allocations;
+the generic admission wrapper adds no further future allocation. The quota's
+initial 256-operation policy is not a measured optimum or memory bound.
+
+Five paired runs compare archived `b41bddc` with the corrected code. Both use the
+identical public-client example in `crates/reify-transport/examples/tcp_establishment.rs`:
+ten fresh rooted fixtures per H1/H2 protocol, one timed cold call and ten timed
+reuse calls per fixture. Cold timing includes per-origin client creation and
+TCP/TLS establishment. Every timed response checks status, protocol and full
+`ok` body. Each server must observe eleven calls and exactly one connection.
+Certificate/listener/client setup, output and shutdown are outside timing.
+IPv4 literals exclude DNS. Each side uses the same no-delay server socket,
+two-worker runtime, lock-pinned dependencies and release Fat LTO, one codegen
+unit, panic-abort profile, with identical dev/test-util features. Baseline and
+current build targets are separate; all compilation finishes before timings.
+Copied binaries and source inventories are SHA-256 checked before and after.
+
+Values below are median run p50 in microseconds, with minimum–maximum run p50
+in parentheses. Each run supplies ten cold and 100 reuse samples per protocol;
+each side has five runs. Pair order alternates to reduce drift.
+
+| Scope | Baseline µs (range) | Current µs (range) |
+| --- | ---: | ---: |
+| H1 cold | 688.232 (646.661–779.311) | 692.259 (653.811–738.766) |
+| H1 reuse | 38.224 (37.354–60.712) | 40.762 (37.325–51.639) |
+| H2 cold | 703.721 (680.992–770.748) | 722.660 (702.181–755.819) |
+| H2 reuse | 43.660 (42.382–72.713) | 48.806 (46.104–51.579) |
+
+The ten paired children complete **2,200 checked/timed calls**, **4,400 body
+bytes**, **200 accepted connections**, and **zero errors**. Separate 220-call
+debug preflight and 220-call resource-counter control are excluded from that
+measured aggregate. Warm calls prove reuse through exact accepted-connection
+counts; fast rejection cannot masquerade as successful throughput. Saturation
+and background ownership are verified by normal rooted tests, not by these
+unsaturated timing distributions.
+
+The host has sixteen logical CPUs, Linux x86-64, Rust/Cargo 1.99.1 and the
+powersave governor, with no build-profile environment overrides. Load average
+was 3.78 before/after this short batch; compilation was absent. An unreported
+resource control used 24.899ms user plus 8.955ms system CPU over 29.720ms wall
+and observed 1,761 voluntary and three involuntary context switches. These
+counters are compatible with the two-worker fixture; they do not isolate the
+cost of TLS, loopback scheduling, client middleware or the load generator.
+`perf`, `strace` and `pidstat` were unavailable. Consequently no causal latency
+comparison or throughput/production-concurrency claim is made. The count bound
+is proved separately; a pending connector may own multiple address attempts,
+and completed/live sockets are outside it.
+
+Reproduce one current process with
+`cargo run --release -p reify-transport --example tcp_establishment`.
+The frozen baseline archive, synthesis, plan, full raw samples, environment,
+resource counters, exact work summaries and executable hashes are retained for
+this session in `/tmp/reify-tcp-ownership`. `results.json` holds all five pairs;
+`benchmark-plan.md` records the decision threshold and measurement limits.
+
 ## Native IPv6 identity (2026-11-27)
 
 This correctness increment has current-only measurements, not a before/after

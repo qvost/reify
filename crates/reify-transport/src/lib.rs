@@ -8,6 +8,7 @@ mod framing;
 mod native;
 mod quic;
 mod settings;
+mod tcp;
 
 use body::Leased;
 use http::{Method, Version, header};
@@ -77,12 +78,16 @@ struct Network {
 }
 impl Config {
     fn tcp(&self) -> Result<reqwest::Client, ReifyError> {
+        self.tcp_with_layer(tcp::layer())
+    }
+    fn tcp_with_layer(&self, layer: tcp::ConnectLayer) -> Result<reqwest::Client, ReifyError> {
         let mut tls = self.network.tls.clone();
         tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         tls.enable_early_data = false;
         tls.resumption = rustls::client::Resumption::in_memory_sessions(2);
         reqwest::Client::builder()
             .dns_resolver(self.network.dns.clone())
+            .connector_layer(layer)
             .no_proxy()
             .no_gzip()
             .no_brotli()
@@ -322,7 +327,7 @@ impl Client {
             budget(deadline)?;
             *request.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
             let response = origin.tcp.execute(request).await.map_err(|error| {
-                dns::capacity(&error).unwrap_or_else(|| failure("HTTP request failed"))
+                local_capacity(&error).unwrap_or_else(|| failure("HTTP request failed"))
             })?;
             self.learn(&origin, &response).await;
             let url = response.url().clone();
@@ -530,6 +535,20 @@ fn alt_svc(headers: &http::HeaderMap, port: u16) -> Option<Duration> {
             }
         }
         return Some(Duration::from_secs(age.unwrap_or(86400).min(86400)));
+    }
+    None
+}
+fn local_capacity(error: &(dyn std::error::Error + 'static)) -> Option<ReifyError> {
+    let mut source = Some(error);
+    // Reqwest/Hyper preserve typed causes; malformed cycles must terminate too.
+    for _ in 0..32 {
+        let current = source?;
+        if let Some(ReifyError::CapacityExceeded(limit @ (dns::CAPACITY | tcp::CAPACITY))) =
+            current.downcast_ref::<ReifyError>()
+        {
+            return Some(ReifyError::CapacityExceeded(limit));
+        }
+        source = current.source();
     }
     None
 }

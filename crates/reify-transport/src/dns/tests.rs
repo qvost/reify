@@ -1,5 +1,6 @@
 mod ipv6;
 use super::*;
+use crate::local_capacity as capacity;
 use crate::{Client, Config, EarlyDataPolicy, Network, tests::Peer};
 use futures_util::FutureExt;
 use std::sync::{

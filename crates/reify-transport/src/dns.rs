@@ -12,7 +12,7 @@ use tokio::{
 };
 
 const MAX_SYSTEM_DNS: usize = 64;
-const CAPACITY: &str = "system DNS jobs";
+pub(super) const CAPACITY: &str = "system DNS jobs";
 static SHARED: LazyLock<Arc<Resolver>> = LazyLock::new(|| Arc::new(Resolver::new(MAX_SYSTEM_DNS)));
 
 #[cfg(test)]
@@ -147,20 +147,4 @@ impl reqwest::dns::Resolve for Resolver {
                 })
         })
     }
-}
-pub(super) fn capacity(error: &(dyn StdError + 'static)) -> Option<ReifyError> {
-    let mut source = Some(error);
-    // The actual Reqwest/Hyper chain is short; malformed cyclic sources cannot
-    // turn classification into an unbounded synchronous loop.
-    for _ in 0..32 {
-        let current = source?;
-        if matches!(
-            current.downcast_ref::<ReifyError>(),
-            Some(ReifyError::CapacityExceeded(CAPACITY))
-        ) {
-            return Some(ReifyError::CapacityExceeded(CAPACITY));
-        }
-        source = current.source();
-    }
-    None
 }

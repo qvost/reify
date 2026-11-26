@@ -160,6 +160,13 @@ retained; this is a work-count bound, not a byte or latency guarantee.
 Native IPv6 URLs keep their bracketed HTTP authority while DNS and TLS use
 the bare IP identity; literal IPv6 does not consume system-DNS admission.
 
+TCP establishment shares one process-wide 256-operation quota across clients
+and origins. Its slot follows the connector when Hyper continues it in the
+background after a request or client ends. Cold pressure fails immediately with
+a typed capacity error; ready pooled H1/H2 connections remain usable. This
+counts pending connector operations, including their DNS/TCP/TLS stages, rather
+than all live sockets. Established pools retain their existing limits.
+
 QUIC 0-RTT requires explicit anonymous provenance, a body-absent GET/HEAD/OPTIONS,
 no query or URL credentials, and an allowlist of nonsensitive headers. TLS tickets
 are single-use and scoped to an origin and its remembered HTTP/3 settings. A

@@ -301,3 +301,75 @@ caught a Windows fixture-classification omission, corrected with a portable
 classification test. Only the available model family reviewed this scope.
 Grounding, failing evidence, review and final measurement artifacts are retained
 for this session in `/tmp/reify-ipv6-identity`.
+
+## Physically owned pending TCP establishment (2026-11-27)
+
+A rooted HTTP/1.1 probe on `b41bddc` establishes a distinct lifetime: after three
+checked public-client calls complete and the Client is dropped, a started spare
+connector still completes TLS when its peer is released. It sends no extra HTTP
+request. Hyper explicitly moves a started connector into a background task when
+an idle pool checkout wins. That task owns its connector and Hyper pool without
+Reify's exchange lease or origin record. A cold-cancellation control reaches
+socket EOF normally. This proves lifetime separation, without establishing a
+production incident, a count above any prior threshold, or indefinite retention.
+
+A private generic Tower layer now follows the existing Reqwest connector
+future. Every initial request-builder client and per-origin TCP client receives
+it through the same factory. All default layers share one runtime-free process
+semaphore with **256 pending establishment slots**. Admission uses
+`try_acquire_owned` before invoking the inner connector; rejection starts no
+physical connector and creates no admission waiter. Service readiness and
+clones hold no reserved slots. The initial quota matches the scale of one
+client's existing logical exchange limit; it is not a measured throughput or
+memory optimum. Multiple clients contend without a fairness guarantee.
+
+The admitted future declares its inner connector before its permit, preserving
+owner-before-admission destruction on cancellation. On either Ready outcome it
+explicitly destroys both before returning the unchanged result. A retained
+completed wrapper therefore cannot retain residual connector captures after
+making its slot reusable. Hyper's background transfer moves this same owner;
+origin eviction and whole-Client drop do not reset the quota. Runtime task
+cancellation destroys its async owner. Reqwest's existing connect timeout wraps
+the layer and continues to bound background establishment independently of the
+departed caller's possibly shorter exchange deadline.
+
+The response remains Reqwest's exact opaque connection type. Its boxed inner
+future is already Unpin, so this wrapper adds no future allocation, pinning
+dependency or unsafe projection. Reqwest's configured-layer path does introduce
+its existing type-erasure allocations compared with the unlayered baseline;
+zero allocation overhead is not claimed. A separate Hyper/I/O-owning stack was
+considered and rejected because it duplicates execution paths and migrates
+mature Reqwest behavior to enforce a stronger live-I/O boundary than this
+increment requires. The two source-grounded alternatives and synthesis are
+retained in `/tmp/reify-tcp-ownership/decision.md` and its referenced candidates.
+
+A ready H1/H2 pool checkout precedes connector submission, so warm reuse remains
+available under full admission. A request racing a later pool return may still
+fail fast. Both raw RequestBuilder `.send()` and public `execute` use this
+physical gate; raw sends retain their documented lack of logical exchange/body
+admission. The shared Reqwest error adapter walks at most 32 typed causes,
+recognizing only the owner-defined DNS or TCP `CapacityExceeded` labels. Raw
+sends preserve the typed cause in Reqwest's error; `execute` recovers the Reify
+variant used for neutral local-pressure handling. Error strings are not used
+for classification, and TLS/DNS failures retain their preceding semantics.
+Existing original request/body deadlines, TLS roots and names, ALPN, proxy,
+redirect/retry, credential, mutation and early-data replay policies still apply.
+
+This count bounds pending connector operations for this linked transport
+implementation across clients and runtimes. One operation may race multiple
+addresses; it does not count raw sockets, bytes, kernel TIME_WAIT, subsequent
+H1/H2 protocol-driver readiness, established/live/idle/draining connections, or
+unrelated HTTP libraries. A DNS job surviving connector cancellation remains
+charged to its separate physical DNS authority. A successful opaque connection
+leaves this quota when establishment completes and retains existing pool rules.
+
+Fourteen added normal regressions cover unpolled/canceled ownership, readiness,
+retained success/error futures and drop order, concurrent service clones,
+runtime shutdown, typed bounded/cyclic classification, real independent clients,
+rooted post-eviction/client-drop TLS completion, background connect timeout,
+cold cancellation/deadlines/socket EOF, warm H1/raw-send/H2 saturation, TLS
+failure, and unchanged native H3 recovery. Socket tests use isolated instances
+of the actual semaphore and production factory, never reset the singleton, and
+own their child tasks for cleanup. See the verification and performance records
+for final gates and matched cold/warm measurements. No universal live-socket or
+production-performance guarantee follows from these fixtures.

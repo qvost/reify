@@ -24,6 +24,7 @@ cargo run --release -p reify-server --example mount_churn -- 100000
 cargo test -p reify-transport --lib --release tests::benchmark_transport_pool_and_resumption -- --ignored --exact --nocapture
 cargo test -p reify-transport --lib --release tests::dns_benchmark::benchmark_hostname_resolution_paths -- --ignored --exact --nocapture
 cargo test -p reify-transport --lib --release dns::tests::benchmark_physical_dns_admission -- --ignored --exact --nocapture
+cargo run --release -p reify-transport --example tcp_establishment
 # Requires a working IPv6 loopback interface.
 cargo test -p reify-transport --lib --release dns::tests::ipv6::benchmark_ipv6_identity_paths -- --ignored --exact --nocapture
 # Requires IPv6-first localhost and an IPv6 loopback interface.

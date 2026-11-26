@@ -1,3 +1,56 @@
+# Pending TCP establishment verification (2026-11-27)
+
+`cargo test --workspace --offline`: **418 passed**, zero failures, seventeen
+opt-in benchmarks ignored. Every preceding case remains; fourteen normal
+regressions were added. Workspace all-target Clippy with `-D warnings` passes.
+All **100 normal transport tests** pass under Fat LTO; five opt-in benchmarks
+remain ignored. The copied executable's 105-entry test inventory contains every
+one of the 91 previous entries plus exactly fourteen new TCP entries, guarding
+against stale artifacts from shared build directories.
+
+The baseline public rooted H1 probe finishes all three checked bodies and drops
+the entire Client before positively observing the spare TLS connector complete.
+It sends no extra HTTP request. The cold-cancellation control reaches EOF. The
+new real-socket regression additionally forces origin eviction and verifies the
+old weak reference expires while the separately owned connector retains its
+physical slot. A distinct case preserves its finite background connect timeout.
+
+Isolated lifecycle cases prove no readiness reservation or rejected submission,
+concurrent clone admission, unpolled and canceled capture ownership, destruction
+before permit release on both retained Ready outcomes, runtime shutdown, typed
+causes and a bounded source depth. Sixteen independently configured real clients
+share two held TLS slots: fourteen fail immediately with the exact capacity
+variant; cancellation plus EOF restores the two admitted slots. Warm public H1,
+raw RequestBuilder and H2 remain usable under a full gate, with exact peer
+connection/request counts. TLS failures retain their old error classification;
+DNS/cyclic-source and native H3/credential/mutation/replay regressions still pass.
+Short caller and connector budgets both close a held cold socket; Reqwest and
+outer exchange timers may race to either preexisting error form.
+
+The private semaphore is injected only through the same client factory used by
+production. Tests do not reset the singleton or maintain shadow accounting.
+Async fixture owners hold their JoinSets and abort children on failure. Local
+source review found no remaining production issue; it is not an independent or
+cross-family review. The process quota applies to pending establishment groups,
+not every live socket, protocol driver or byte of memory. Background DNS retains
+its separate admission. See TRANSPORT_DESIGN.md for exact boundaries.
+
+The separate production Fat LTO/panic-abort workspace build and CLI help pass.
+The final matched baseline/current benchmark builds use isolated targets and
+identical example source. Five paired runs complete **2,200 checked calls**,
+**4,400 body bytes**, **200 connections** and **zero errors**. The unreported
+resource control and debug preflight each complete another 220 checks, excluded
+from that aggregate. All four timing scopes have overlapping run-p50 ranges;
+with no causal stage profile, the latency verdict is inconclusive. Exact
+scope, current/baseline distributions and limits are in PERFORMANCE.md.
+
+Source, baseline archive and copied executable SHA-256 inventories match before
+and after measurement. Feature markers distinguish baseline/current binaries;
+the production binary contains the new gate. Formatting, shell syntax and diff
+checks pass. No new production unwrap/expect/panic site or unsafe code is added.
+The work is committed separately, with no push performed. Synthesis, review,
+gates, inventories and raw measurements remain in `/tmp/reify-tcp-ownership`.
+
 # Native IPv6 identity verification (2026-11-27)
 
 `cargo test --workspace`: **404 passed**, zero failures, seventeen opt-in

@@ -221,11 +221,27 @@ reuse, 710.969µs early redial; no before/after speedup is claimed. Exact scope,
 platform limits and fixture differences are recorded in the design/performance
 records. Source/executable inventories and hashes match after measurement.
 
-Next audit: physical TCP connector ownership after Hyper backgrounds a started
-connection when pool checkout wins. Source traces show this can outlive Reify's
-logical lease and origin row, while ordinary cancellation/reuse/coalescing and
-connect timeouts provide important counterevidence. A controlled held-TLS
-experiment with a cold-cancel control must establish the behavior before any
-new admission feature is selected. Native duplex H3 uploads remain a later
-candidate. Keep each increment separately verified and committed; the continuous
-objective remains active.
+The fourteenth additional increment bounds physically owned pending TCP
+establishment. A rooted H1 probe first proves TLS can complete after all public
+bodies and Client drop, while cold cancellation closes normally. Two structural
+alternatives are compared; a private Reqwest connector-future layer preserves
+the mature transport with one process-wide 256-operation quota. The permit
+follows Hyper's background owner through origin eviction/Client drop and is
+released after inner destruction, including retained completed futures. Warm
+H1/H2 reuse remains usable; raw sends and execute share typed local pressure.
+This is a pending-operation bound, not a live/raw/kernel socket or byte bound.
+
+Fourteen added normal cases bring the workspace to **418** passed. All-target
+warning-denied Clippy, **100** normal transport Fat LTO tests, production
+Fat LTO/panic-abort and CLI help pass. Exact executable inventories preserve all
+preceding cases. A reproducible public H1/H2 example and isolated frozen baseline
+build complete **2,200** paired checked calls with zero errors and exactly 200
+connections. Timing ranges overlap; the unprofiled short-fixture comparison is
+inconclusive, with no speedup or zero-overhead claim. Source/executable hashes
+match after measurement; design, validation and performance records state the
+boundary, policies and limits.
+
+The interrupted TCP increment is complete and separately committed. Native
+duplex H3 uploads remain a later candidate under the original continuous
+objective; that open-ended directive is not declared complete by this recovery.
+Keep further increments separately grounded, verified, measured and committed.
