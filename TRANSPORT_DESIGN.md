@@ -117,3 +117,30 @@ reproduces the protocol suite and scoped transport measurements under Fat LTO.
 Primary protocol constraints: RFC 9114 sections 4.1.1, 4.1.2 and 7.2.4.2; RFC 8470
 sections 4 and 5.2. Installed dependencies inspected: Reqwest 0.12.28, h3 0.0.8,
 h3-quinn 0.0.10, Quinn 0.11.12, and rustls 0.23.46.
+
+## Overflow-safe deadline composition
+
+`Client::execute` composes the finite caller `Instant`, the configured timeout
+and an optional per-request timeout before acquiring exchange/origin admission.
+Positive durations beyond the clock's representable range remain valid input:
+checked addition cannot make such a duration tighter than the finite caller
+deadline. This avoids the previous overflow panic before taking that minimum,
+including when the caller was already expired. No arbitrary duration ceiling or
+new public configuration type is introduced.
+
+Finite configured and request caps still tighten the caller budget. A zero
+builder timeout remains an explicit configuration error; a zero request timeout
+or expired caller returns the existing deadline error before origin state or
+permits are retained. The selected deadline still covers response body reads on
+both native and TCP paths. Maximum-duration configuration does not remove that
+caller bound or extend it after receiving headers.
+
+Six added normal tests exercise public builders/requests, real loopback HTTP
+success and held bodies. Virtual time advances only after actual headers arrive;
+the body must fail within a bounded 2ms of virtual timer-driver allowance after
+each tested cap. The outer guard prevents automatic advancement to a much later
+deadline from hiding a missed cap. Three regression cases
+first reproduced the arithmetic panic. Benchmark server counters now assert
+exactly 243 successful calls per run, separating 240 timed requests from three
+setup controls. Full gate results and measurement scope are in `VALIDATION.md`
+and `PERFORMANCE.md`.

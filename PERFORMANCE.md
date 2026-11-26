@@ -1,5 +1,71 @@
 # Performance audit
 
+## Overflow-safe transport deadline composition (2026-11-27)
+
+This is a correctness fix, with **no before/after performance claim**. Three
+public API scenarios previously panic before applying the caller deadline.
+Checked addition preserves finite caller/config/request caps, including pending
+bodies, while accepting maximum positive timeout configuration.
+
+Five current-only final-artifact release runs exercise the existing full
+loopback TLS transport fixture. The following are each run's printed per-call
+p50 values, in microseconds, timing execution through complete body consumption:
+
+| Run | Warm H2, µs | Warm H3, µs | Confirmed H3 redial, µs | Anonymous early redial, µs |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 25 | 34 | 762 | 643 |
+| 2 | 25 | 34 | 736 | 644 |
+| 3 | 25 | 34 | 760 | 643 |
+| 4 | 25 | 35 | 744 | 659 |
+| 5 | 25 | 34 | 755 | 646 |
+| Median | 25 | 34 | 755 | 644 |
+| Range | 25–25 | 34–35 | 736–762 | 643–659 |
+
+| Scope | Calls/run | Phase elapsed median (range), µs | Printed p95 median (range), µs |
+| --- | ---: | ---: | ---: |
+| Warm H2 | 100 | 3,478 (2,650–4,734) | 86 (31–94) |
+| Warm H3 | 100 | 3,952 (3,925–4,021) | 47 (46–52) |
+| Confirmed H3 redial | 20 | 15,209 (14,908–15,411) | 824 (787–844) |
+| Anonymous early redial | 20 | 14,194 (14,080–14,379) | 702 (686–775) |
+
+Each child completes **240 timed successes** plus **three untimed controls**.
+Actual peer counters must equal 102 H2 and 141 H3 calls, with every response body
+equal to `ok`. Across five children: **1,200 timed successes, 15 controls, 1,215
+server calls and zero errors**. All **100** anonymous early redials are accepted;
+disabled policy accepts zero early requests. Warm phases use one TCP connection
+and then one QUIC connection per child. These checks establish that real protocol
+and request work happened, beyond only incrementing a loop counter.
+
+The body is two bytes, calls are serial, and client/server share local TLS/TCP/UDP
+sockets with trusted fixture roots, default transport configuration and no
+injected loss or WAN delay. Per-call timers include execution/body consumption;
+phase timers also include loop/collection overhead, and redial phases include
+connection close and ticket-readiness waiting outside the per-call timer.
+The existing harness reports sorted indexes 50/95 for 100 calls and 10/19 for
+20 calls; its redial "p95" is therefore the maximum of those 20 samples.
+Certificate generation, initial seeding and fixture teardown are outside internal
+phase timers but inside external child CPU/wall. MCP/JSON, probing, synthesis,
+browser work and full website compilation are excluded. Ordinary configuration
+is measured here; no huge-timeout speed comparison is implied.
+
+Linux x86-64, Rust/Cargo 1.99.1, 16 exposed CPUs, `powersave`; load 1.33/1.45/1.45
+before and after, with desktop processes present and all linking finished before
+timing. External child CPU/wall ratios are 0.495–0.512 and include setup/teardown;
+they do not isolate protocol, scheduling or cleanup costs. No sampling/allocation
+profiler is installed, so no hot-function, allocation or production-throughput
+claim is made. The test artifact uses Fat LTO/one codegen unit, unwinding and
+Tokio test clock support; the separate production panic-abort build and CLI pass.
+
+Final test artifact SHA256:
+`8ff7bf1e2da044b8cbc1075d2747a3a9917d14a8d3133293bf700f4c4f7c6aaf`.
+Source hashes match before/after measurement. Raw outputs, environment, hashes
+and pre-measurement claim are retained for this session in
+`/tmp/reify-deadline-runs`. Reproduce:
+
+```sh
+cargo test --release -p reify-transport --lib tests::benchmark_transport_pool_and_resumption -- --ignored --exact --nocapture
+```
+
 ## Physical Chromium ownership and cleanup (2026-11-27)
 
 This increment establishes an ownership bound, with **no speedup claim**. One

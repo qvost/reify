@@ -147,6 +147,20 @@ Five real Chromium lifecycles complete with five profiles removed, median
 532.356 ms including the preserved 500ms cleanup grace. Both scopes report zero
 errors; no speedup or complete website compilation latency is claimed.
 
-Next audit: extreme transport deadline arithmetic, followed by parallel QUIC
-address selection and native duplex H3 uploads. Keep each increment separately
-verified and committed. The continuous objective remains active.
+The tenth additional increment fixes overflow in transport deadline composition.
+Maximum positive durations no longer panic before applying a finite caller
+deadline, including expired requests. Six new tests bring the workspace total to
+**349**, covering actual loopback success, all three body deadline caps, zero
+timeouts and admission release. Finite and zero timeout semantics are preserved.
+The existing transport benchmark now checks exact successful server-call counts
+alongside protocol, response bodies and early-data outcomes.
+All 349 workspace cases, warning-denied Clippy, 31 transport Fat LTO cases, the
+production panic-abort build and CLI help pass. Five final-artifact runs complete
+1,200 timed successful calls plus 15 controls with exactly 1,215 server calls and
+100 accepted anonymous early redials, without errors. Current-only warm H2/H3
+median run p50 values are 25/34 µs; scope and limits are in `PERFORMANCE.md`, with
+no before/after performance claim.
+
+Next audit: parallel QUIC address selection and native duplex H3 uploads. Keep
+each increment separately verified and committed. The continuous objective
+remains active.

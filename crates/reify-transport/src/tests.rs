@@ -8,6 +8,8 @@ use tokio::{
     task::JoinHandle,
 };
 
+mod deadlines;
+
 struct Peer {
     client: Client,
     url: url::Url,
@@ -971,6 +973,11 @@ async fn benchmark_transport_pool_and_resumption() {
             }
         );
     }
+    assert_eq!(peer.h2_calls.load(Ordering::Relaxed), 102);
+    assert_eq!(peer.h3_calls.load(Ordering::Relaxed), 141);
+    println!(
+        "transport_successes=243 timed_calls=240 control_calls=3 h2_calls=102 h3_calls=141 errors=0"
+    );
 }
 
 #[tokio::test]

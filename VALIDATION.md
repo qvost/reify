@@ -1,3 +1,43 @@
+# Transport deadline composition verification (2026-11-27)
+
+`cargo test --workspace`: **349 passed**, no failures, thirteen opt-in benchmarks
+ignored; all 343 preceding cases remain. Workspace/all-target Clippy with warnings
+denied passes. Six new tests cover expired callers before admission, a real
+successful loopback request with maximum configured/connection/request timeouts,
+pending-body caller deadlines, tighter configured/request caps, zero request
+timeouts and explicit zero builder errors. No production panic sites are added;
+the AST audit remains zero `unwrap()` and 32 pre-existing `expect` calls.
+
+Before the fix, three new regression scenarios panic while adding
+`Duration::MAX` to an `Instant`, including an already-expired caller. Execution
+now uses checked composition at the existing request/deadline boundary. Tests
+exercise the actual public builder and request API, not private configuration
+mutation or an isolated arithmetic helper. Oversized positive durations remain
+compatible; the finite caller deadline still applies.
+
+Held-body tests receive actual HTTP headers before pausing their runtime clock.
+They poll the pending body, advance to each cap, and require a body error within
+a 2ms virtual-time guard. The first release attempt caught the incorrect
+assumption that advancing time also finishes timer processing; its failure log
+is retained. The bounded guard permits timer-driver completion without allowing
+automatic advancement to a much later deadline to hide a missed cap. Completion
+returns the exchange permit. Expired/zero request deadlines retain no origin or admission
+state. These checks use no timing sleeps or external services. The existing
+H2/H3/0-RTT, credential, framing and cancellation suites continue passing.
+
+The existing local TLS benchmark now asserts actual server counters: 102 H2 and
+141 H3 calls, comprising 240 timed requests and three setup controls per child.
+It also asserts 20 accepted anonymous early redials and zero accepted early
+requests under disabled policy, with every response body checked.
+
+All **31** normal transport cases pass under Fat LTO, with one opt-in benchmark
+ignored. The separate production Fat LTO/panic-abort build and resulting CLI help
+pass. Formatting, shell syntax, diff and source-hash checks pass. Five runs of
+the final benchmark artifact complete 1,200 timed successful calls, 15 successful
+controls and exactly 1,215 observed server calls, with 100 accepted anonymous
+early redials and zero errors. No linking runs during measurement. Full timing
+scope and results are in `PERFORMANCE.md`; no speedup is claimed.
+
 # Physical Chromium ownership verification (2026-11-27)
 
 `cargo test --workspace`: **343 passed**, no failures, thirteen opt-in benchmarks

@@ -260,14 +260,16 @@ impl Client {
         deadline: Instant,
         policy: EarlyDataPolicy,
     ) -> Result<Response, ReifyError> {
-        let deadline = deadline.min(
-            Instant::now()
-                + request
+        // An unrepresentable duration cannot tighten the finite caller deadline.
+        let deadline = Instant::now()
+            .checked_add(
+                request
                     .timeout()
                     .copied()
                     .unwrap_or(self.0.config.timeout)
                     .min(self.0.config.timeout),
-        );
+            )
+            .map_or(deadline, |limit| deadline.min(limit));
         if deadline <= Instant::now() {
             return Err(failure("HTTP transport deadline exceeded"));
         }
