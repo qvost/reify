@@ -251,6 +251,7 @@ fn compile_tool(tool: &PrewarmedTool) -> Result<CompiledTool, ReifyError> {
             }),
         },
         execution: ExecutionSpec {
+            pipeline: None,
             websocket: None,
             body_encoding: Default::default(),
             upstream_url_template: tool.endpoint.into(),

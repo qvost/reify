@@ -206,6 +206,22 @@ impl State {
     pub fn resolve(&self, token: &str) -> Option<CacheKey> {
         self.tokens.resolve(token)
     }
+    pub async fn compose_workflow(
+        &self,
+        source: MountedGeneration,
+        recipe: reify_core::domain::workflow::WorkflowRecipe,
+    ) -> Result<MountedGeneration, ReifyError> {
+        let (key, entry) = self
+            .store
+            .install_workflow(source.entry.app().clone(), recipe)
+            .await?;
+        Ok(MountedGeneration {
+            key,
+            token: self.tokens.issue(key),
+            entry,
+            cache_hit: false,
+        })
+    }
 }
 
 /// Internal receipt pins definitions and metadata to the selected generation,

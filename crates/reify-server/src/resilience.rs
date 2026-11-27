@@ -301,6 +301,29 @@ impl Resilience {
         request: reqwest::Request,
         early: reify_transport::EarlyDataPolicy,
     ) -> Result<(reqwest::Response, Completion), ReifyError> {
+        self.execute_with_retries(client, request, early, true)
+            .await
+    }
+    pub(crate) async fn execute_once(
+        &self,
+        client: &reify_transport::Client,
+        request: reqwest::Request,
+    ) -> Result<(reqwest::Response, Completion), ReifyError> {
+        self.execute_with_retries(
+            client,
+            request,
+            reify_transport::EarlyDataPolicy::Disabled,
+            false,
+        )
+        .await
+    }
+    async fn execute_with_retries(
+        &self,
+        client: &reify_transport::Client,
+        request: reqwest::Request,
+        early: reify_transport::EarlyDataPolicy,
+        allow_retry: bool,
+    ) -> Result<(reqwest::Response, Completion), ReifyError> {
         let origin = self.origin(request.url())?;
         let deadline = Instant::now()
             + request
@@ -310,10 +333,12 @@ impl Resilience {
                 .min(REQUEST_BUDGET);
         // Only GET/HEAD/OPTIONS with no body are replayed. All synthesized
         // mutations, including idempotent PUT/DELETE, are sent once.
-        let retryable = matches!(
-            *request.method(),
-            Method::GET | Method::HEAD | Method::OPTIONS
-        ) && request.body().is_none()
+        let retryable = allow_retry
+            && matches!(
+                *request.method(),
+                Method::GET | Method::HEAD | Method::OPTIONS
+            )
+            && request.body().is_none()
             && !request.headers().contains_key(http::header::UPGRADE);
         let mut pending = request;
         for retry in 0..=2 {

@@ -7,4 +7,6 @@ pub mod engine;
 pub mod prune;
 pub mod schema;
 mod words;
+/// Explicit sequential workflow compilation and data binding.
+pub mod workflow;
 pub use engine::{SynthEngine, SynthOutput};

@@ -247,6 +247,7 @@ pub fn compile(
         execution_mode,
         definition,
         execution: ExecutionSpec {
+            pipeline: None,
             websocket,
             body_encoding: encoding,
             upstream_url_template: format!("{}{}", cluster.origin, cluster.path_template),
@@ -275,6 +276,7 @@ pub struct RenderedRequest {
 /// Rebuild this object when the tool definition changes; it never caches arguments.
 #[derive(Clone)]
 pub struct PreparedTool {
+    pipeline: Option<crate::workflow::PreparedWorkflow>,
     validator: jsonschema::Validator,
     message_validator: Option<jsonschema::Validator>,
     properties: BTreeSet<String>,
@@ -304,7 +306,8 @@ pub struct RenderedRequestRef<'a> {
 impl PreparedTool {
     /// Compile schema validation once, retaining only execution configuration.
     pub fn new(tool: &CompiledTool) -> Result<Self, ReifyError> {
-        if tool.is_mutation != tool.execution_mode.is_mutating(&tool.execution.http_method) {
+        tool.execution.validate_pipeline(tool.execution_mode)?;
+        if tool.is_mutation != tool.execution.is_mutation(tool.execution_mode) {
             return Err(invalid("mutation flag conflicts with execution method"));
         }
         match (&tool.execution.websocket, tool.execution_mode) {
@@ -376,6 +379,11 @@ impl PreparedTool {
             Some(template) => BodyTemplate::Template(template.clone()),
         };
         Ok(Self {
+            pipeline: if tool.execution_mode == ToolKind::Workflow {
+                Some(crate::workflow::PreparedWorkflow::new(tool)?)
+            } else {
+                None
+            },
             validator,
             message_validator,
             properties,
@@ -388,6 +396,10 @@ impl PreparedTool {
             body,
         })
     }
+    /// Access a bounded sequential workflow, when this is a workflow tool.
+    pub fn pipeline(&self) -> Option<&crate::workflow::PreparedWorkflow> {
+        self.pipeline.as_ref()
+    }
     /// Check one received JSON message against the observed output shape.
     pub fn validate_websocket_message(&self, message: &Value) -> Result<(), ReifyError> {
         if let Some(validator) = &self.message_validator {
@@ -397,11 +409,8 @@ impl PreparedTool {
         }
         Ok(())
     }
-    /// Validate and render without cloning the request body's JSON tree.
-    pub fn render<'a>(
-        &'a self,
-        arguments: &'a Value,
-    ) -> Result<RenderedRequestRef<'a>, ReifyError> {
+    /// Validate a named invocation without attempting single-request rendering.
+    pub fn validate_arguments(&self, arguments: &Value) -> Result<(), ReifyError> {
         self.validator
             .validate(arguments)
             .map_err(|e| invalid(format!("invalid tool arguments: {e}")))?;
@@ -418,6 +427,20 @@ impl PreparedTool {
                 return Err(invalid(format!("missing required argument: {key}")));
             }
         }
+        Ok(())
+    }
+    /// Validate and render without cloning the request body's JSON tree.
+    pub fn render<'a>(
+        &'a self,
+        arguments: &'a Value,
+    ) -> Result<RenderedRequestRef<'a>, ReifyError> {
+        if self.pipeline.is_some() {
+            return Err(invalid("workflow requires the sequential executor"));
+        }
+        self.validate_arguments(arguments)?;
+        let args = arguments
+            .as_object()
+            .ok_or_else(|| invalid("tool arguments must be an object"))?;
         let mut template = self.template.clone();
         let mut encoder = None;
         while matches!(

@@ -2,6 +2,7 @@
 #[cfg(test)]
 #[path = "proxy/websocket_tests.rs"]
 mod websocket_tests;
+mod workflow;
 use crate::{
     failure,
     response_cache::{Entry, Key, ResponseCache},
@@ -53,6 +54,12 @@ impl Fetched {
 }
 
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestPolicy {
+    Ordinary,
+    // A workflow step never reuses cached data or retries an overload response.
+    Workflow,
+}
 pub(crate) type UpstreamChunks = Pin<Box<dyn Stream<Item = Result<Bytes, &'static str>> + Send>>;
 
 struct StreamFill {
@@ -98,6 +105,7 @@ pub struct UpstreamProxy {
     cache: ResponseCache,
     resilience: crate::resilience::Resilience,
     websocket_slots: Arc<tokio::sync::Semaphore>,
+    workflow_slots: Arc<tokio::sync::Semaphore>,
 }
 impl UpstreamProxy {
     /// Configure a pooled client; no automatic retries of mutation methods.
@@ -113,6 +121,7 @@ impl UpstreamProxy {
             cache: ResponseCache::new(),
             resilience: crate::resilience::Resilience::new(),
             websocket_slots: crate::websocket::shared_slots(),
+            workflow_slots: workflow::shared_slots(),
             bridge: reify_bridge::BridgeClient::from_env()?,
         })
     }
@@ -135,6 +144,30 @@ impl UpstreamProxy {
         arguments: &Value,
         auth: &AuthContext,
         headers: &http::HeaderMap,
+    ) -> Result<ProxyResponse, ReifyError> {
+        if tool.execution_mode == ToolKind::Workflow {
+            return self
+                .execute_workflow(tool, prepared, arguments, auth, headers)
+                .await;
+        }
+        self.execute_single_prepared(
+            tool,
+            prepared,
+            arguments,
+            auth,
+            headers,
+            RequestPolicy::Ordinary,
+        )
+        .await
+    }
+    async fn execute_single_prepared(
+        &self,
+        tool: &CompiledTool,
+        prepared: &reify_synth::compiler::PreparedTool,
+        arguments: &Value,
+        auth: &AuthContext,
+        headers: &http::HeaderMap,
+        policy: RequestPolicy,
     ) -> Result<ProxyResponse, ReifyError> {
         if tool.execution_mode == ToolKind::WebSocketSubscription {
             use futures_util::StreamExt;
@@ -159,7 +192,9 @@ impl UpstreamProxy {
         );
         let document_url = document.then(|| request.url().clone());
         // Bridge credentials may rotate independently. Never bypass bridge/auth checks.
-        let key = self.cache_key(&request, tool, headers);
+        let key = (policy == RequestPolicy::Ordinary)
+            .then(|| self.cache_key(&request, tool, headers))
+            .flatten();
         let stored = key.as_ref().and_then(|key| self.cache.get(key));
         let fetched = if let Some(entry) = &stored {
             let age = entry.stored.elapsed();
@@ -182,7 +217,8 @@ impl UpstreamProxy {
                 self.fetch(request, key, stored).await?
             }
         } else {
-            self.fetch(request, key, None).await?
+            self.fetch_with_retries(request, key, None, policy == RequestPolicy::Ordinary)
+                .await?
         };
         let Fetched {
             status,
@@ -219,6 +255,7 @@ impl UpstreamProxy {
                         json: json!(document.contact_points()),
                     },
                     ToolKind::WireRpc
+                    | ToolKind::Workflow
                     | ToolKind::StreamSubscription
                     | ToolKind::WebSocketSubscription => {
                         return body_result(status, bytes.to_vec());
@@ -502,9 +539,18 @@ impl UpstreamProxy {
 
     async fn fetch(
         &self,
+        request: reqwest::Request,
+        key: Option<Key>,
+        previous: Option<Arc<Entry>>,
+    ) -> Result<Fetched, ReifyError> {
+        self.fetch_with_retries(request, key, previous, true).await
+    }
+    async fn fetch_with_retries(
+        &self,
         mut request: reqwest::Request,
         key: Option<Key>,
         previous: Option<Arc<Entry>>,
+        retry: bool,
     ) -> Result<Fetched, ReifyError> {
         let conditional = previous
             .as_ref()
@@ -523,10 +569,13 @@ impl UpstreamProxy {
         } else {
             reify_transport::EarlyDataPolicy::Disabled
         };
-        let (mut response, completion) = self
-            .resilience
-            .execute(&self.client, request, early)
-            .await?;
+        let (mut response, completion) = if retry {
+            self.resilience
+                .execute(&self.client, request, early)
+                .await?
+        } else {
+            self.resilience.execute_once(&self.client, request).await?
+        };
         let delay = start.elapsed();
         let status = response.status().as_u16();
         let mut headers = response.headers().clone();
@@ -656,25 +705,7 @@ impl UpstreamProxy {
         let current_headers = current.as_ref().map(AuthContext::to_headers).transpose()?;
         let auth = current.as_ref().unwrap_or(auth);
         let headers = current_headers.as_ref().unwrap_or(headers);
-        if auth.expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
-            return Err(failure(
-                "upstream credentials have expired; reify the target again",
-            ));
-        }
-        for key in &tool.execution.required_auth_keys {
-            let lower = key.as_str();
-            let present = headers.contains_key(lower)
-                || auth
-                    .csrf_tokens
-                    .keys()
-                    .any(|k| k.eq_ignore_ascii_case(lower))
-                || (lower.eq_ignore_ascii_case("cookie") && !auth.cookies.is_empty());
-            if !present {
-                return Err(failure(format!(
-                    "missing required upstream credential key: {key}"
-                )));
-            }
-        }
+        Self::validate_auth(tool, auth, headers)?;
         let mut request = if tool.execution_mode == ToolKind::WebSocketSubscription {
             let spec = tool
                 .execution
@@ -725,6 +756,33 @@ impl UpstreamProxy {
         request
             .build()
             .map_err(|_| failure("cannot construct upstream request"))
+    }
+
+    fn validate_auth(
+        tool: &CompiledTool,
+        auth: &AuthContext,
+        headers: &http::HeaderMap,
+    ) -> Result<(), ReifyError> {
+        if auth.expires_at.is_some_and(|expiry| expiry <= Utc::now()) {
+            return Err(failure(
+                "upstream credentials have expired; reify the target again",
+            ));
+        }
+        for key in &tool.execution.required_auth_keys {
+            let lower = key.as_str();
+            let present = headers.contains_key(lower)
+                || auth
+                    .csrf_tokens
+                    .keys()
+                    .any(|k| k.eq_ignore_ascii_case(lower))
+                || (lower.eq_ignore_ascii_case("cookie") && !auth.cookies.is_empty());
+            if !present {
+                return Err(failure(format!(
+                    "missing required upstream credential key: {key}"
+                )));
+            }
+        }
+        Ok(())
     }
 }
 pub(crate) fn websocket_result(messages: Vec<Value>) -> ProxyResponse {

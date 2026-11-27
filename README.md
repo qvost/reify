@@ -185,6 +185,15 @@ with TLS verification, explicit credentials, cancellation, and capacity limits.
 See the [subscription contract](STREAMING.md) for invocation examples, bounds,
 and supported protocol scope.
 
+### Workflow macro chaining
+
+Compile an explicit sequence of existing HTTP JSON tools into one MCP tool with
+`reify`'s optional `workflow` recipe. Steps pass typed JSONPath selections into
+later path, query, or body arguments. Each macro gets an isolated mount, one
+bounded execution deadline, and a fail-fast result with partial-progress evidence.
+Earlier writes cannot be rolled back. See [WORKFLOWS.md](WORKFLOWS.md) for the
+executable recipe, protocol contract, limits, and verification commands.
+
 ### MCP resources and prompts
 
 Mounted document tools expose resource listings and reads, including

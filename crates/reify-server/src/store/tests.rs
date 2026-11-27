@@ -1,6 +1,7 @@
 use super::*;
 
 mod freshness;
+mod workflow;
 
 fn profile(index: usize) -> CachedApp {
     let target = Target::new(

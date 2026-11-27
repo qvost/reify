@@ -127,15 +127,17 @@ impl ToolDefinition {
         });
         let mutation = tags.iter().any(|t| t == "mutation")
             || method.is_some_and(|m| crate::domain::is_mutating_method(m));
-        (method.is_some() || mutation).then_some(Annotations {
-            read_only_hint: !mutation,
-            destructive_hint: mutation,
-            idempotent_hint: !mutation
-                || method.is_some_and(|m| {
-                    m.eq_ignore_ascii_case("put") || m.eq_ignore_ascii_case("delete")
-                }),
-            open_world_hint: true,
-        })
+        (method.is_some() || mutation || tags.iter().any(|tag| tag == "workflow")).then_some(
+            Annotations {
+                read_only_hint: !mutation,
+                destructive_hint: mutation,
+                idempotent_hint: !mutation
+                    || method.is_some_and(|m| {
+                        m.eq_ignore_ascii_case("put") || m.eq_ignore_ascii_case("delete")
+                    }),
+                open_world_hint: true,
+            },
+        )
     }
 
     /// Serialize validated wire JSON directly from borrowed fields. Caches can

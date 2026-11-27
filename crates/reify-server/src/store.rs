@@ -379,6 +379,59 @@ impl ServerStore {
         Ok(candidate.entry.clone())
     }
 
+    // Workflow synthesis and validator preparation share the same physical
+    // worker admission as ordinary installs. Cancellation keeps its permit in
+    // the worker; no unbounded task or schema compilation queue is introduced.
+    pub(crate) async fn install_workflow(
+        &self,
+        source: Arc<CachedApp>,
+        recipe: reify_core::domain::workflow::WorkflowRecipe,
+    ) -> Result<(CacheKey, Arc<StoredApp>), ReifyError> {
+        source.ensure_fresh()?;
+        let permit = self
+            .inner
+            .preparation
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ReifyError::CapacityExceeded("application preparation admission"))?;
+        let candidate = tokio::task::spawn_blocking(move || {
+            let tool = reify_synth::workflow::compile(&recipe, &source.tools)?;
+            crate::parameter_headers::ParameterMirrors::new(&tool.definition.input_schema)
+                .map_err(|_| {
+                    ReifyError::SchemaValidationError(
+                        "invalid workflow parameter-header annotations".into(),
+                    )
+                })?;
+            let app = CachedApp {
+                target: source.target.clone(),
+                tools: vec![tool],
+                auth: source.auth.clone(),
+                created_at: source.created_at,
+                ttl: source.ttl,
+            };
+            let entry = StoredApp::build(app);
+            entry
+                .prepared()?
+                .ok_or_else(|| crate::failure("workflow source expired during preparation"))?;
+            Ok::<_, ReifyError>(PreparedCandidate {
+                entry,
+                _permit: permit,
+            })
+        })
+        .await
+        .map_err(|_| crate::failure("workflow compilation worker failed"))??;
+        // Each composition owns a distinct mount, with the source's original
+        // deadline. It cannot replace domain/document plans or extend credentials.
+        let key = CacheKey::from_bytes(*blake3::hash(uuid::Uuid::new_v4().as_bytes()).as_bytes());
+        self.publish(
+            key,
+            &candidate,
+            Publication::Compilation { superseded: None },
+        )
+        .await?;
+        Ok((key, candidate.entry.clone()))
+    }
+
     async fn prepare(&self, app: CachedApp) -> Result<PreparedCandidate, ReifyError> {
         let permit = self
             .inner

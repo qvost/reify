@@ -339,3 +339,13 @@ warmed tools without needing custom JSON-RPC metadata hooks. Duplicate headers,
 unknown tokens, and disagreeing header/metadata tokens are rejected. Requests
 remain independently scoped; no connection session or implicit last-used target
 is created.
+
+## Workflow macros
+
+The `reify` bootstrap accepts an optional explicit `workflow` recipe over the
+selected source tools. Compilation creates an isolated macro mount with inherited
+source freshness. Calls execute sequentially through the existing authenticated
+proxy under one deadline, bypass cached representations, and return one final
+result. Failure reports identify completed steps and possible side effects;
+HTTP writes cannot be rolled back. See [the workflow contract](../../WORKFLOWS.md)
+for JSONPath bindings, failure semantics, ownership bounds, and runnable examples.

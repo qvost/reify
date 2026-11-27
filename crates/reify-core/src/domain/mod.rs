@@ -1,6 +1,8 @@
 //! Validated targets, captured traffic, authentication, and compiled execution plans.
 mod auth;
 mod body;
+/// Explicit sequential workflows and bounded JSON value selection.
+pub mod workflow;
 use crate::{ReifyError, mcp::ToolDefinition};
 pub use body::{BodyEncoding, decode_form, encode_form, is_mutating_method};
 use chrono::{DateTime, Utc};
@@ -224,14 +226,18 @@ pub enum ToolKind {
     StreamSubscription,
     /// Send explicit JSON initialization messages and subscribe to WebSocket JSON messages.
     WebSocketSubscription,
+    /// Execute an explicitly compiled, fail-fast sequence of HTTP JSON calls.
+    Workflow,
 }
 impl ToolKind {
     fn is_wire_rpc(&self) -> bool {
         *self == Self::WireRpc
     }
-    /// Conservative side-effect classification, including arbitrary WebSocket sends.
+    /// Conservative kind/method classification, including arbitrary WebSocket sends
+    /// and workflows. Use `ExecutionSpec::is_mutation` for a resolved pipeline.
     pub fn is_mutating(self, method: &str) -> bool {
-        self == Self::WebSocketSubscription || (self == Self::WireRpc && is_mutating_method(method))
+        matches!(self, Self::WebSocketSubscription | Self::Workflow)
+            || (self == Self::WireRpc && is_mutating_method(method))
     }
     /// Whether this kind reads a page rather than an observed API or subscription.
     pub fn is_document(self) -> bool {
@@ -300,6 +306,9 @@ pub struct CompiledTool {
 /// Declarative execution configuration; interpolation belongs to the executor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionSpec {
+    /// Present only for workflow plans; legacy tools execute a single request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pipeline: Option<workflow::WorkflowSpec>,
     /// Present only for WebSocket subscription plans; absent in legacy plans.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub websocket: Option<WebSocketSpec>,
@@ -321,6 +330,44 @@ pub struct ExecutionSpec {
     pub required_auth_keys: Vec<String>,
 }
 
+impl ExecutionSpec {
+    /// Determine side effects from the actual plan rather than caller metadata.
+    pub fn is_mutation(&self, kind: ToolKind) -> bool {
+        if kind == ToolKind::Workflow {
+            self.pipeline
+                .as_ref()
+                .is_some_and(workflow::WorkflowSpec::is_mutation)
+        } else {
+            kind.is_mutating(&self.http_method)
+        }
+    }
+    /// Reject mismatched, recursive or ambiguous workflow plans before execution.
+    pub fn validate_pipeline(&self, kind: ToolKind) -> Result<(), ReifyError> {
+        match (&self.pipeline, kind) {
+            (Some(pipeline), ToolKind::Workflow) => {
+                if !self.upstream_url_template.is_empty()
+                    || self.http_method != "WORKFLOW"
+                    || self.websocket.is_some()
+                    || !self.query_param_mappings.is_empty()
+                    || !self.path_parameter_defaults.is_empty()
+                    || self.body_template.is_some()
+                    || !self.required_auth_keys.is_empty()
+                    || self.body_encoding != BodyEncoding::Json
+                {
+                    return Err(ReifyError::SchemaValidationError(
+                        "workflow cannot carry a standalone request".into(),
+                    ));
+                }
+                pipeline.validate()
+            }
+            (None, ToolKind::Workflow) | (Some(_), _) => Err(ReifyError::SchemaValidationError(
+                "workflow execution kind/pipeline mismatch".into(),
+            )),
+            (None, _) => Ok(()),
+        }
+    }
+}
+
 impl<'de> Deserialize<'de> for CompiledTool {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -332,7 +379,10 @@ impl<'de> Deserialize<'de> for CompiledTool {
             is_mutation: Option<bool>,
         }
         let wire = Wire::deserialize(deserializer)?;
-        let is_mutation = wire.execution_mode.is_mutating(&wire.execution.http_method);
+        wire.execution
+            .validate_pipeline(wire.execution_mode)
+            .map_err(serde::de::Error::custom)?;
+        let is_mutation = wire.execution.is_mutation(wire.execution_mode);
         if wire.is_mutation.is_some_and(|flag| flag != is_mutation) {
             return Err(serde::de::Error::custom(
                 "mutation flag conflicts with execution method",

@@ -1,0 +1,88 @@
+{
+  "name": "find_and_save",
+  "description": "Find, inspect and save one item.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "query",
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "steps": [
+    {
+      "id": "search",
+      "tool": "search_items",
+      "arguments": {
+        "query": null
+      },
+      "bindings": [
+        {
+          "target": "/query",
+          "source": {
+            "from": "input",
+            "path": "$.query"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inspect",
+      "tool": "read_item",
+      "arguments": {
+        "item_id": null
+      },
+      "bindings": [
+        {
+          "target": "/item_id",
+          "source": {
+            "from": "step",
+            "step": "search",
+            "path": "$.items[0].id"
+          }
+        }
+      ]
+    },
+    {
+      "id": "save",
+      "tool": "save_item",
+      "arguments": {
+        "body": {
+          "id": null,
+          "title": null,
+          "enabled": true
+        }
+      },
+      "bindings": [
+        {
+          "target": "/body/id",
+          "source": {
+            "from": "step",
+            "step": "inspect",
+            "path": "$.id"
+          }
+        },
+        {
+          "target": "/body/title",
+          "source": {
+            "from": "input",
+            "path": "$.title"
+          }
+        }
+      ]
+    }
+  ],
+  "output": {
+    "from": "step",
+    "step": "save",
+    "path": "$.saved"
+  }
+}

@@ -201,3 +201,14 @@ sorted and deduplicated before naming, so task completion order cannot alter the
 compiled tool set. Invalid origins, URL credentials, queries, and fragments are
 excluded. Reader names are bounded ASCII identifiers and collisions receive a
 stable suffix. API captures retain precedence over static-document expansion.
+
+## Explicit workflow compilation
+
+`workflow::compile(&recipe, &tools)` resolves a `WorkflowRecipe` against an existing
+compiled catalog and emits one `ToolKind::Workflow` with `ExecutionSpec.pipeline`.
+Each step pins its source tool and supplies literal arguments plus typed JSONPath
+bindings from the invocation input or an earlier response. `PreparedTool` retains
+the pipeline's validators and exposes its `PreparedWorkflow`; single-request
+`render` rejects workflow plans. Composition rejects unknown tools, subscriptions,
+nesting, cycles, overlapping bindings, and dynamic destination authorities.
+See [WORKFLOWS.md](../../WORKFLOWS.md) for the complete authoring and runtime contract.

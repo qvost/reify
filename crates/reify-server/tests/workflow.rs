@@ -1,0 +1,531 @@
+#[path = "../../../test-support/workflow.rs"]
+mod fixture;
+use axum::{
+    Json, Router,
+    body::{Body, Bytes, to_bytes},
+    extract::State,
+    response::IntoResponse,
+    routing::any,
+};
+use http::{HeaderMap, Request, StatusCode, Uri};
+use reify_core::{
+    ReifyError,
+    cache::CacheKey,
+    domain::{AuthContext, Target, workflow::WorkflowSpec},
+    mcp::{ContentBlock, PROTOCOL_VERSION},
+};
+use reify_server::{
+    AppBuilder, ReifyServer,
+    proxy::UpstreamProxy,
+    store::{CachedApp, ServerStore},
+};
+use serde_json::{Value, json};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tower::ServiceExt;
+
+#[derive(Default)]
+struct Upstream {
+    requests: Mutex<Vec<(String, Value)>>,
+    fail: Mutex<Option<&'static str>>,
+    require_auth: bool,
+}
+async fn endpoint(
+    State(state): State<Arc<Upstream>>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> axum::response::Response {
+    if state.require_auth {
+        assert_eq!(headers["authorization"], "Bearer private-credential");
+    }
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body).unwrap()
+    };
+    state
+        .requests
+        .lock()
+        .unwrap()
+        .push((uri.to_string(), body.clone()));
+    let fail = *state.fail.lock().unwrap();
+    match uri.path() {
+        "/search" => {
+            if fail == Some("503") {
+                return (StatusCode::SERVICE_UNAVAILABLE, "private-error-body").into_response();
+            }
+            if fail == Some("invalid_json") {
+                return "not-json-private".into_response();
+            }
+            if fail == Some("empty") {
+                return Json(json!({"items":[]})).into_response();
+            }
+            if fail == Some("type") {
+                return Json(json!({"items":[{"id":42}]})).into_response();
+            }
+            if fail == Some("large") {
+                return Json(json!({"items":[{"id":"a/b?c=1"}],"extra":"x".repeat(WorkflowSpec::MAX_RESPONSE_BYTES / 2)})).into_response();
+            }
+            (
+                [("cache-control", "public, max-age=600")],
+                Json(json!({"items":[{"id":"a/b?c=1"}]})),
+            )
+                .into_response()
+        }
+        "/items/a%2Fb%3Fc=1" => {
+            if fail == Some("detail") {
+                return (StatusCode::BAD_GATEWAY, "private-error-body").into_response();
+            }
+            if fail == Some("large") {
+                return Json(
+                    json!({"id":42,"extra":"x".repeat(WorkflowSpec::MAX_RESPONSE_BYTES / 2)}),
+                )
+                .into_response();
+            }
+            Json(json!({"id":42,"private":"intermediate-secret"})).into_response()
+        }
+        "/saved" => {
+            assert_eq!(body, json!({"id":42,"title":"雪 & rust","enabled":true}));
+            if fail == Some("mutation") {
+                return (StatusCode::BAD_GATEWAY, "private-error-body").into_response();
+            }
+            Json(json!({"saved":{"id":42,"ok":true}})).into_response()
+        }
+        _ => (StatusCode::NOT_FOUND, "unexpected path").into_response(),
+    }
+}
+async fn upstream(require_auth: bool) -> (String, Arc<Upstream>, tokio::task::JoinHandle<()>) {
+    let state = Arc::new(Upstream {
+        require_auth,
+        ..Default::default()
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new()
+        .fallback(any(endpoint))
+        .with_state(Arc::clone(&state));
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (base, state, task)
+}
+fn arguments() -> Value {
+    json!({"query":"rust & café","title":"雪 & rust"})
+}
+fn content(result: &reify_core::mcp::ToolCallResult) -> Value {
+    match &result.content[0] {
+        ContentBlock::Json { json } => json.clone(),
+        _ => panic!("expected JSON content"),
+    }
+}
+struct NoBuild;
+impl AppBuilder for NoBuild {
+    fn build(
+        &self,
+        _target: Target,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        Box::pin(async {
+            Err(ReifyError::ExecutionError(
+                "unexpected browser compilation".into(),
+            ))
+        })
+    }
+}
+fn app(base: &str, auth: AuthContext) -> CachedApp {
+    CachedApp {
+        target: Target::new(base, None).unwrap(),
+        tools: fixture::tools(base),
+        auth,
+        created_at: Instant::now(),
+        ttl: Duration::from_secs(60),
+    }
+}
+async fn rpc(
+    server: &ReifyServer,
+    name: &str,
+    arguments: Value,
+    token: Option<&str>,
+    accept: &str,
+) -> (StatusCode, HeaderMap, String) {
+    let mut params = json!({"name":name,"arguments":arguments,"_meta":{"io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,"io.modelcontextprotocol/clientCapabilities":{}}});
+    if let Some(token) = token {
+        params["_meta"]["reify/mount"] = json!(token);
+    }
+    let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":params});
+    let request = Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header("accept", accept)
+        .header("MCP-Protocol-Version", PROTOCOL_VERSION)
+        .header("Mcp-Method", "tools/call")
+        .header("Mcp-Name", name)
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = server.router().oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), 16 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
+}
+#[tokio::test]
+async fn macro_executes_sequentially_once_with_typed_dependencies_and_no_cached_steps() {
+    let (base, state, task) = upstream(true).await;
+    let auth = AuthContext {
+        authorization_header: Some("Bearer private-credential".into()),
+        ..Default::default()
+    };
+    let mut tools = fixture::tools(&base);
+    for tool in &mut tools {
+        tool.execution
+            .required_auth_keys
+            .push("authorization".into());
+    }
+    let tool = reify_synth::workflow::compile(&fixture::recipe(), &tools).unwrap();
+    let proxy = UpstreamProxy::new().unwrap();
+    for _ in 0..2 {
+        let response = proxy.execute(&tool, &arguments(), &auth).await.unwrap();
+        assert!(!response.result.is_error, "{:?}", response.result);
+        assert_eq!(
+            content(&response.result),
+            json!({"result":{"id":42,"ok":true},"completedSteps":["search","inspect","save"]})
+        );
+        assert_eq!(response.cache_status.as_str(), "MISS");
+        assert!(response.result.cache_hint.is_none());
+    }
+    let requests = state.requests.lock().unwrap();
+    assert_eq!(requests.len(), 6);
+    assert_eq!(requests[0].0, "/search?q=rust+%26+caf%C3%A9");
+    assert_eq!(requests[1].0, "/items/a%2Fb%3Fc=1");
+    assert_eq!(requests[2].0, "/saved");
+    task.abort();
+}
+#[tokio::test]
+async fn fail_fast_reports_partial_execution_without_replay_or_leaking_intermediates() {
+    for (mode, completed, failed, side_effects, reason, calls) in [
+        ("503", json!([]), "search", false, "upstream_step_failed", 1),
+        (
+            "invalid_json",
+            json!([]),
+            "search",
+            false,
+            "step_response_is_not_json",
+            1,
+        ),
+        (
+            "empty",
+            json!(["search"]),
+            "inspect",
+            false,
+            "invalid_step_arguments",
+            1,
+        ),
+        (
+            "type",
+            json!(["search"]),
+            "inspect",
+            false,
+            "invalid_step_arguments",
+            1,
+        ),
+        (
+            "detail",
+            json!(["search"]),
+            "inspect",
+            false,
+            "upstream_step_failed",
+            2,
+        ),
+        (
+            "mutation",
+            json!(["search", "inspect"]),
+            "save",
+            true,
+            "upstream_step_failed",
+            3,
+        ),
+        (
+            "large",
+            json!(["search"]),
+            "inspect",
+            false,
+            "response_budget_exceeded",
+            2,
+        ),
+    ] {
+        let (base, state, task) = upstream(false).await;
+        *state.fail.lock().unwrap() = Some(mode);
+        let tool =
+            reify_synth::workflow::compile(&fixture::recipe(), &fixture::tools(&base)).unwrap();
+        let result = UpstreamProxy::new()
+            .unwrap()
+            .execute(&tool, &arguments(), &AuthContext::default())
+            .await
+            .unwrap();
+        assert!(result.result.is_error, "{mode}");
+        assert_eq!(
+            content(&result.result),
+            json!({"completedSteps":completed,"failedStep":failed,"mayHaveSideEffects":side_effects,"reason":reason}),
+            "{mode}"
+        );
+        assert_eq!(state.requests.lock().unwrap().len(), calls, "{mode}");
+        let public = result.result.into_mcp_value().unwrap().to_string();
+        for secret in [
+            "private-error-body",
+            "intermediate-secret",
+            "private-credential",
+            "not-json-private",
+        ] {
+            assert!(!public.contains(secret), "{mode}: {secret}");
+        }
+        task.abort();
+    }
+}
+#[tokio::test]
+async fn invalid_public_inputs_later_input_bindings_and_credentials_fail_before_dispatch() {
+    let (base, state, task) = upstream(false).await;
+    let tools = fixture::tools(&base);
+    let recipe = fixture::recipe();
+    let tool = reify_synth::workflow::compile(&recipe, &tools).unwrap();
+    let proxy = UpstreamProxy::new().unwrap();
+    for args in [
+        json!({"query":42,"title":"x"}),
+        json!({"query":"x"}),
+        json!({"query":"x","title":"x","extra":1}),
+        json!({"query":"x".repeat(WorkflowSpec::MAX_ARGUMENT_BYTES),"title":"x"}),
+    ] {
+        assert!(
+            proxy
+                .execute(&tool, &args, &AuthContext::default())
+                .await
+                .is_err()
+        );
+    }
+    let mut recipe = recipe;
+    recipe.steps[2].bindings[1].source =
+        serde_json::from_value(json!({"from":"input","path":"$.missing"})).unwrap();
+    let tool = reify_synth::workflow::compile(&recipe, &tools).unwrap();
+    assert!(
+        proxy
+            .execute(&tool, &arguments(), &AuthContext::default())
+            .await
+            .is_err()
+    );
+    let mut tools = tools;
+    tools[2]
+        .execution
+        .required_auth_keys
+        .push("authorization".into());
+    let tool = reify_synth::workflow::compile(&fixture::recipe(), &tools).unwrap();
+    assert!(
+        proxy
+            .execute(&tool, &arguments(), &AuthContext::default())
+            .await
+            .is_err()
+    );
+    let auth = AuthContext {
+        authorization_header: Some("Bearer expired".into()),
+        expires_at: Some(chrono::Utc::now() - chrono::Duration::seconds(1)),
+        ..Default::default()
+    };
+    assert!(proxy.execute(&tool, &arguments(), &auth).await.is_err());
+    assert!(state.requests.lock().unwrap().is_empty());
+    task.abort();
+}
+#[tokio::test]
+async fn declared_response_schema_is_enforced_before_a_dependent_request() {
+    let (base, state, task) = upstream(false).await;
+    let mut tools = fixture::tools(&base);
+    tools[0].definition.output_schema = Some(json!({"type":"object","required":["missing"]}));
+    let tool = reify_synth::workflow::compile(&fixture::recipe(), &tools).unwrap();
+    let response = UpstreamProxy::new()
+        .unwrap()
+        .execute(&tool, &arguments(), &AuthContext::default())
+        .await
+        .unwrap();
+    assert!(response.result.is_error);
+    assert_eq!(
+        content(&response.result)["reason"],
+        "step_response_schema_mismatch"
+    );
+    assert_eq!(state.requests.lock().unwrap().len(), 1);
+    task.abort();
+}
+#[tokio::test]
+async fn bootstrap_publishes_an_isolated_typed_macro_and_one_final_json_or_sse_result() {
+    let (base, state, task) = upstream(false).await;
+    let server = ReifyServer::with_builder(Arc::new(NoBuild));
+    let source = app(&base, AuthContext::default());
+    let created_at = source.created_at;
+    let key = CacheKey::from_target(&source.target);
+    server.store().insert(key, source).await.unwrap();
+    let original = server
+        .mount(Target::new(&base, None).unwrap())
+        .await
+        .unwrap();
+    let mut tokens = Vec::new();
+    for accept in ["application/json", "text/event-stream"] {
+        let (status, _, body) = rpc(
+            &server,
+            "reify",
+            json!({"url":base,"workflow":fixture::recipe()}),
+            None,
+            "application/json",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["result"]["isError"], false, "{body}");
+        assert_eq!(
+            body["result"]["structuredContent"]["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let token = body["result"]["structuredContent"]["mount"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_ne!(token, original.token);
+        assert_eq!(
+            body["result"]["structuredContent"]["primaryToolName"],
+            "find_and_save"
+        );
+        assert_eq!(
+            body["result"]["structuredContent"]["tools"][0]["annotations"]["destructiveHint"],
+            true
+        );
+        let (status, headers, result) =
+            rpc(&server, "find_and_save", arguments(), Some(&token), accept).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(headers["x-reify-cache"], "MISS");
+        let result = if accept == "text/event-stream" {
+            assert_eq!(result.matches("event: message").count(), 1);
+            assert!(!result.contains("notifications/message"));
+            let data = result
+                .lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .unwrap();
+            serde_json::from_str::<Value>(data).unwrap()
+        } else {
+            serde_json::from_str(&result).unwrap()
+        };
+        assert_eq!(result["result"]["isError"], false);
+        assert_eq!(
+            result["result"]["structuredContent"],
+            json!({"result":{"id":42,"ok":true},"completedSteps":["search","inspect","save"]})
+        );
+        assert!(!result.to_string().contains("intermediate-secret"));
+        tokens.push(token);
+    }
+    assert_ne!(tokens[0], tokens[1]);
+    let reloaded = server
+        .mount(Target::new(&base, None).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(reloaded.token, original.token);
+    assert_eq!(reloaded.app.created_at, created_at);
+    assert_eq!(reloaded.app.tools.len(), 3);
+    assert_eq!(state.requests.lock().unwrap().len(), 6);
+    task.abort();
+}
+#[tokio::test]
+async fn invalid_recipes_and_capacity_do_not_replace_source_generations_or_execute_calls() {
+    let (base, state, task) = upstream(false).await;
+    let store = ServerStore::with_limits(
+        std::num::NonZeroUsize::new(1).unwrap(),
+        std::num::NonZeroUsize::new(1).unwrap(),
+    )
+    .unwrap();
+    let server = ReifyServer::with_builder_and_store(Arc::new(NoBuild), store);
+    let source = app(&base, AuthContext::default());
+    let key = CacheKey::from_target(&source.target);
+    server.store().insert(key, source).await.unwrap();
+    let mut recipe = fixture::recipe();
+    recipe.steps[0].tool = "missing".into();
+    let (status, _, body) = rpc(
+        &server,
+        "reify",
+        json!({"url":base,"workflow":recipe}),
+        None,
+        "application/json",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let mut invalid_mirrors = fixture::recipe();
+    invalid_mirrors.input_schema["properties"]["query"]["x-mcp-header"] = json!("bad\nheader");
+    let (status, _, body) = rpc(
+        &server,
+        "reify",
+        json!({"url":base,"workflow":invalid_mirrors}),
+        None,
+        "application/json",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _, body) = rpc(
+        &server,
+        "reify",
+        json!({"url":base,"workflow":fixture::recipe()}),
+        None,
+        "application/json",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["result"]["isError"],
+        true
+    );
+    assert_eq!(server.store().snapshot(&key).await.unwrap().tools.len(), 3);
+    assert!(state.requests.lock().unwrap().is_empty());
+    task.abort();
+}
+
+#[tokio::test]
+async fn read_only_macro_bypasses_warm_anonymous_get_representations() {
+    let (base, state, task) = upstream(false).await;
+    let tools = fixture::tools(&base);
+    let proxy = UpstreamProxy::new().unwrap();
+    let auth = AuthContext::default();
+    let warm = proxy
+        .execute(&tools[0], &json!({"query":"rust & café"}), &auth)
+        .await
+        .unwrap();
+    assert!(!warm.result.is_error);
+    let cached = proxy
+        .execute(&tools[0], &json!({"query":"rust & café"}), &auth)
+        .await
+        .unwrap();
+    assert_eq!(cached.cache_status.as_str(), "HIT");
+    let mut recipe = fixture::recipe();
+    recipe.steps.truncate(2);
+    recipe.output =
+        serde_json::from_value(json!({"from":"step","step":"inspect","path":"$.id"})).unwrap();
+    let macro_tool = reify_synth::workflow::compile(&recipe, &tools).unwrap();
+    assert!(!macro_tool.is_mutation);
+    for _ in 0..2 {
+        let result = proxy
+            .execute(&macro_tool, &arguments(), &auth)
+            .await
+            .unwrap();
+        assert!(!result.result.is_error);
+        assert_eq!(content(&result.result)["result"], 42);
+        assert_eq!(result.cache_status.as_str(), "MISS");
+    }
+    assert_eq!(state.requests.lock().unwrap().len(), 5);
+    assert_eq!(
+        state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(url, _)| url.starts_with("/search"))
+            .count(),
+        3
+    );
+    task.abort();
+}

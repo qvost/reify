@@ -158,6 +158,7 @@ impl SynthEngine {
 
 fn synthesize_document_tools(url: &Url) -> [CompiledTool; 3] {
     let execution = ExecutionSpec {
+        pipeline: None,
         websocket: None,
         body_encoding: Default::default(),
         upstream_url_template: url.as_str().into(),

@@ -23,7 +23,7 @@ use std::{sync::Arc, time::Duration};
 
 /// Return the always-available bootstrap tool, with a strict input schema.
 pub fn meta_tool() -> ToolDefinition {
-    ToolDefinition {name:"reify".into(),description:"Compile an HTTP(S) website into task-scoped API tools. Embedded profiles skip discovery; fresh forces live capture. Return its mount token on subsequent calls.".into(),input_schema:json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false}},"required":["url"],"additionalProperties":false}),output_schema:None,metadata:None}
+    ToolDefinition {name:"reify".into(),description:"Compile an HTTP(S) website into task-scoped API tools. Embedded profiles skip discovery; fresh forces live capture. Optional workflow compiles an explicit recipe over the discovered tools into one isolated tool mount. Return its mount token on subsequent calls.".into(),input_schema:json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false},"workflow":reify_synth::workflow::recipe_schema()},"required":["url"],"additionalProperties":false}),output_schema:None,metadata:None}
 }
 fn server_info() -> Value {
     json!({"name":"reify","version":env!("CARGO_PKG_VERSION")})
@@ -231,6 +231,7 @@ struct ReifyArguments {
     goal: Option<String>,
     #[serde(default)]
     fresh: bool,
+    workflow: Option<reify_core::domain::workflow::WorkflowRecipe>,
 }
 pub(crate) fn mount_key(
     state: &State,
@@ -423,18 +424,19 @@ pub(crate) async fn handle(
                 }
             };
             if call.name == "reify" {
-                let arguments: ReifyArguments =
-                    match serde_json::from_value(Value::Object(call.arguments)) {
-                        Ok(a) => a,
-                        Err(_) => {
-                            return error(
-                                StatusCode::BAD_REQUEST,
-                                id,
-                                -32602,
-                                "reify requires url, optional goal, and optional fresh boolean",
-                            );
-                        }
-                    };
+                let arguments: ReifyArguments = match serde_json::from_value(Value::Object(
+                    call.arguments,
+                )) {
+                    Ok(a) => a,
+                    Err(_) => {
+                        return error(
+                            StatusCode::BAD_REQUEST,
+                            id,
+                            -32602,
+                            "reify requires url, optional goal, fresh boolean, and workflow recipe",
+                        );
+                    }
+                };
                 let target = match Target::new(&arguments.url, arguments.goal) {
                     Ok(t) => t,
                     Err(_) => {
@@ -457,6 +459,27 @@ pub(crate) async fn handle(
                 let mounted = match state.mount_with_policy(target, arguments.fresh).await {
                     Ok(mounted) => mounted,
                     Err(_) => return tool_failure(id, "Website compilation failed or timed out"),
+                };
+                let mounted = if let Some(recipe) = arguments.workflow {
+                    match state.compose_workflow(mounted, recipe).await {
+                        Ok(mounted) => mounted,
+                        Err(ReifyError::SchemaValidationError(_)) => {
+                            return error(
+                                StatusCode::BAD_REQUEST,
+                                id,
+                                -32602,
+                                "Invalid workflow recipe or source tool plans",
+                            );
+                        }
+                        Err(_) => {
+                            return tool_failure(
+                                id,
+                                "Workflow compilation failed or source mount expired",
+                            );
+                        }
+                    }
+                } else {
+                    mounted
                 };
                 let prepared = match mounted.prepared() {
                     Ok(Some(p)) => p,
@@ -691,7 +714,12 @@ pub(crate) async fn handle(
     }
 }
 fn app_scope(app: &CachedApp) -> CacheScope {
-    if app.target.goal.is_some() {
+    if app.target.goal.is_some()
+        || app
+            .tools
+            .iter()
+            .any(|tool| tool.execution_mode == ToolKind::Workflow)
+    {
         CacheScope::Task
     } else {
         CacheScope::Domain
