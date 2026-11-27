@@ -1,6 +1,10 @@
 //! Validated targets, captured traffic, authentication, and compiled execution plans.
 mod auth;
 mod body;
+/// Bounded GraphQL SSE event decoding.
+pub mod graphql_sse;
+/// Bounded gRPC-Web framing and descriptor-free protobuf wire values.
+pub mod grpc_web;
 /// Explicit sequential workflows and bounded JSON value selection.
 pub mod workflow;
 use crate::{ReifyError, mcp::ToolDefinition};
@@ -237,7 +241,8 @@ impl ToolKind {
     /// and workflows. Use `ExecutionSpec::is_mutation` for a resolved pipeline.
     pub fn is_mutating(self, method: &str) -> bool {
         matches!(self, Self::WebSocketSubscription | Self::Workflow)
-            || (self == Self::WireRpc && is_mutating_method(method))
+            || (matches!(self, Self::WireRpc | Self::StreamSubscription)
+                && is_mutating_method(method))
     }
     /// Whether this kind reads a page rather than an observed API or subscription.
     pub fn is_document(self) -> bool {

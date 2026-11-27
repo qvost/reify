@@ -7,7 +7,6 @@ use crate::{
     process::ChromiumProcess,
     ssr::SsrProbe,
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::Utc;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use reify_core::{
@@ -325,23 +324,9 @@ impl ProbeEngine {
         })
     }
 }
+#[cfg(test)]
 fn decode_body(response: &Value) -> Option<Value> {
-    let body = response["body"].as_str()?;
-    if body.len() > MAX_BODY * 4 / 3 + 4 {
-        return None;
-    }
-    if response["base64Encoded"].as_bool().unwrap_or(false) {
-        let bytes = STANDARD.decode(body).ok()?;
-        if bytes.len() > MAX_BODY {
-            return None;
-        }
-        serde_json::from_slice(&bytes).ok()
-    } else {
-        if body.len() > MAX_BODY {
-            return None;
-        }
-        serde_json::from_str(body).ok()
-    }
+    crate::protocol::decode_response(response, &HashMap::new()).ok()
 }
 #[derive(Default)]
 struct Capture {
@@ -419,7 +404,7 @@ impl Capture {
                 } => break,
                 Some((sequence, frame, response)) = bodies.next(), if !bodies.is_empty() => {
                     let mut frame: CapturedFrame = frame;
-                    if let Ok(response) = response { frame.response_body = decode_body(&response); }
+                    if let Ok(response) = response { frame.response_body = crate::protocol::decode_response(&response, &frame.response_headers).ok(); }
                     // Bodies can be unavailable after eviction or for 204 responses;
                     // retain the completed request and response metadata in that case.
                     self.completed.push((sequence, frame));
@@ -529,38 +514,26 @@ impl Capture {
                 let request_headers =
                     metadata::headers(r.get_mut("headers").ok_or_else(metadata::invalid)?)?;
                 let had_body = r.get("postData").is_some()
+                    || r.get("postDataEntries").is_some()
                     || r.get("hasPostData").and_then(Value::as_bool) == Some(true);
-                let post = match r.get_mut("postData").map(Value::take) {
-                    Some(Value::String(post)) if post.len() <= MAX_BODY => Some(post),
-                    _ => None,
-                };
-                let request_body = post
-                    .as_deref()
-                    .and_then(|post| {
-                        match reify_core::domain::BodyEncoding::from_headers(&request_headers) {
-                            Some(reify_core::domain::BodyEncoding::FormUrlEncoded) => {
-                                reify_core::domain::decode_form(post).ok()
+                let request_body =
+                    if reify_core::domain::BodyEncoding::from_headers(&request_headers)
+                        == Some(reify_core::domain::BodyEncoding::Graphql)
+                        && !r.contains_key("postDataEntries")
+                    {
+                        match r.get_mut("postData").map(Value::take) {
+                            Some(Value::String(post)) if post.len() <= MAX_BODY => {
+                                let mut body = serde_json::Map::new();
+                                body.insert("query".into(), Value::String(post));
+                                Some(Value::Object(body))
                             }
-                            Some(reify_core::domain::BodyEncoding::Json) => {
-                                serde_json::from_str(post).ok()
-                            }
-                            None => None,
+                            _ => None,
                         }
-                    })
-                    .or_else(|| {
-                        let graphql = request_headers
-                            .get("content-type")
-                            .is_some_and(|mime| mime.starts_with("application/graphql"));
-                        if graphql {
-                            post.map(|post| {
-                                let mut object = serde_json::Map::new();
-                                object.insert("query".into(), Value::String(post));
-                                Value::Object(object)
-                            })
-                        } else {
-                            None
-                        }
-                    });
+                    } else {
+                        crate::protocol::decode_request_fields(r, &request_headers)
+                            .ok()
+                            .flatten()
+                    };
                 let method = match r.get_mut("method").map(Value::take) {
                     Some(Value::String(method)) => method,
                     _ => return Err(metadata::invalid()),
@@ -911,6 +884,36 @@ mod ssr_tests {
             .await;
         assert!(result.is_err());
     }
+    #[test]
+    fn grpc_web_cdp_entries_are_binary_and_other_initiators_are_retained() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let event = |method: &str, params| CdpEvent {
+            method: method.into(),
+            params,
+            session_id: Some("page".into()),
+        };
+        let target = Url::parse("https://example.com").unwrap();
+        let mut capture = Capture::default();
+        let payload = [0, 0, 0, 0, 4, 18, 2, 255, 128];
+        capture.event(&mut event("Network.requestWillBeSent",json!({"requestId":"rpc","type":"Other","request":{"url":"https://example.com/Service/Call","method":"POST","headers":{"Content-Type":"application/grpc-web"},"postDataEntries":[{"bytes":STANDARD.encode(payload)}]}})),&target).unwrap();
+        capture.event(&mut event("Network.responseReceived",json!({"requestId":"rpc","response":{"status":200,"headers":{"Content-Type":"application/grpc-web"},"mimeType":"application/grpc-web"}})),&target).unwrap();
+        let (_, frame) = capture
+            .event(
+                &mut event(
+                    "Network.loadingFinished",
+                    json!({"requestId":"rpc","encodedDataLength":20}),
+                ),
+                &target,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            frame.request_body,
+            Some(json!({"fields":[{"number":2,"wireType":2,"value":"/4A="}]}))
+        );
+        assert_eq!(frame.resource_type, ResourceType::Other);
+    }
+
     #[test]
     fn captures_typed_form_mutations_with_html_responses() {
         let event = |method: &str, params| CdpEvent {

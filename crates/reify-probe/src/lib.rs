@@ -20,6 +20,8 @@ pub mod filter;
 mod metadata;
 mod mutation;
 pub mod process;
+/// Browser body decoding for JSON, forms, GraphQL and gRPC-Web.
+pub mod protocol;
 pub mod ssr;
 mod websocket;
 pub use engine::{ProbeEngine, ProbeOutput};

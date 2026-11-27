@@ -14,6 +14,7 @@
 #![warn(missing_docs)]
 mod admission;
 mod exports;
+mod graphql;
 pub mod handler;
 pub mod healing;
 mod mount_token;

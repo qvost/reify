@@ -13,10 +13,43 @@ pub enum BodyEncoding {
     Json,
     /// HTML form fields, retaining repeated keys as arrays of strings.
     FormUrlEncoded,
+    /// Binary gRPC-Web protobuf messages.
+    GrpcWeb,
+    /// Base64 gRPC-Web protobuf messages.
+    GrpcWebText,
+    /// Binary gRPC-Web JSON messages.
+    GrpcWebJson,
+    /// Base64 gRPC-Web JSON messages.
+    GrpcWebTextJson,
+    /// A raw GraphQL operation document.
+    Graphql,
 }
 impl BodyEncoding {
     pub(crate) fn is_json(&self) -> bool {
         *self == Self::Json
+    }
+    /// gRPC-Web framing configuration, if this is an RPC encoding.
+    pub fn grpc_web(self) -> Option<super::grpc_web::Format> {
+        use super::grpc_web::Format;
+        match self {
+            Self::GrpcWeb => Some(Format {
+                text: false,
+                json: false,
+            }),
+            Self::GrpcWebText => Some(Format {
+                text: true,
+                json: false,
+            }),
+            Self::GrpcWebJson => Some(Format {
+                text: false,
+                json: true,
+            }),
+            Self::GrpcWebTextJson => Some(Format {
+                text: true,
+                json: true,
+            }),
+            _ => None,
+        }
     }
     /// Identify observed encodings. Unknown content types are not replayable.
     pub fn from_headers(headers: &HashMap<String, String>) -> Option<Self> {
@@ -24,6 +57,14 @@ impl BodyEncoding {
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
             .map(|(_, v)| v.split(';').next().unwrap_or("").trim());
+        if let Some(format) = mime.and_then(super::grpc_web::Format::from_mime) {
+            return Some(match (format.text, format.json) {
+                (false, false) => Self::GrpcWeb,
+                (true, false) => Self::GrpcWebText,
+                (false, true) => Self::GrpcWebJson,
+                (true, true) => Self::GrpcWebTextJson,
+            });
+        }
         match mime {
             None => Some(Self::Json),
             Some(v)
@@ -38,6 +79,7 @@ impl BodyEncoding {
             Some(v) if v.eq_ignore_ascii_case("application/x-www-form-urlencoded") => {
                 Some(Self::FormUrlEncoded)
             }
+            Some(v) if v.eq_ignore_ascii_case("application/graphql") => Some(Self::Graphql),
             _ => None,
         }
     }

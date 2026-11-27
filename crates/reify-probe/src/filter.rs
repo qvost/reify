@@ -60,6 +60,9 @@ pub fn is_api(frame: &CapturedFrame, mime: &str) -> bool {
     {
         return true;
     }
+    if reify_core::domain::grpc_web::Format::from_mime(mime).is_some() {
+        return true;
+    }
     if matches!(frame.resource_type, ResourceType::Xhr | ResourceType::Fetch) {
         return true;
     }

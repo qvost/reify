@@ -187,10 +187,42 @@ pub fn render_request_json(tool_json: &str, arguments_json: &str) -> Result<Stri
             reify_core::domain::BodyEncoding::Json => {
                 (Some(encode(&value)?), Some("application/json"))
             }
+            reify_core::domain::BodyEncoding::Graphql => (
+                Some(
+                    value
+                        .get("query")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| {
+                            ReifyError::SchemaValidationError("missing GraphQL document".into())
+                        })?
+                        .to_owned(),
+                ),
+                Some("application/graphql"),
+            ),
+            encoding if encoding.grpc_web().is_some() => {
+                let format = encoding.grpc_web().ok_or_else(|| {
+                    ReifyError::ProtocolViolation("missing gRPC-Web format".into())
+                })?;
+                if !format.text {
+                    return Err(ReifyError::ProtocolViolation("UTF-8 binding renderer cannot represent binary gRPC-Web; use the MCP server or gRPC-Web text encoding".into()));
+                }
+                let bytes = format.encode_request(&value)?;
+                (
+                    Some(String::from_utf8(bytes).map_err(|_| {
+                        ReifyError::ProtocolViolation("gRPC-Web text must be UTF-8".into())
+                    })?),
+                    Some(format.content_type()),
+                )
+            }
             reify_core::domain::BodyEncoding::FormUrlEncoded => (
                 Some(reify_core::domain::encode_form(&value)?),
                 Some("application/x-www-form-urlencoded"),
             ),
+            _ => {
+                return Err(ReifyError::ProtocolViolation(
+                    "unsupported binding request encoding".into(),
+                ));
+            }
         },
         None => (None, None),
     };

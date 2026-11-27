@@ -192,3 +192,47 @@ fn auth_induction_marks_requirements_without_replaying_credentials() -> TestResu
     );
     Ok(())
 }
+
+#[test]
+fn utf8_renderer_supports_grpc_web_text_and_rejects_binary_instead_of_corrupting_bytes()
+-> TestResult {
+    use reify_core::domain::{BodyEncoding, ResourceType};
+    let mut frames: Vec<CapturedFrame> = serde_json::from_str(CAPTURES)?;
+    let mut frame = frames.remove(0);
+    frame.url = "http://127.0.0.1:1/Service/Call".parse()?;
+    frame.method = "POST".into();
+    frame.resource_type = ResourceType::Fetch;
+    frame.request_body =
+        Some(json!({"fields":[{"number":1,"wireType":0,"value":"18446744073709551615"}]}));
+    frame.response_body = Some(json!({"messages":[],"trailers":{"grpc-status":"0"}}));
+    for encoding in [BodyEncoding::GrpcWebText, BodyEncoding::GrpcWeb] {
+        let format = encoding.grpc_web().ok_or("missing format")?;
+        frame
+            .request_headers
+            .insert("content-type".into(), format.content_type().into());
+        let target = Target::new("http://127.0.0.1:1", None)?;
+        let tool = reify_synth::SynthEngine::new()
+            .synthesize(
+                &target,
+                std::slice::from_ref(&frame),
+                &AuthContext::default(),
+            )?
+            .tools
+            .remove(0);
+        let args =
+            json!({"body":{"fields":[{"number":1,"wireType":0,"value":"18446744073709551615"}]}});
+        let rendered = api::render_request_json(&serde_json::to_string(&tool)?, &args.to_string());
+        if format.text {
+            let rendered: Value = serde_json::from_str(&rendered?)?;
+            assert_eq!(rendered["content_type"], format.content_type());
+            assert_eq!(
+                format
+                    .decode_request(rendered["body"].as_str().ok_or("missing body")?.as_bytes())?,
+                args["body"]
+            );
+        } else {
+            assert!(rendered.is_err());
+        }
+    }
+    Ok(())
+}

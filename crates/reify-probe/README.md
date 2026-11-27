@@ -269,3 +269,29 @@ into `SynthEngine::synthesize_with_documents`. Dedicated tools such as
 `read_research_page` and `read_blog_deep_page` preserve each exact fetched URL
 and support the document reader's optional section filter. Existing synthesis
 entry points retain their behavior when no discovery results are supplied.
+
+## gRPC-Web and GraphQL capture
+
+`protocol::{decode_request, decode_response}` share the bounded core gRPC-Web
+codec with the executor. Binary `postDataEntries` take precedence over the
+browser's potentially lossy UTF-8 `postData`. Both `application/grpc-web` and
+`application/grpc-web-text` support the implicit protobuf format, explicit
+`+proto`, and `+json`. CDP base64 and gRPC-Web text base64 are separate layers.
+Independently padded text flushes are accepted. Compressed messages, invalid
+lengths, missing/ambiguous status, and trailers followed by data are rejected.
+Browser bodies remain limited to 1 MiB; unavailable request bytes never become
+replayable mutation inputs.
+
+GraphQL JSON envelopes, raw `application/graphql` documents, GET parameters, and
+captured introspection responses are retained for typed synthesis. Finite
+GraphQL SSE responses decode `next`/`complete` events. For negotiated
+`graphql-transport-ws`, capture requires the connection acknowledgement, tracks
+at most 16 active operation IDs, correlates each `next` with its own operation,
+and discards connection-init payloads. It does not retain acknowledgement,
+heartbeat, completion, or unknown-operation frames as application responses.
+Legacy `graphql-ws` is not interpreted as this newer protocol.
+
+```sh
+cargo test -p reify-probe --test protocols
+cargo test -p reify-probe graphql
+```

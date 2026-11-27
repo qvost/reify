@@ -88,6 +88,11 @@ pub fn parameterize_path(path: &str) -> (String, BTreeMap<String, Value>) {
     (segments.join("/"), params)
 }
 fn operation(frame: &CapturedFrame) -> String {
+    if frame.is_websocket()
+        && let Some(request) = crate::graphql::request(frame)
+    {
+        return serde_json::json!({"origin":frame.response_headers.get("x-reify-websocket-origin"),"subprotocol":frame.response_headers.get("sec-websocket-protocol"),"operationName":request.get("operationName"),"query":request.get("query")}).to_string();
+    }
     if frame.is_websocket() {
         return serde_json::json!({
             "origin": frame.response_headers.get("x-reify-websocket-origin"),

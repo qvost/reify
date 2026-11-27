@@ -78,6 +78,7 @@ struct ToolSseStream {
     chunks: crate::proxy::UpstreamChunks,
     collected: Vec<u8>,
     websocket_messages: Option<Vec<Value>>,
+    structured_output: bool,
     heal: bool,
     status: u16,
     chunk_index: usize,
@@ -102,7 +103,7 @@ impl ToolSseStream {
                             Ok(value) => value,
                             Err(_) => {
                                 return Some((
-                                    self.final_event(Some("Invalid WebSocket JSON message"))
+                                    self.final_event(Some("Invalid subscription JSON message"))
                                         .await,
                                     self,
                                 ));
@@ -132,7 +133,6 @@ impl ToolSseStream {
     }
     async fn final_event(&mut self, read_error: Option<&str>) -> Result<Event, ReifyError> {
         self.done = true;
-        let websocket = self.websocket_messages.is_some();
         let mut upstream = match read_error {
             Some(message) => crate::proxy::body_failure(self.status, message),
             None => match self.websocket_messages.take() {
@@ -157,7 +157,7 @@ impl ToolSseStream {
             .then(|| upstream.result.content.first())
             .flatten()
             .and_then(|content| match content {
-                ContentBlock::Json { json } if websocket => Some(json.clone()),
+                ContentBlock::Json { json } if self.structured_output => Some(json.clone()),
                 _ => None,
             });
         let mut result = upstream
@@ -619,8 +619,10 @@ pub(crate) async fn handle(
                             chunks: upstream.chunks,
                             collected: Vec::new(),
                             websocket_messages: (tool.execution_mode
-                                == ToolKind::WebSocketSubscription)
-                                .then(Vec::new),
+                                == ToolKind::WebSocketSubscription
+                                || crate::graphql::is_sse(tool))
+                            .then(Vec::new),
+                            structured_output: tool.definition.output_schema.is_some(),
                             heal: tool.execution_mode == ToolKind::WireRpc,
                             status: upstream.status,
                             chunk_index: 0,

@@ -35,6 +35,14 @@ pub fn compile(
     auth: &AuthContext,
     name: String,
 ) -> Result<CompiledTool, ReifyError> {
+    compile_with_graphql_schema(cluster, auth, name, None)
+}
+pub(crate) fn compile_with_graphql_schema(
+    cluster: &EndpointCluster<'_>,
+    auth: &AuthContext,
+    name: String,
+    graphql_schema: Option<&Value>,
+) -> Result<CompiledTool, ReifyError> {
     if cluster.frames.is_empty() {
         return Err(invalid("cannot compile an empty endpoint cluster"));
     }
@@ -102,6 +110,14 @@ pub fn compile(
     let mut required = BTreeSet::new();
     let mut used: BTreeSet<String> = cluster.path_parameters.keys().cloned().collect();
     used.insert("body".into());
+    if cluster
+        .frames
+        .first()
+        .is_some_and(|frame| crate::graphql::request(frame).is_some())
+    {
+        used.insert("variables".into());
+        used.insert("connection".into());
+    }
     for (key, values) in &cluster.path_parameters {
         properties.insert(key.clone(), schema::induce(values)?);
         required.insert(key.clone());
@@ -167,6 +183,15 @@ pub fn compile(
                 schema["prefixItems"] = json!(prefix);
             }
             schema
+        } else if let Some(format) = encoding.grpc_web() {
+            for body in &bodies {
+                format.encode_request(body)?;
+            }
+            if format.json {
+                schema::induce_refs(&bodies)?
+            } else {
+                protobuf_schema()
+            }
         } else {
             schema::induce_refs(&bodies)?
         };
@@ -192,12 +217,29 @@ pub fn compile(
     } else {
         ToolKind::WireRpc
     };
+    let grpc = encoding.grpc_web();
+    if grpc.is_some() && (cluster.method != "POST" || bodies.len() != cluster.frames.len()) {
+        return Err(invalid("gRPC-Web requires an observed POST message"));
+    }
     let definition = ToolDefinition {
         name,
-        output_schema: websocket.as_ref().map(|_| -> Result<Value, ReifyError> {
+        output_schema: if let Some(format) = grpc {
+            let messages: Vec<_> = cluster
+                .frames
+                .iter()
+                .filter_map(|frame| frame.response_body.as_ref())
+                .filter_map(|body| body.get("messages").and_then(Value::as_array))
+                .flatten()
+                .collect();
+            Some(
+                json!({"type":"object","properties":{"messages":{"type":"array","items":if format.json { schema::induce_refs(&messages)? } else { protobuf_schema() },"maxItems":256},"trailers":{"type":"object","properties":{"grpc-status":{"type":"string","pattern":"^(0|[1-9]|1[0-6])$"}},"required":["grpc-status"],"additionalProperties":{"type":"string"}}},"required":["messages","trailers"],"additionalProperties":false}),
+            )
+        } else {
+            websocket.as_ref().map(|_| -> Result<Value, ReifyError> {
             let messages: Vec<_> = cluster.frames.iter().filter_map(|frame| frame.response_body.as_ref()).collect();
             Ok(json!({"type":"object","properties":{"messages":{"type":"array","items":schema::induce_refs(&messages)?,"maxItems":WebSocketSpec::MAX_MESSAGES}},"required":["messages"],"additionalProperties":false}))
-        }).transpose()?,
+        }).transpose()?
+        },
         description: {
             let mut description = prune::description(cluster);
             if execution_mode.is_mutating(&cluster.method) {
@@ -212,6 +254,9 @@ pub fn compile(
             }
             if stream {
                 description.push_str(" Subscribes to the observed Server-Sent Events stream and emits bounded MCP stream notifications.");
+            }
+            if grpc.is_some() {
+                description.push_str(" Uses bounded gRPC-Web framing with explicit typed messages. Protobuf fields retain numeric tags and wire types; decimal strings preserve 64-bit integers and base64 preserves opaque bytes. Finite server streams are returned as messages plus validated trailers.");
             }
             if websocket.is_some() {
                 description.push_str(" Opens the observed JSON WebSocket subscription. Sends the explicit body array in order, then emits bounded MCP message notifications. Does not coordinate acknowledgement-dependent protocols; requires SSE Accept for incremental delivery.");
@@ -235,14 +280,19 @@ pub fn compile(
                 if stream {
                     tags.push("sse".into());
                 }
-                if websocket.is_some() { tags.push("websocket".into()); }
+                if websocket.is_some() {
+                    tags.push("websocket".into());
+                }
+                if grpc.is_some() {
+                    tags.push("grpc_web".into());
+                }
                 tags
             },
             source_endpoint: Some(format!("{}{}", cluster.origin, cluster.path_template)),
         }),
     };
     definition.validate()?;
-    Ok(CompiledTool {
+    let mut tool = CompiledTool {
         is_mutation: execution_mode.is_mutating(&cluster.method),
         execution_mode,
         definition,
@@ -257,7 +307,17 @@ pub fn compile(
             body_template,
             required_auth_keys: auth_keys(auth),
         },
-    })
+    };
+    crate::graphql::enrich(&mut tool, cluster, graphql_schema)?;
+    Ok(tool)
+}
+fn protobuf_schema() -> Value {
+    let variants: Vec<_> = [0,1,2,5].into_iter().map(|wire| {
+        let value = if wire == 2 { json!({"type":"string","contentEncoding":"base64","pattern":"^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$","maxLength":4*1024*1024}) }
+            else { json!({"type":"string","pattern":"^(0|[1-9][0-9]{0,19})$","maxLength":20}) };
+        json!({"type":"object","properties":{"number":{"type":"integer","minimum":1,"maximum":536870911},"wireType":{"const":wire},"value":value},"required":["number","wireType","value"],"additionalProperties":false})
+    }).collect();
+    json!({"type":"object","properties":{"fields":{"type":"array","items":{"oneOf":variants},"maxItems":4096}},"required":["fields"],"additionalProperties":false})
 }
 /// Rendered request data, with no network operation or credential material attached.
 #[derive(Debug, PartialEq)]

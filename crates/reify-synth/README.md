@@ -212,3 +212,46 @@ the pipeline's validators and exposes its `PreparedWorkflow`; single-request
 `render` rejects workflow plans. Composition rejects unknown tools, subscriptions,
 nesting, cycles, overlapping bindings, and dynamic destination authorities.
 See [WORKFLOWS.md](../../WORKFLOWS.md) for the complete authoring and runtime contract.
+
+## Typed gRPC-Web and GraphQL operations
+
+Observed gRPC-Web requests compile to POST tools with a required `body`.
+JSON framing uses the observed JSON schema. Protobuf framing exposes a lossless
+wire representation instead of guessing names, signedness, nested-message
+boundaries, or scalar semantics without a `.proto` descriptor:
+
+```json
+{"body":{"fields":[
+  {"number":1,"wireType":0,"value":"18446744073709551615"},
+  {"number":2,"wireType":2,"value":"aGVsbG8="}
+]}}
+```
+
+The fields array preserves occurrence order, including repeated/interleaved
+fields. Wire types 0, 1, and 5 use decimal strings for unsigned varint/fixed
+values; wire type 2 uses base64 bytes. The input schema constrains field numbers,
+wire variants, and value encodings. Runtime validation also checks exact integer
+ranges. Outputs have typed `messages` and `trailers`, including `grpc-status`.
+Compression and legacy protobuf groups are unsupported and fail explicitly.
+
+GraphQL documents are parsed, and `operationName` selects exactly one operation.
+The tool exposes `variables`, with builtin scalar types, nested list/nullability
+rules, required variables, and operation defaults. Captured variable values are
+never replayed. HTTP calls use a fixed JSON POST envelope; GraphQL GET query
+parameters are converted to that envelope. Persisted-query-only requests and
+batched GraphQL requests retain the existing generic JSON behavior.
+
+Observed same-origin `data.__schema` introspection creates at most 128 root-field
+candidates, ranked by the existing task relevance/top-five policy. Input objects
+(including recursive inputs), enums, and output selections use introspection
+types. Generated selections have depth and field-count bounds; queries that need
+a different selection require a new capture. Subscription roots are generated
+only when SSE or `graphql-transport-ws` has also been observed at that endpoint. Existing subscription
+documents use SSE or their observed `graphql-transport-ws` connection. GraphQL
+WebSocket tools additionally require an explicit `connection` object for their
+`connection_init` payload; use `{}` for handshake-header authentication. No
+captured connection tokens or variable defaults are inserted.
+
+```sh
+cargo test -p reify-synth --test protocols
+```

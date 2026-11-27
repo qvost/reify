@@ -374,3 +374,36 @@ proxy under one deadline, bypass cached representations, and return one final
 result. Failure reports identify completed steps and possible side effects;
 HTTP writes cannot be rolled back. See [the workflow contract](../../WORKFLOWS.md)
 for JSONPath bindings, failure semantics, ownership bounds, and runnable examples.
+
+## gRPC-Web and GraphQL execution
+
+The proxy serializes gRPC-Web binary/text protobuf or JSON messages and sends
+protocol content/accept headers plus `x-grpc-web: 1`. It bounds the complete
+response to 4 MiB and 256 messages, verifies actual response encoding and terminal
+status, and returns structured `messages`/`trailers`. Nonzero `grpc-status` marks
+the MCP call as an error even with HTTP 200. Malformed, compressed, truncated, or
+unrecognized responses fail explicitly. Finite server streams are buffered until
+trailers validate; client/bidirectional RPC streaming is not supported. Requests
+remain conservative POST mutations and bypass response caching/retries.
+
+GraphQL operation text is fixed at synthesis time; only schema-validated variables
+and explicit connection inputs are rendered. Observed introspection can generate
+typed root operations without invoking them during discovery. GraphQL SSE
+subscriptions request `text/event-stream`, decode split UTF-8/multiline events,
+require `complete`, and produce bounded MCP JSON message notifications.
+`graphql-transport-ws` waits for `connection_ack` before sending `subscribe`,
+responds to protocol pings, accepts only the requested operation ID, and terminates
+on `complete`. Connection closure before protocol completion, protocol errors,
+and deadlines fail the call. Both subscription transports share the existing
+credential checks, cancellation ownership, response limits, and no-cache policy.
+The generic WebSocket path remains available for other negotiated protocols.
+
+```sh
+cargo test -p reify-server --test protocols
+```
+
+GraphQL SSE uses distinct connections per operation. Reservation-based multiplexed
+SSE and the legacy `graphql-ws` acknowledgement protocol are outside this adapter.
+The UTF-8-only binding request renderer can render gRPC-Web text; it explicitly
+rejects binary gRPC-Web rather than altering its bytes. Binary execution is
+available through the gateway and the shared byte-oriented codec.

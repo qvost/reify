@@ -69,8 +69,10 @@ impl SynthEngine {
             &target.url
         };
         let scope = Target::from_url(page_url.clone(), target.goal.clone())?;
+        let discovered = crate::graphql::discover(frames, &scope.url)?;
         let scoped: Vec<_> = frames
             .iter()
+            .chain(discovered.iter())
             .filter(|f| {
                 if f.is_ssr_projection() {
                     return false;
@@ -83,7 +85,8 @@ impl SynthEngine {
                         && candidate
                             .strip_suffix(host)
                             .is_some_and(|s| s.ends_with('.'))))
-                    && (f.is_json_response()
+                    && (f.is_websocket()
+                        || f.is_json_response()
                         || f.is_graphql()
                         || f.response_headers
                             .get("x-reify-stream")
@@ -106,7 +109,16 @@ impl SynthEngine {
                 name = format!("{base}_{suffix}");
                 suffix += 1;
             }
-            tools.push(compiler::compile(cluster, auth, name)?);
+            let graphql_schema = cluster
+                .frames
+                .first()
+                .and_then(|frame| crate::graphql::schema_for(frames, frame));
+            tools.push(compiler::compile_with_graphql_schema(
+                cluster,
+                auth,
+                name,
+                graphql_schema,
+            )?);
         }
         if tools.is_empty() {
             tools = synthesize_document_tools(page_url).into();

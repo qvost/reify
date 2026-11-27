@@ -7,7 +7,7 @@ use reify_core::{
     domain::{CapturedFrame, ResourceType, WebSocketSpec},
 };
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use url::Url;
 use uuid::Uuid;
 
@@ -25,6 +25,8 @@ struct Connection {
     sent_bytes: usize,
     received: usize,
     received_bytes: usize,
+    graphql_operations: BTreeMap<String, Value>,
+    graphql_ack: bool,
 }
 impl Capture {
     pub(crate) fn event(
@@ -94,6 +96,8 @@ impl Capture {
                         sent_bytes: 0,
                         received: 0,
                         received_bytes: 0,
+                        graphql_operations: BTreeMap::new(),
+                        graphql_ack: false,
                     },
                 );
             }
@@ -200,6 +204,97 @@ impl Capture {
                     self.connections.remove(&id);
                     return Ok(());
                 };
+                if connection
+                    .frame
+                    .response_headers
+                    .get("sec-websocket-protocol")
+                    .map(String::as_str)
+                    == Some("graphql-transport-ws")
+                {
+                    if text
+                        .len()
+                        .saturating_add(connection.received_bytes)
+                        .saturating_add(connection.sent_bytes)
+                        > WebSocketSpec::MAX_RESPONSE_BYTES
+                    {
+                        self.connections.remove(&id);
+                        return Ok(());
+                    }
+                    let sent = event.method == "Network.webSocketFrameSent";
+                    if sent {
+                        connection.sent_bytes += text.len();
+                    } else {
+                        connection.received_bytes += text.len();
+                    }
+                    match (sent, payload["type"].as_str()) {
+                        (true, Some("connection_init" | "ping" | "pong"))
+                        | (false, Some("ping" | "pong")) => return Ok(()),
+                        (false, Some("connection_ack")) => {
+                            connection.graphql_ack = true;
+                            return Ok(());
+                        }
+                        (true, Some("subscribe")) if connection.graphql_ack => {
+                            if connection.graphql_operations.len() >= 16 {
+                                self.connections.remove(&id);
+                                return Ok(());
+                            }
+                            if let (Some(key), Some(body)) = (
+                                payload["id"]
+                                    .as_str()
+                                    .filter(|key| !key.is_empty() && key.len() <= 128),
+                                payload
+                                    .get("payload")
+                                    .filter(|body| body.get("query").is_some_and(Value::is_string)),
+                            ) && connection
+                                .graphql_operations
+                                .insert(key.into(), body.clone())
+                                .is_some()
+                            {
+                                self.connections.remove(&id);
+                            }
+                            return Ok(());
+                        }
+                        (_, Some("complete" | "error")) => {
+                            if let Some(key) = payload["id"].as_str() {
+                                connection.graphql_operations.remove(key);
+                            }
+                            return Ok(());
+                        }
+                        (false, Some("next")) if connection.graphql_ack => {
+                            let Some(body) = payload["id"]
+                                .as_str()
+                                .and_then(|key| connection.graphql_operations.get(key))
+                            else {
+                                return Ok(());
+                            };
+                            let Some(result) = payload.get("payload").filter(|v| v.is_object())
+                            else {
+                                return Ok(());
+                            };
+                            if completed.len() >= MAX_FRAMES
+                                || *next >= MAX_FRAMES as u64
+                                || connection.received >= WebSocketSpec::MAX_MESSAGES
+                            {
+                                return Ok(());
+                            }
+                            let mut frame = connection.frame.clone();
+                            frame.id = Uuid::new_v4();
+                            frame.timestamp = Utc::now();
+                            frame.request_body = Some(
+                                serde_json::json!([{"type":"connection_init"},{"id":"reify","type":"subscribe","payload":body}]),
+                            );
+                            frame.response_body = Some(result.clone());
+                            completed.push((*next, frame));
+                            *next += 1;
+                            connection.received += 1;
+                            return Ok(());
+                        }
+                        _ => {
+                            self.connections.remove(&id);
+                            return Ok(());
+                        }
+                    }
+                }
                 if event.method == "Network.webSocketFrameSent" {
                     if connection.sent.len() >= WebSocketSpec::MAX_INITIAL_MESSAGES
                         || connection.sent_bytes.saturating_add(text.len())
@@ -294,6 +389,91 @@ mod tests {
                 json!({"requestId":id,"response":{"opcode":opcode,"payloadData":text}}),
             );
         }
+    }
+
+    #[test]
+    fn graphql_capture_correlates_operations_and_discards_connection_secrets() {
+        let mut fixture = Fixture::new();
+        fixture.event(
+            "webSocketCreated",
+            json!({"requestId":"g","url":"wss://example.com/graphql"}),
+        );
+        fixture.event(
+            "webSocketWillSendHandshakeRequest",
+            json!({"requestId":"g","request":{"headers":{"Origin":"https://example.com"}}}),
+        );
+        fixture.event("webSocketHandshakeResponseReceived",json!({"requestId":"g","response":{"status":101,"headers":{"Sec-WebSocket-Protocol":"graphql-transport-ws"}}}));
+        fixture.message(
+            "g",
+            true,
+            1,
+            r#"{"type":"connection_init","payload":{"token":"never-retain-this-secret"}}"#,
+        );
+        fixture.message("g", false, 1, r#"{"type":"connection_ack"}"#);
+        for (id, op) in [("a", "First"), ("b", "Second")] {
+            fixture.message("g",true,1,&json!({"id":id,"type":"subscribe","payload":{"query":format!("subscription {op}($id:ID!) {{ bookChanged(id:$id) {{ id }} }}"),"operationName":op,"variables":{"id":id}}}).to_string());
+        }
+        fixture.message(
+            "g",
+            false,
+            1,
+            r#"{"id":"unknown","type":"next","payload":{"data":{"bad":true}}}"#,
+        );
+        fixture.message(
+            "g",
+            false,
+            1,
+            r#"{"id":"b","type":"next","payload":{"data":{"bookChanged":{"id":"second"}}}}"#,
+        );
+        fixture.message(
+            "g",
+            false,
+            1,
+            r#"{"id":"a","type":"next","payload":{"data":{"bookChanged":{"id":"first"}}}}"#,
+        );
+        fixture.message("g", false, 1, r#"{"id":"b","type":"complete"}"#);
+        fixture.message(
+            "g",
+            false,
+            1,
+            r#"{"id":"b","type":"next","payload":{"data":{"bookChanged":{"id":"late"}}}}"#,
+        );
+        assert_eq!(fixture.completed.len(), 2);
+        assert_eq!(
+            fixture.completed[0].1.request_body.as_ref().unwrap()[1]["payload"]["operationName"],
+            "Second"
+        );
+        assert_eq!(
+            fixture.completed[1].1.request_body.as_ref().unwrap()[1]["payload"]["operationName"],
+            "First"
+        );
+        let frames: Vec<_> = fixture
+            .completed
+            .into_iter()
+            .map(|(_, frame)| frame)
+            .collect();
+        assert!(
+            !serde_json::to_string(&frames)
+                .unwrap()
+                .contains("never-retain-this-secret")
+        );
+        let tools = reify_synth::SynthEngine::new()
+            .synthesize(
+                &reify_core::domain::Target::new("https://example.com", None).unwrap(),
+                &frames,
+                &Default::default(),
+            )
+            .unwrap()
+            .tools;
+        assert_eq!(tools.len(), 2);
+        assert!(tools.iter().all(|tool| {
+            tool.definition
+                .metadata
+                .as_ref()
+                .unwrap()
+                .tags
+                .contains(&"graphql_subscription".into())
+        }));
     }
 
     #[test]

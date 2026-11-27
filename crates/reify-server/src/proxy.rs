@@ -11,7 +11,7 @@ use crate::{
 };
 use bytes::Bytes;
 use chrono::Utc;
-use futures_util::{Stream, stream};
+use futures_util::{Stream, StreamExt, stream};
 use http::Method;
 use reify_core::{
     ReifyError,
@@ -171,6 +171,22 @@ impl UpstreamProxy {
         headers: &http::HeaderMap,
         policy: RequestPolicy,
     ) -> Result<ProxyResponse, ReifyError> {
+        if crate::graphql::is_sse(tool) {
+            let mut upstream = self
+                .execute_prepared_streaming(tool, prepared, arguments, auth, headers)
+                .await?;
+            let mut messages = Vec::new();
+            while let Some(chunk) = upstream.chunks.next().await {
+                match chunk {
+                    Ok(chunk) => messages.push(serde_json::from_slice(&chunk)?),
+                    Err(message) => return Ok(body_failure(upstream.status, message)),
+                }
+            }
+            let mut result = websocket_result(messages);
+            result.status = upstream.status;
+            result.result.is_error = !(200..300).contains(&upstream.status);
+            return Ok(result);
+        }
         if tool.execution_mode == ToolKind::WebSocketSubscription {
             use futures_util::StreamExt;
             let mut upstream = self
@@ -185,6 +201,18 @@ impl UpstreamProxy {
             }
             return Ok(websocket_result(messages));
         }
+        self.execute_http_prepared(tool, prepared, arguments, auth, headers, policy)
+            .await
+    }
+    async fn execute_http_prepared(
+        &self,
+        tool: &CompiledTool,
+        prepared: &reify_synth::compiler::PreparedTool,
+        arguments: &Value,
+        auth: &AuthContext,
+        headers: &http::HeaderMap,
+        policy: RequestPolicy,
+    ) -> Result<ProxyResponse, ReifyError> {
         let request = self
             .prepare_request(tool, prepared, arguments, auth, headers)
             .await?;
@@ -270,6 +298,15 @@ impl UpstreamProxy {
         } else {
             body_result(status, bytes.to_vec())
         };
+        if tool.execution.body_encoding.grpc_web().is_some()
+            && let Some(ContentBlock::Json { json }) = result.result.content.first()
+            && json
+                .pointer("/trailers/grpc-status")
+                .and_then(Value::as_str)
+                != Some("0")
+        {
+            result.result.is_error = true;
+        }
         result.cache_status = cache_status;
         result.result.cache_hint = cache_hint;
         Ok(result)
@@ -284,6 +321,33 @@ impl UpstreamProxy {
         auth: &AuthContext,
         headers: &http::HeaderMap,
     ) -> Result<StreamingProxyResponse, ReifyError> {
+        if tool.execution.body_encoding.grpc_web().is_some() {
+            let result = self
+                .execute_http_prepared(
+                    tool,
+                    prepared,
+                    arguments,
+                    auth,
+                    headers,
+                    RequestPolicy::Ordinary,
+                )
+                .await?;
+            let chunk = if result.result.is_error {
+                Err("gRPC-Web invocation failed")
+            } else {
+                Ok(Bytes::from(serde_json::to_vec(
+                    &result.result.content.first().and_then(|block| match block {
+                        ContentBlock::Json { json } => Some(json),
+                        _ => None,
+                    }),
+                )?))
+            };
+            return Ok(StreamingProxyResponse {
+                status: result.status,
+                cache_status: result.cache_status,
+                chunks: Box::pin(stream::once(async move { chunk })),
+            });
+        }
         if tool.execution_mode == ToolKind::WebSocketSubscription {
             return self
                 .execute_websocket(tool, prepared, arguments, auth, headers)
@@ -341,6 +405,23 @@ impl UpstreamProxy {
             .execute(&self.client, request, early)
             .await?;
         let status = response.status().as_u16();
+        if crate::graphql::is_sse(tool)
+            && (!(200..300).contains(&status)
+                || !response
+                    .headers()
+                    .get(http::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .is_some_and(|mime| {
+                        mime.split(';').next().is_some_and(|mime| {
+                            mime.trim().eq_ignore_ascii_case("text/event-stream")
+                        })
+                    }))
+        {
+            completion.failure();
+            return Err(failure(
+                "GraphQL subscription requires a successful SSE response",
+            ));
+        }
         let policy = if status == 200 && key.is_some() {
             cache_policy(response.headers(), start.elapsed())
         } else {
@@ -429,7 +510,11 @@ impl UpstreamProxy {
         };
         Ok(StreamingProxyResponse {
             status,
-            chunks,
+            chunks: if crate::graphql::is_sse(tool) {
+                crate::graphql::decode(chunks)
+            } else {
+                chunks
+            },
             cache_status: CacheStatus::Miss,
         })
     }
@@ -553,6 +638,11 @@ impl UpstreamProxy {
         previous: Option<Arc<Entry>>,
         retry: bool,
     ) -> Result<Fetched, ReifyError> {
+        let grpc = request
+            .headers()
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(reify_core::domain::grpc_web::Format::from_mime);
         let conditional = previous
             .as_ref()
             .and_then(|entry| entry.headers.get(http::header::ETAG))
@@ -656,6 +746,38 @@ impl UpstreamProxy {
             bytes.extend_from_slice(&chunk);
         }
         completion.success();
+        let bytes = if let Some(expected) = grpc.filter(|_| (200..300).contains(&status)) {
+            let actual = headers
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(reify_core::domain::grpc_web::Format::from_mime);
+            let Some(actual) = actual.filter(|actual| actual.json == expected.json) else {
+                return Ok(Fetched::failed(
+                    status,
+                    "invalid gRPC-Web response content type",
+                ));
+            };
+            let mut statuses = headers.get_all("grpc-status").iter();
+            let header = statuses.next();
+            if statuses.next().is_some() {
+                return Ok(Fetched::failed(status, "ambiguous gRPC-Web status"));
+            }
+            let header_status = match header.map(|v| v.to_str()).transpose() {
+                Ok(v) => v,
+                Err(_) => return Ok(Fetched::failed(status, "invalid gRPC-Web status")),
+            };
+            match actual.decode_response(&bytes, header_status) {
+                Ok(value) => serde_json::to_vec(&value)?,
+                Err(_) => {
+                    return Ok(Fetched::failed(
+                        status,
+                        "invalid or unsupported gRPC-Web response",
+                    ));
+                }
+            }
+        } else {
+            bytes
+        };
         let bytes = Bytes::from(bytes);
         let policy = (status == 200 && key.is_some())
             .then(|| cache_policy(&headers, start.elapsed()))
@@ -740,12 +862,31 @@ impl UpstreamProxy {
         {
             request = match tool.execution.body_encoding {
                 reify_core::domain::BodyEncoding::Json => request.json(body.as_ref()),
+                encoding if encoding.grpc_web().is_some() => {
+                    let format = encoding
+                        .grpc_web()
+                        .ok_or_else(|| failure("missing gRPC-Web encoding"))?;
+                    request
+                        .header(http::header::CONTENT_TYPE, format.content_type())
+                        .header(http::header::ACCEPT, format.content_type())
+                        .header("x-grpc-web", "1")
+                        .body(format.encode_request(body.as_ref())?)
+                }
+                reify_core::domain::BodyEncoding::Graphql => request
+                    .header(http::header::CONTENT_TYPE, "application/graphql")
+                    .body(
+                        body.get("query")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| failure("missing GraphQL document"))?
+                            .to_owned(),
+                    ),
                 reify_core::domain::BodyEncoding::FormUrlEncoded => request
                     .header(
                         http::header::CONTENT_TYPE,
                         "application/x-www-form-urlencoded",
                     )
                     .body(reify_core::domain::encode_form(body.as_ref())?),
+                _ => return Err(failure("unsupported request encoding")),
             };
         }
         if let Some(expiry) = auth.expires_at {

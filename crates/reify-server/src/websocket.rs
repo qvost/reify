@@ -198,6 +198,25 @@ pub(crate) async fn upgrade(input: Upgrade) -> Result<UpstreamChunks, ReifyError
         ..Default::default()
     };
     let mut socket = WebSocketStream::from_raw_socket(upgraded, Role::Client, Some(config)).await;
+    let graphql = protocol.as_deref() == Some("graphql-transport-ws");
+    let (initial, graphql_pending) = if graphql {
+        if initial.len() != 2 {
+            return Err(failure(
+                "GraphQL WebSocket requires initialization and one operation",
+            ));
+        }
+        let init: Value = serde_json::from_str(&initial[0])?;
+        let subscribe: Value = serde_json::from_str(&initial[1])?;
+        if init["type"] != "connection_init"
+            || subscribe["type"] != "subscribe"
+            || subscribe["id"] != "reify"
+        {
+            return Err(failure("invalid GraphQL WebSocket sequence"));
+        }
+        (vec![initial[0].clone()], Some(initial[1].clone()))
+    } else {
+        (initial, None)
+    };
     for message in initial {
         if !matches!(
             tokio::time::timeout_at(deadline, socket.send(Message::Text(message))).await,
@@ -215,6 +234,8 @@ pub(crate) async fn upgrade(input: Upgrade) -> Result<UpstreamChunks, ReifyError
         count: 0,
         controls: 0,
         prepared,
+        graphql,
+        graphql_pending,
         _mutation: mutation,
         _permit: permit,
     };
@@ -249,6 +270,8 @@ struct Session {
     count: usize,
     controls: usize,
     prepared: PreparedTool,
+    graphql: bool,
+    graphql_pending: Option<String>,
     // Socket is destroyed before its cache fence and capacity reservation.
     _mutation: MutationGuard,
     _permit: OwnedSemaphorePermit,
@@ -264,13 +287,86 @@ impl Session {
             };
             match message {
                 Message::Text(text) => {
-                    if self.count >= WebSocketSpec::MAX_MESSAGES
+                    if (!self.graphql && self.count >= WebSocketSpec::MAX_MESSAGES)
                         || self.size.saturating_add(text.len()) > WebSocketSpec::MAX_RESPONSE_BYTES
                     {
                         return Err("WebSocket subscription message or byte limit exceeded");
                     }
                     let value: Value =
                         serde_json::from_str(&text).map_err(|_| "WebSocket message is not JSON")?;
+                    if self.graphql {
+                        self.controls += 1;
+                        self.size += text.len();
+                        if self.controls > 1024 {
+                            return Err("GraphQL control message limit exceeded");
+                        }
+                        match value["type"].as_str() {
+                            Some("connection_ack") => {
+                                let subscribe = self
+                                    .graphql_pending
+                                    .take()
+                                    .ok_or("duplicate GraphQL connection_ack")?;
+                                if !matches!(
+                                    tokio::time::timeout_at(
+                                        self.deadline,
+                                        self.socket.send(Message::Text(subscribe))
+                                    )
+                                    .await,
+                                    Ok(Ok(()))
+                                ) {
+                                    return Err("cannot send GraphQL subscription");
+                                }
+                                continue;
+                            }
+                            Some("ping") => {
+                                let mut pong = serde_json::json!({"type":"pong"});
+                                if let Some(payload) = value.get("payload") {
+                                    pong["payload"] = payload.clone();
+                                }
+                                if !matches!(
+                                    tokio::time::timeout_at(
+                                        self.deadline,
+                                        self.socket.send(Message::Text(pong.to_string()))
+                                    )
+                                    .await,
+                                    Ok(Ok(()))
+                                ) {
+                                    return Err("cannot acknowledge GraphQL ping");
+                                }
+                                continue;
+                            }
+                            Some("pong") => continue,
+                            Some("complete")
+                                if self.graphql_pending.is_none() && value["id"] == "reify" =>
+                            {
+                                let _ =
+                                    tokio::time::timeout_at(self.deadline, self.socket.close(None))
+                                        .await;
+                                return Ok(None);
+                            }
+                            Some("error") => return Err("GraphQL subscription operation failed"),
+                            Some("next")
+                                if self.graphql_pending.is_none() && value["id"] == "reify" =>
+                            {
+                                if self.count >= WebSocketSpec::MAX_MESSAGES {
+                                    return Err("GraphQL message limit exceeded");
+                                }
+                                let payload = value
+                                    .get("payload")
+                                    .filter(|v| v.is_object())
+                                    .ok_or("invalid GraphQL next payload")?;
+                                self.prepared
+                                    .validate_websocket_message(payload)
+                                    .map_err(|_| "GraphQL payload differs from output schema")?;
+                                self.count += 1;
+                                return Ok(Some(Bytes::from(
+                                    serde_json::to_vec(payload)
+                                        .map_err(|_| "cannot serialize GraphQL result")?,
+                                )));
+                            }
+                            _ => return Err("invalid GraphQL WebSocket protocol sequence"),
+                        }
+                    }
                     self.prepared
                         .validate_websocket_message(&value)
                         .map_err(|_| "WebSocket message differs from observed schema")?;
@@ -292,6 +388,9 @@ impl Session {
                     }
                 }
                 Message::Close(frame) => {
+                    if self.graphql {
+                        return Err("GraphQL WebSocket closed before complete");
+                    }
                     if frame.as_ref().is_some_and(|frame| {
                         !matches!(frame.code, CloseCode::Normal | CloseCode::Away)
                     }) {
