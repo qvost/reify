@@ -3,10 +3,13 @@
 Build/install the developer binary:
 
 ```sh
-cargo build --release -p reify-cli
-cargo install --path crates/reify-cli
+cargo build --locked --release -p reify-cli
+cargo install --locked --path crates/reify-cli
 reify --help
 ```
+
+The workspace pins Rust 1.99.1. See the [distribution guide](../../DISTRIBUTION.md)
+for release archives, checksums, the Homebrew template, and the scratch container.
 
 ## Public reproducible benchmark
 

@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  quality:
+    name: Workspace (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Test the workspace
+        run: cargo test --locked --workspace
+      - name: Deny all Clippy warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test distribution tooling
+        run: python scripts/test_dist.py
+
+  linux-release:
+    name: Linux static package and container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install musl and the pinned Rust toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools
+          rustup show active-toolchain
+          rustup target add x86_64-unknown-linux-musl
+      - name: Build the optimized static CLI
+        run: cargo build --locked --release -p reify-cli --target x86_64-unknown-linux-musl
+      - name: Package and test the extracted CLI
+        run: |
+          python scripts/dist.py package --target x86_64-unknown-linux-musl --output-dir dist
+          python scripts/dist.py smoke --target x86_64-unknown-linux-musl --output-dir dist
+      - name: Build the scratch container
+        run: docker build --tag reify:ci .
+      - name: Test the container as a read-only non-root gateway
+        run: python scripts/smoke_container.py --image reify:ci

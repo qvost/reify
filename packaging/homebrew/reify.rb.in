@@ -1,0 +1,48 @@
+# Rendered by scripts/dist.py from the verified release archive hashes.
+class Reify < Formula
+  desc "Compile website capabilities into typed MCP tools"
+  homepage "https://github.com/qvost/reify"
+  version "@VERSION@"
+  license any_of: ["MIT", "Apache-2.0"]
+
+  on_macos do
+    depends_on macos: :ventura
+    on_arm do
+      url "https://github.com/qvost/reify/releases/download/v@VERSION@/reify-@VERSION@-aarch64-apple-darwin.tar.gz"
+      sha256 "@SHA256_AARCH64_APPLE_DARWIN@"
+    end
+    on_intel do
+      url "https://github.com/qvost/reify/releases/download/v@VERSION@/reify-@VERSION@-x86_64-apple-darwin.tar.gz"
+      sha256 "@SHA256_X86_64_APPLE_DARWIN@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/qvost/reify/releases/download/v@VERSION@/reify-@VERSION@-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "@SHA256_AARCH64_UNKNOWN_LINUX_MUSL@"
+    end
+    on_intel do
+      url "https://github.com/qvost/reify/releases/download/v@VERSION@/reify-@VERSION@-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "@SHA256_X86_64_UNKNOWN_LINUX_MUSL@"
+    end
+  end
+
+  def install
+    bin.install "reify"
+    doc.install "release.json"
+  end
+
+  def caveats
+    <<~EOS
+      Live browser discovery requires a separately installed Chromium executable.
+      Set REIFY_CHROMIUM_PATH to its path. Embedded profiles need no browser.
+      Start the loopback gateway with: reify serve
+    EOS
+  end
+
+  test do
+    assert_match "reify #{version}", shell_output("#{bin}/reify --version")
+    assert_match "search_stories", shell_output("#{bin}/reify profiles")
+  end
+end

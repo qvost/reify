@@ -1,0 +1,214 @@
+# Reify distribution
+
+This document describes the CLI release contract. Python wheels and Node addons
+use the [native binding build process](bindings/README.md) and are not included
+in these CLI archives.
+
+## Release targets and runtime dependencies
+
+[`packaging/targets.json`](packaging/targets.json) defines the release matrix.
+The release workflow builds each target on a native runner and tests the
+extracted executable before accepting its archive:
+
+| Platform | Rust target | Archive | Runtime dependency |
+| --- | --- | --- | --- |
+| Linux x86-64 | `x86_64-unknown-linux-musl` | `.tar.gz` | Linux kernel, no dynamic loader or C library |
+| Linux ARM64 | `aarch64-unknown-linux-musl` | `.tar.gz` | Linux kernel, no dynamic loader or C library |
+| macOS Intel | `x86_64-apple-darwin` | `.tar.gz` | macOS 13 or later, system libraries |
+| macOS Apple silicon | `aarch64-apple-darwin` | `.tar.gz` | macOS 13 or later, system libraries |
+| Windows x86-64 | `x86_64-pc-windows-msvc` | `.zip` | Windows system DLLs, C runtime linked statically |
+
+Rust and native dependencies are linked into the executable. macOS does not
+provide a fully static system executable target. Windows still imports operating
+system DLLs. The packager checks architecture and rejects dynamic Linux
+dependencies, non-system macOS libraries, and dynamic Windows CRT imports.
+
+Live browser discovery and `reify bench` require a separately installed
+Chromium executable. Set `REIFY_CHROMIUM_PATH` or pass `--chromium` to select it.
+Embedded profile mounting requires no browser. API execution requires outbound
+network access and appropriate credentials. Public TLS roots are compiled into
+the Rust transport. The CLI has no custom enterprise CA configuration flag.
+
+Release archives are unsigned. macOS binaries are not Developer ID signed or
+notarized. Use your organization's normal review process or build from source
+when operating-system policy rejects an unsigned download.
+
+## Install a release archive
+
+Open the repository's [GitHub releases](https://github.com/qvost/reify/releases)
+and select a published version. These workflows define future assets. They do
+not imply that a tag, release, Homebrew tap, or container image has already been
+published.
+
+Each archive is named `reify-<version>-<target>.<extension>`. For version 0.1.0,
+the Linux x86-64 archive is `reify-0.1.0-x86_64-unknown-linux-musl.tar.gz`.
+Download your archive and `SHA256SUMS` from the same release. Inspect the expected
+filename and compare its SHA-256 before extraction:
+
+```sh
+# Linux. Compare the output with the matching line in SHA256SUMS.
+sha256sum reify-0.1.0-x86_64-unknown-linux-musl.tar.gz
+
+# macOS. Use your downloaded architecture's filename.
+shasum -a 256 reify-0.1.0-aarch64-apple-darwin.tar.gz
+```
+
+On Windows, use PowerShell:
+
+```powershell
+Get-FileHash .\reify-0.1.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+Expand-Archive .\reify-0.1.0-x86_64-pc-windows-msvc.zip -DestinationPath .\reify-download
+.\reify-download\reify-0.1.0-x86_64-pc-windows-msvc\reify.exe --version
+```
+
+On Linux or macOS, extract the matching archive and move the executable to a
+directory on your `PATH`:
+
+```sh
+tar -xzf reify-0.1.0-x86_64-unknown-linux-musl.tar.gz
+mkdir -p "$HOME/.local/bin"
+install -m 755 reify-0.1.0-x86_64-unknown-linux-musl/reify "$HOME/.local/bin/reify"
+"$HOME/.local/bin/reify" --version
+```
+
+Replace both filenames for another target. Every archive has one directory
+containing `reify` or `reify.exe`, `README.md`, both license files, and
+`release.json`. An adjacent `<archive-stem>.json` records the archive checksum.
+The embedded provenance records the binary checksum, source commit, dirty-tree
+indicator, lockfile checksum, Rust compiler, version, target, and linkage policy.
+Checksums detect corruption. They do not authenticate a compromised release.
+
+## Use the Homebrew template
+
+Release assembly fills [`packaging/homebrew/reify.rb.in`](packaging/homebrew/reify.rb.in)
+with the exact version and SHA-256 values from all four Unix archives. The
+rendered `reify.rb` is attached to the release and included in `SHA256SUMS`.
+Its formula selects the host operating system and CPU architecture.
+
+To publish a tap, review the generated formula and place it in that tap's
+`Formula/reify.rb`. The template contains no placeholder production hashes and
+does not name an existing tap. The formula requires a separate Chromium
+installation for live discovery. It checks `--version` and the embedded catalog
+with `brew test reify`.
+
+## Run the scratch container
+
+Build the image from the repository root:
+
+```sh
+docker build --tag reify:local .
+docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+	--tmpfs /tmp:rw,noexec,nosuid,size=16m \
+	-p 127.0.0.1:8080:8080 reify:local
+```
+
+The default command starts a gateway on container port 8080. Publish it to
+host loopback as shown. The scratch image contains the CLI and licenses, runs
+as UID/GID `65532:65532`, and has no shell, package manager, or Chromium.
+The image supports embedded and installed community profiles. Some discovery
+paths can read server-rendered documents, but browser discovery and `bench`
+cannot run in this image. Use a native installation with Chromium for those
+operations.
+
+Profile selection needs no writable volume. To install community profiles,
+prepare a host directory with an independently reviewed `trust.json`. Give UID
+65532 write access, mount the directory at `/profiles`, and run `pull` explicitly:
+
+```sh
+docker run --rm --mount type=bind,src=/absolute/profile-store,dst=/profiles \
+	reify:local pull api.example.com --registry https://registry.example.com/profiles/
+```
+
+The domain, registry, and trust file above are configuration examples. After a
+successful pull, mount the directory read-only into the gateway:
+
+```sh
+docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+	--tmpfs /tmp:rw,noexec,nosuid,size=16m \
+	--mount type=bind,src=/absolute/profile-store,dst=/profiles,readonly \
+	-p 127.0.0.1:8080:8080 reify:local
+```
+
+Restart the gateway after changing profiles or trust policy. Follow the
+[community profile contract](COMMUNITY_PROFILES.md) for key scope, expiry,
+rollback history, and credential handling. The Dockerfile builds the host
+architecture. BuildKit can also build `linux/amd64` and `linux/arm64` images
+with native workers or configured emulation. CI exercises Linux x86-64.
+
+## Verify a local package
+
+Python 3.11 or later and the repository's pinned Rust toolchain are required
+for distribution tooling. On Debian or Ubuntu, install `musl-tools`, then run:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build --locked --release -p reify-cli --target x86_64-unknown-linux-musl
+python scripts/dist.py package --target x86_64-unknown-linux-musl --output-dir /tmp/reify-dist
+python scripts/dist.py smoke --target x86_64-unknown-linux-musl --output-dir /tmp/reify-dist
+python scripts/test_dist.py
+```
+
+Use a new output directory. `package` validates the binary, writes a deterministic
+archive, and refuses to overwrite existing outputs. Tar entries use the source
+commit time. Gzip headers and ZIP entries use fixed timestamps. With the same
+Python and zlib versions, identical executable, source metadata, and document
+bytes produce identical archive bytes. This is reproducible packaging, not a
+claim of reproducible compiler output.
+
+`smoke` validates both metadata copies and every checksum, then executes a
+temporary extracted binary. It checks the version, help, all 25 profiles and
+39 tools, installer dry-run behavior, the real loopback MCP route, profile
+mounting, schemas, input rejection, resource/prompt lists, JSON/SSE equivalence,
+and shutdown. It points Chromium at a nonexistent path to prove profile mounting
+works without browser discovery. A local HTTP fixture also checks live document
+discovery and a complete tool result with exactly one upstream invocation. The
+check does not call a public API.
+
+To run the container check after building an image:
+
+```sh
+python scripts/smoke_container.py --image reify:local
+```
+
+The check runs the image with a read-only root, no Linux capabilities, a 256 MiB
+memory limit, a 128-process limit, and a loopback-only random host port. It
+exercises the real MCP route and checks clean shutdown on `docker stop`.
+
+## CI and release workflow
+
+[`ci.yml`](.github/workflows/ci.yml) runs on branch pushes, pull requests, manual
+dispatch, and reusable workflow calls. It checks formatting, the full workspace
+test suite, warning-denied Clippy, and distribution tests on Linux x86-64,
+macOS ARM64, and Windows x86-64. A separate Linux job builds a static release,
+checks the extracted package, builds the Dockerfile, and checks the container.
+Opt-in browser benchmarks and native binding package publication are outside
+this workflow.
+
+[`release.yml`](.github/workflows/release.yml) accepts version tag pushes and
+manual dispatch. A tag must equal `v<workspace.package.version>`. It first runs
+the complete CI workflow, then builds and checks all five native targets.
+Assembly rejects missing targets, mixed source commits, dirty checkouts,
+lockfile/compiler mismatches, malformed archives, and stale extra files. It
+emits five archives, five manifests, `reify.rb`, and `SHA256SUMS`.
+
+Manual dispatch stores the complete `release-bundle` as a workflow artifact
+without publishing a release. A matching version tag creates a draft release,
+uploads every asset, and publishes only after all uploads succeed. Existing
+releases or drafts cause publication to fail instead of replacing assets. If
+an interrupted upload leaves a draft, inspect that draft and its run before
+removing it and rerunning. Do not move a published version tag.
+
+Only the final publication job has `contents: write`. Checkouts disable persisted
+credentials. Actions, the Dockerfile frontend, and the Rust container base are
+pinned by commit or digest. The workflow does not upload a container image or
+publish to crates.io, PyPI, npm, or a Homebrew tap. GitHub's
+[release guidance](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+also recommends attaching assets to a draft before publishing an immutable
+release. Platform details follow the
+[Rust linkage reference](https://doc.rust-lang.org/reference/linkage.html)
+and the [runner inventory](https://github.com/actions/runner-images).
+
+The Linux verification recorded for this change is local. Native macOS,
+Windows, and Linux ARM64 workflow execution requires their runners. Workflow
+definitions and format checks alone do not establish that those platforms
+have passed. No release is published by editing these files.
