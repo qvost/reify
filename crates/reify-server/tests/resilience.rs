@@ -72,6 +72,38 @@ fn tool(url: &str, method: &str) -> CompiledTool {
     tool
 }
 #[tokio::test]
+async fn oversized_credentials_fail_before_upstream_dispatch_and_do_not_poison_reuse() {
+    let (url, state, task) = fixture(&[StatusCode::OK], None).await;
+    let proxy = UpstreamProxy::new().unwrap();
+    let read = tool(&url, "GET");
+    for auth in [
+        AuthContext {
+            custom_headers: (0..40_000)
+                .map(|n| (format!("x-{n}"), "v".into()))
+                .collect(),
+            ..Default::default()
+        },
+        AuthContext {
+            authorization_header: Some("secret-value".repeat(6000)),
+            ..Default::default()
+        },
+    ] {
+        assert!(matches!(
+            proxy.execute(&read, &json!({}), &auth).await,
+            Err(reify_core::ReifyError::CapacityExceeded(_))
+        ));
+        assert_eq!(state.calls.load(Ordering::SeqCst), 0);
+    }
+    let response = proxy
+        .execute(&read, &json!({}), &AuthContext::default())
+        .await
+        .unwrap();
+    assert_eq!(response.status, 200);
+    assert!(!response.result.is_error);
+    assert_eq!(state.calls.load(Ordering::SeqCst), 1);
+    task.abort();
+}
+#[tokio::test]
 async fn transient_safe_requests_retry_with_exponential_jitter_and_recover() {
     let (url, state, task) = fixture(
         &[

@@ -1,5 +1,6 @@
 //! Credential encoding shared by the gateway and local bridge.
 use crate::ReifyError;
+use crate::http_headers::check_header_limits;
 use http::{HeaderMap, HeaderName, HeaderValue};
 fn failure(message: &str) -> ReifyError {
     ReifyError::HeaderParseError(message.into())
@@ -7,9 +8,23 @@ fn failure(message: &str) -> ReifyError {
 impl super::AuthContext {
     /// Build validated, sensitive HTTP credential headers without logging values.
     /// Conventional CSRF cookies map to header names. Reserved transport/body
-    /// headers and malformed cookie octets are rejected.
+    /// headers and malformed cookie octets are rejected. At most 128 source
+    /// entries and 64 KiB of name/value bytes are admitted before sorting; the
+    /// encoded headers must also fit those limits, including Cookie separators.
     pub fn to_headers(&self) -> Result<HeaderMap, ReifyError> {
         let auth = self;
+        check_header_limits(
+            auth.custom_headers
+                .iter()
+                .chain(&auth.csrf_tokens)
+                .chain(&auth.cookies)
+                .map(|(name, value)| (name.as_str(), value.as_bytes()))
+                .chain(
+                    auth.authorization_header
+                        .iter()
+                        .map(|value| ("authorization", value.as_bytes())),
+                ),
+        )?;
         let mut headers = HeaderMap::new();
         let mut set = |name: &str, value: &str| -> Result<(), ReifyError> {
             let name = HeaderName::from_bytes(name.as_bytes())
@@ -34,7 +49,9 @@ impl super::AuthContext {
             let mut value = HeaderValue::from_str(value)
                 .map_err(|_| failure("invalid credential header value"))?;
             value.set_sensitive(true);
-            headers.insert(name, value);
+            headers
+                .try_insert(name, value)
+                .map_err(|_| ReifyError::CapacityExceeded("HTTP credential headers"))?;
             Ok(())
         };
         let mut custom: Vec<_> = auth.custom_headers.iter().collect();
@@ -79,6 +96,11 @@ impl super::AuthContext {
             }
             set("cookie", &pairs.join("; "))?;
         }
+        check_header_limits(
+            headers
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bytes())),
+        )?;
         Ok(headers)
     }
 }

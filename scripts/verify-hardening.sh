@@ -6,6 +6,12 @@ cargo fmt --all -- --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 python3 scripts/test_panic_guards.py
+cargo test --release -p reify-core --lib http_headers
+cargo test --release -p reify-core --test credential_headers
+cargo test --release -p reify-bridge --test header_limits
+cargo test --release -p reify-transport --lib tests::header_limits
+cargo test --release -p reify-server --test resilience oversized_credentials
+cargo test --release -p reify-bindings --test transport header_budget
 cargo test --release -p reify-core --test hardening
 cargo test --release -p reify-synth --test hardening
 cargo test --release -p reify-probe --lib ssr::tests

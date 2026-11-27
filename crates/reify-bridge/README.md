@@ -35,6 +35,14 @@ hop-by-hop/Host/length overrides, malformed header names/values, and duplicate
 case-insensitive names are rejected before the transport is called. A JSON request
 body is serialized by Reqwest; this API is not a raw binary-body tunnel.
 
+Forwarding admits at most 128 header fields and 64 KiB of header name/value
+bytes, both before and after merging stored credentials. Effective request
+overrides count once; excessive merged requests return HTTP 400 before dispatch.
+Credential bundles also admit at most 128 source entries and 64 KiB before
+encoding, including all cookies and CSRF tokens. Their encoded headers must fit
+the same byte budget. A rejected session update preserves the previous session.
+See [the admission contract](../../HARDENING.md#request-header-and-credential-admission).
+
 Successful dispatch returns HTTP 200 containing a typed `ForwardResponse`, even
 when the upstream status is a failure:
 

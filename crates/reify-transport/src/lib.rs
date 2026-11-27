@@ -24,6 +24,7 @@ mod tcp;
 use body::Leased;
 use http::{Method, Version, header};
 use reify_core::ReifyError;
+use reify_core::http_headers::check_header_limits;
 use reqwest::{Request, Response, ResponseBuilderExt};
 use std::{
     collections::HashMap,
@@ -303,6 +304,9 @@ impl Client {
     }
     /// Execute within the caller's original deadline, including every body read.
     /// Only a proven early rejection permits a single transport replacement.
+    /// Admit at most 128 header fields and 64 KiB of name/value bytes before
+    /// acquiring an origin or exchange lease. A default User-Agent counts when
+    /// needed; protocol-generated framing fields are outside this input budget.
     pub async fn execute(
         &self,
         mut request: Request,
@@ -322,11 +326,24 @@ impl Client {
         if deadline <= Instant::now() {
             return Err(failure("HTTP transport deadline exceeded"));
         }
-        if let Some(agent) = &self.0.config.agent {
+        let agent = self
+            .0
+            .config
+            .agent
+            .as_ref()
+            .filter(|_| !request.headers().contains_key(header::USER_AGENT));
+        check_header_limits(
+            request
+                .headers()
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_bytes()))
+                .chain(agent.map(|value| ("user-agent", value.as_bytes()))),
+        )?;
+        if let Some(agent) = agent {
             request
                 .headers_mut()
-                .entry(header::USER_AGENT)
-                .or_insert_with(|| agent.clone());
+                .try_insert(header::USER_AGENT, agent.clone())
+                .map_err(|_| ReifyError::CapacityExceeded("HTTP request header fields"))?;
         }
         let global = self
             .0

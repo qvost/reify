@@ -14,6 +14,61 @@ This checks explicit panic operations in Reify source. It is not a proof about
 all indexing, arithmetic, allocation failure, recursive destruction, or dependency
 implementation paths.
 
+## Request header and credential admission
+
+`reify_core::http_headers::check_header_limits` admits at most **128 fields**
+and **65,536 name/value bytes**. It borrows input, allocates nothing, uses checked
+subtraction for byte accounting, and stops by the 129th field. Repeated names
+count separately. This is an admission policy, not an HTTP framing-size limit
+or a process-memory bound; it does not bound the caller's already-owned input.
+
+`AuthContext::to_headers` checks all source entries together before collecting,
+sorting, normalizing names, or formatting cookies. Every cookie and CSRF entry
+counts, including entries later overwritten by case normalization or aliases.
+Authorization contributes one field named `authorization`. The resulting headers
+are checked again, including the `cookie` name, `=` and `; ` separators, and
+expanded CSRF header names. Insertion uses `HeaderMap::try_insert`; dependency
+capacity errors propagate as `ReifyError::CapacityExceeded`, without credential
+names or values. Accepted credentials retain deterministic ordering, precedence,
+and sensitive-value flags. Oversized bundles are rejected whole.
+
+The bridge checks explicit forwarding headers before constructing HTTP headers
+and checks the effective merged fields before calling even an injected transport.
+Case-insensitive request overrides replace stored values before the final budget
+check. Invalid session replacements leave the previous stored session installed.
+The HTTP `/forward` adapter maps excessive request headers to HTTP 400; direct
+Rust transport/store callers receive `ReifyError::CapacityExceeded`.
+
+`reify_transport::Client::execute` checks explicit fields plus its configured
+default User-Agent (only when absent from the request) before origin creation,
+exchange admission, DNS, or protocol selection. This covers H1, H2, native H3,
+and WebSocket handshake requests. Protocol-generated Host, content-length and
+framing fields are outside this input budget; stricter peer limits still apply.
+The native Python/Node raw transport already enforces the same input limits,
+and its public `REIFY_CAPACITY` error category remains unchanged.
+
+These are new rejection conditions for Rust credential and transport callers
+and bridge forwarding clients. They align those paths with existing native
+binding policy. No speedup or global ranking is inferred from these checks.
+
+Focused reproductions:
+
+```sh
+cargo test -p reify-core http_headers
+cargo test -p reify-core --test credential_headers
+cargo test -p reify-bridge --test header_limits
+cargo test -p reify-transport --lib tests::header_limits
+cargo test -p reify-server --test resilience oversized_credentials
+cargo test -p reify-bindings --test transport header_budget
+```
+
+The regressions exercise 40,000-entry maps that previously panicked inside the
+HTTP dependency, exact count/byte edges, cookie and CSRF expansion, source entries
+that collapse to one header, bridge merge/replacement semantics, secret-free
+errors, finite inspection of infinite sources, binding admission reuse, and
+verified H1/H2/H3 successes after rejection. They are bounded adversarial checks,
+not an exhaustive fuzzing campaign or a proof about other dependency paths.
+
 ## Fallible Rust APIs
 
 The following helpers now return `Result<_, ReifyError>` instead of asserting

@@ -6,6 +6,49 @@ use tokio::{
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn header_budget_rejections_are_redacted_and_release_binding_admission() -> TestResult {
+    let client = Transport::new(TransportOptions::default())?;
+    for pairs in [
+        vec![("x-private-name", "secret-value"); 129],
+        vec![("x-private-name", "secret-value"); 40_000],
+        vec![("x-private-name", "secret-value")],
+    ] {
+        let mut pairs: Vec<(&str, String)> = pairs
+            .into_iter()
+            .map(|(name, value)| (name, value.into()))
+            .collect();
+        if pairs.len() == 1 {
+            pairs[0].1 = "secret-value".repeat(6000);
+        }
+        let json = serde_json::to_string(&pairs)?;
+        for _ in 0..128 {
+            let error = client
+                .prepare("GET", "http://127.0.0.1:1/", &json, None)
+                .err()
+                .ok_or("expected header capacity rejection")?;
+            assert_eq!(public_error(&error).0, "REIFY_CAPACITY");
+            assert!(!format!("{error}").contains("secret-value"));
+            assert!(!format!("{error}").contains("x-private-name"));
+        }
+    }
+    for pairs in [
+        vec![("x", "v".to_owned()); 128],
+        vec![("x", "v".repeat(65_535))],
+    ] {
+        for _ in 0..128 {
+            drop(client.prepare(
+                "GET",
+                "http://127.0.0.1:1/",
+                &serde_json::to_string(&pairs)?,
+                None,
+            )?);
+        }
+    }
+    client.close()?;
+    Ok(())
+}
 async fn fixture(
     reply: &'static [u8],
     body_delay: Option<Duration>,

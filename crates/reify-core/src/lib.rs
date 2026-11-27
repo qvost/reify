@@ -19,6 +19,7 @@ pub mod cache;
 pub mod domain;
 pub mod error;
 pub mod html;
+pub mod http_headers;
 pub mod mcp;
 pub mod profiles;
 pub use error::ReifyError;

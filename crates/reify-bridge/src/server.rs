@@ -8,6 +8,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use reify_core::http_headers::check_header_limits;
 use reify_core::{ReifyError, mcp::PROTOCOL_VERSION};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -31,6 +32,7 @@ pub struct ForwardRequest {
     /// Case-sensitive HTTP method.
     pub method: String,
     /// Explicit headers; these override stored credential headers by name.
+    /// At most 128 fields and 64 KiB of name/value bytes, also after merging.
     #[serde(default)]
     pub headers: HashMap<String, String>,
     /// Optional JSON document; explicit JSON null remains a body.
@@ -161,6 +163,12 @@ impl ForwardTransport for HttpTransport {
     }
 }
 fn validate(request: &ForwardRequest) -> Result<(), ReifyError> {
+    check_header_limits(
+        request
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes())),
+    )?;
     if !matches!(request.target_url.scheme(), "http" | "https")
         || request.target_url.host_str().is_none()
         || !request.target_url.username().is_empty()
@@ -351,6 +359,19 @@ async fn forward(
             }
         }
         request.headers = merged;
+    }
+    if check_header_limits(
+        request
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes())),
+    )
+    .is_err()
+    {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "merged forward headers exceed limits",
+        );
     }
     match tokio::time::timeout(Duration::from_secs(25), state.transport.forward(request)).await {
         Ok(Ok(response)) => Json(response).into_response(),

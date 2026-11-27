@@ -11,6 +11,7 @@ use tokio::{
 mod address_benchmark;
 mod deadlines;
 mod dns_benchmark;
+mod header_limits;
 
 // Address-family errors may remain Uncategorized. Use only the current
 // platform's value; unrelated bind/resource failures must still fail tests.

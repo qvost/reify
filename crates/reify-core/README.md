@@ -107,5 +107,10 @@ field can be false positives.
 
 `AuthContext` owns credentials for trusted bridge transport and intentionally has
 no Debug implementation. Callers remain responsible for storage and log redaction.
+`to_headers()` rejects more than 128 source entries or 64 KiB of source name/value
+bytes before sorting and formatting. It checks the encoded result too, including
+Cookie separators and expanded CSRF names. Excess returns `CapacityExceeded`;
+credentials are never truncated. [`HARDENING.md`](../../HARDENING.md) describes
+the shared `http_headers::check_header_limits` helper and transport admission.
 `ExecutionSpec` is declarative: request interpolation and credential resolution
 belong to the executor, with no simulated execution in the core library.
