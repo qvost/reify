@@ -192,7 +192,17 @@ Credentials are extracted only after first-party/noise checks: Authorization,
 `Network.getCookies` queries the target URL plus captured URLs so API paths and
 subdomain cookies can be included. Cookies are checked again against the original
 target host's domain boundary, accepting its subdomains and applicable ancestor
-cookie domains. Expired cookies are skipped;
+cookie domains. Before typed conversion or credential extraction, the entire
+`Network.getCookies` array must fit **128 cookies / 65,536 combined decoded UTF-8
+name/value/domain bytes**. Duplicate names, expired cookies and foreign domains
+all count. Exact limits pass. Required string fields and optional numeric expiry
+are validated before consuming input; malformed fields return a fixed, redacted
+`ReifyError::ProtocolViolation`, and excess returns `CapacityExceeded`. Rejection
+ends the probe without publishing partial output, with normal child/profile
+cleanup. This budget excludes ignored cookie fields and the already parsed CDP
+reply; it does not bound browser or process memory. See the
+[cookie contract](../../HARDENING.md#browser-cookie-extraction) for checks.
+Expired cookies are skipped;
 the earliest finite cookie expiry becomes `expires_at`. Cookie names retain case;
 header names are lowercase. `csrftoken`, `xsrf-token`, and `_csrf` cookies are also
 CSRF tokens. CSRF response headers are merged separately from outgoing API keys.

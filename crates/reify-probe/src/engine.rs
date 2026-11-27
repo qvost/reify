@@ -1,7 +1,7 @@
 //! Per-probe orchestration with bounded capture and concurrent response body reads.
 use crate::{
     action,
-    auth::{AuthExtractor, BrowserCookie},
+    auth::{AuthExtractor, browser_cookies},
     cdp::{CdpClient, CdpEvent},
     failure, filter, metadata,
     process::ChromiumProcess,
@@ -311,12 +311,7 @@ impl ProbeEngine {
                 Some(session),
             )
             .await?;
-        let cookies: Vec<BrowserCookie> = serde_json::from_value(
-            cookies
-                .get_mut("cookies")
-                .map(Value::take)
-                .ok_or_else(|| failure("cookie extraction", "missing cookies"))?,
-        )?;
+        let cookies = browser_cookies(&mut cookies)?;
         capture.auth.cookies(&target.url, cookies);
         capture.completed.sort_by_key(|(sequence, _)| *sequence);
         Ok(ProbeOutput {

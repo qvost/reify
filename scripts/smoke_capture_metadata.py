@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise browser metadata, CDP backlog and HTTP discovery through the CLI.
+"""Exercise browser metadata, cookies, CDP backlog and HTTP discovery through the CLI.
 
 Uses only the Python standard library on POSIX. No Chromium or external service
 is used. The fake browser is still launched, owned and reaped by Reify itself.
@@ -30,12 +30,18 @@ CASES = (
     "discovery_bytes", "discovery_chunked_bytes", "discovery_close_bytes",
     "discovery_header_only", "discovery_json", "discovery_duplicate",
     "discovery_redirect",
+    "cookie_control", "cookie_count_exact", "cookie_bytes_exact",
+    "cookie_unicode_exact", "cookie_count", "cookie_bytes",
+    "cookie_unicode_bytes", "cookie_shape", "cookie_missing",
+    "cookie_field_type", "cookie_expiry_type", "cookie_late_invalid",
 )
 
 CONTROLS = (
     "http_control", "http_exact", "ws_control", "cdp_backlog_control",
     "cdp_filtered_control", "discovery_exact", "discovery_chunked_exact",
     "discovery_close_exact",
+    "cookie_control", "cookie_count_exact", "cookie_bytes_exact",
+    "cookie_unicode_exact",
 )
 
 
@@ -51,6 +57,32 @@ def exact_headers(extra=None):
     fields["X-Pad"] = "s" * (65_536 - used - len("X-Pad"))
     require(len(fields) == 128, "exact-field fixture is invalid")
     return fields
+
+
+def cookie_result(case):
+    cookie = {"name": "session", "value": "private-value", "domain": ".example.com", "expires": -1}
+    if case == "cookie_missing":
+        return {}
+    if case == "cookie_shape":
+        return {"cookies": {"private-value": True}}
+    if case in ("cookie_count", "cookie_count_exact"):
+        # Repeated names still consume admission capacity before map collapse.
+        return {"cookies": [cookie] * (129 if case == "cookie_count" else 128)}
+    if case in ("cookie_bytes", "cookie_bytes_exact", "cookie_unicode_bytes", "cookie_unicode_exact"):
+        budget = 65_536 - len(cookie["name"]) - len(cookie["domain"])
+        if "unicode" in case:
+            cookie["value"] = "é" * (budget // 2) + "s" * (budget % 2)
+        else:
+            cookie["value"] = "s" * budget
+        if case.endswith("bytes"):
+            cookie["value"] += "s"
+    elif case == "cookie_field_type":
+        cookie["value"] = ["private-value"]
+    elif case == "cookie_expiry_type":
+        cookie["expires"] = "private-value"
+    elif case == "cookie_late_invalid":
+        return {"cookies": [cookie, {**cookie, "expires": "private-value"}]}
+    return {"cookies": [cookie] if case.startswith("cookie_") else []}
 
 
 def events(case):
@@ -205,7 +237,7 @@ def peer(case):
                     elif method == "Runtime.evaluate":
                         result = {"result": {"value": {"acted": False, "url": "https://example.com/", "title": "Capture fixture", "links": []}}}
                     elif method == "Network.getCookies":
-                        result = {"cookies": []}
+                        result = cookie_result(case)
                     send_message(self.wfile, {"id": call["id"], "result": result})
                     if method == "Page.navigate":
                         for event in events(case):
@@ -290,6 +322,10 @@ def exercise(binary, case):
         if discovery_rejected:
             require(calls == ["HTTP /json/version"], f"{case}: rejected discovery continued setup")
         body_calls = calls.count("Network.getResponseBody")
+        if case.startswith("cookie_"):
+            require(body_calls == 1 and calls.count("Network.getCookies") == 1, f"{case}: incorrect cookie extraction command counts")
+            require(calls[-1] == "Network.getCookies", f"{case}: extraction continued after cookies")
+            require("private-value" not in result.stdout + result.stderr, f"{case}: extracted cookie leaked into diagnostics")
         if control:
             report = json.loads(result.stdout)
             require(len(report["frames"]) == 1 and len(report["tools"]) == 1, f"{case}: missing captured frame or synthesized tool")
@@ -300,15 +336,18 @@ def exercise(binary, case):
             require(body_calls == int(case != "ws_control"), f"{case}: incorrect body command count")
         else:
             require(not result.stdout.strip(), f"{case}: rejected probe published output")
-            if case.startswith("discovery_"):
+            require("private-value" not in result.stderr and "x-private" not in result.stderr, f"{case}: metadata error leaked a field")
+            if case.startswith("cookie_"):
+                expected = "capacity exceeded: browser cookie" if case in ("cookie_count", "cookie_bytes", "cookie_unicode_bytes") else "protocol violation: invalid browser cookie metadata"
+            elif case.startswith("discovery_"):
                 expected = "DevTools discovery JSON" if case in ("discovery_json", "discovery_duplicate") else (
                     "unsuccessful HTTP status" if case == "discovery_redirect" else "DevTools discovery body bytes"
                 )
             else:
                 expected = "event queue overflowed" if case == "cdp_backlog" else "browser capture"
             require(expected in result.stderr, f"{case}: expected admission error")
-            require("private-value" not in result.stderr and "x-private" not in result.stderr, f"{case}: metadata error leaked a field")
-            require(body_calls == 0 and "Network.getCookies" not in calls, f"{case}: rejected metadata continued extraction")
+            if not case.startswith("cookie_"):
+                require(body_calls == 0 and "Network.getCookies" not in calls, f"{case}: rejected metadata continued extraction")
         info = json.loads(record.read_text())
         try:
             os.kill(info["pid"], 0)
@@ -318,7 +357,7 @@ def exercise(binary, case):
             raise ValueError(f"{case}: browser child was not reaped")
         require(Path(info["profile"]).parent == browser_temp, f"{case}: invalid fixture profile path")
         require(not Path(info["profile"]).exists(), f"{case}: browser profile was not reaped")
-        return {"case": case, "exit": result.returncode, "discovery_requests": calls.count("HTTP /json/version"), "setup_commands": calls.count("Target.createTarget"), "navigation_commands": calls.count("Page.navigate"), "body_commands": body_calls, "child_reaped": True, "profile_removed": True}
+        return {"case": case, "exit": result.returncode, "discovery_requests": calls.count("HTTP /json/version"), "setup_commands": calls.count("Target.createTarget"), "navigation_commands": calls.count("Page.navigate"), "body_commands": body_calls, "cookie_commands": calls.count("Network.getCookies"), "child_reaped": True, "profile_removed": True}
 
 
 

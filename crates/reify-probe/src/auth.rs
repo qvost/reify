@@ -1,9 +1,53 @@
 //! First-party credential extraction. Credentials never enter diagnostic logs.
 use chrono::{DateTime, Utc};
+use reify_core::ReifyError;
 use reify_core::domain::AuthContext;
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::HashMap;
 use url::Url;
+
+const MAX_BROWSER_COOKIES: usize = 128;
+const MAX_BROWSER_COOKIE_BYTES: usize = 64 * 1024;
+
+fn invalid_cookies() -> ReifyError {
+    ReifyError::ProtocolViolation("invalid browser cookie metadata".into())
+}
+
+// Admit the entire original bundle before map collapse, scope/expiry filtering,
+// credential extraction, or allocating a typed vector. Rejection leaves it intact.
+pub(crate) fn browser_cookies(reply: &mut Value) -> Result<Vec<BrowserCookie>, ReifyError> {
+    let value = reply.get_mut("cookies").ok_or_else(invalid_cookies)?;
+    let cookies = value.as_array().ok_or_else(invalid_cookies)?;
+    if cookies.len() > MAX_BROWSER_COOKIES {
+        return Err(ReifyError::CapacityExceeded("browser cookie count"));
+    }
+    let mut remaining = MAX_BROWSER_COOKIE_BYTES;
+    for cookie in cookies {
+        for field in ["name", "value", "domain"] {
+            let text = cookie
+                .get(field)
+                .and_then(Value::as_str)
+                .ok_or_else(invalid_cookies)?;
+            remaining = remaining
+                .checked_sub(text.len())
+                .ok_or(ReifyError::CapacityExceeded("browser cookie bytes"))?;
+        }
+        if cookie
+            .get("expires")
+            .is_some_and(|expires| expires.as_f64().is_none())
+        {
+            return Err(invalid_cookies());
+        }
+    }
+    // from_value moves accepted strings. Never expose serde's invalid-value
+    // diagnostics: malformed fields can contain credentials.
+    serde_json::from_value(value.take()).map_err(|_| invalid_cookies())
+}
+
+#[cfg(test)]
+mod cookie_tests;
+
 /// Cookie fields returned by Network.getCookies.
 #[derive(Deserialize)]
 pub struct BrowserCookie {

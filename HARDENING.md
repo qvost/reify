@@ -309,6 +309,62 @@ optimized CLI accepts the over-limit document and passes its exact-limit control
 the new oversized-document regression fails against that baseline. No installed
 Chromium or external service is needed for this fixture.
 
+## Browser cookie extraction
+
+The browser fallback admits the complete `Network.getCookies` array before
+allocating a typed cookie vector or extracting auth. The limits are **128 source
+cookies / 65,536 combined decoded UTF-8 bytes** across `name`, `value`, and
+`domain`. Both limits are inclusive. Repeated names count independently, as do
+foreign-domain and expired cookies; filtering and flat-map collapse occur after
+admission. Byte accounting is cumulative across every cookie and uses checked
+subtraction. JSON escapes count by decoded bytes, unlike the independent CDP
+event queue's source-byte budget. An over-count array is rejected immediately.
+
+Every entry requires string name/value/domain fields and, when present, a numeric
+`expires`. Missing expiry retains the existing session-lifetime default; optional
+Chrome fields such as `partitionKey` remain ignored. Malformed input returns
+`ReifyError::ProtocolViolation` with a fixed description, rather than serde's
+invalid-value diagnostic, which can echo a credential. Excess count or bytes
+returns `ReifyError::CapacityExceeded` with a fixed description. Failed admission
+leaves the original reply unchanged. Accepted strings move into the typed vector.
+The whole vector is validated before the auth extractor receives any cookie.
+
+An error propagates through the probe without publishing partial frames or auth,
+retrying navigation, or issuing more CDP commands. Existing process ownership
+reaps the browser and removes its isolated profile. Accepted cookies retain the
+existing domain/expiry filtering, CSRF extraction, conservative earliest expiry
+and last-observed-name precedence. Public `BrowserCookie`/`AuthExtractor` APIs
+and the SSR cookie path retain their contracts. Outgoing credential headers still
+have their independent validation and aggregate header budget.
+
+This is an admission budget for the browser cookie fields the probe consumes.
+The 8 MiB CDP message limit still bounds each wire reply, but JSON parsing occurs
+before cookie admission. Ignored metadata, JSON syntax/source spelling, the
+already decoded reply, other command results, browser memory and total RSS are
+outside this budget. No throughput or global ranking claim follows from it.
+
+```sh
+cargo test -p reify-probe --lib auth::cookie_tests
+cargo test --release -p reify-probe --lib auth::cookie_tests
+cargo build --release -p reify-cli
+python3 scripts/smoke_capture_metadata.py --binary target/release/reify
+```
+
+Eight regressions check empty and exact count/byte limits, cumulative bytes,
+each retained field, Unicode, moved strings, immutable/redacted rejection,
+malformed early/late fields, optional expiry, unknown Chrome metadata, scope,
+CSRF and precedence. A 512-case generated wire corpus compares acceptance with
+an independent count/type/byte model, including Unicode JSON escapes. These are
+bounded adversarial checks, not exhaustive fuzzing.
+
+The CLI fixture adds twelve cookie cases (36 total), including four controls.
+Each reaches exactly one body fetch and cookie query; rejected cookie bundles
+produce no partial output or credential-bearing error, then clean up the child
+and profile. The preceding optimized CLI accepts 129 cookies and exposes the
+credential sentinel from a malformed expiry; both regressions fail against that
+baseline while the exact-count control passes. No installed Chromium or external
+service is needed.
+
 ## Fallible Rust APIs
 
 The following helpers now return `Result<_, ReifyError>` instead of asserting
