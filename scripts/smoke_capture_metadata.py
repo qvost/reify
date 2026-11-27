@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise browser metadata admission through the real CLI and a fake CDP peer.
+"""Exercise browser metadata and CDP backlog admission through the real CLI.
 
 Uses only the Python standard library on POSIX. No Chromium or external service
 is used. The fake browser is still launched, owned and reaped by Reify itself.
@@ -25,6 +25,7 @@ CASES = (
     "http_control", "http_exact", "http_fields", "http_bytes", "http_shape",
     "http_status", "http_header_type", "ws_control", "ws_request_fields",
     "ws_response_bytes", "ws_shape",
+    "cdp_backlog", "cdp_backlog_control", "cdp_filtered_control",
 )
 
 
@@ -156,6 +157,13 @@ def peer(case):
                         result = {"targetId": "target"}
                     elif method == "Target.attachToTarget":
                         result = {"sessionId": "page"}
+                        if case.startswith("cdp_"):
+                            # Hold the attach reply so the probe cannot consume
+                            # events yet. Each event fits the 8 MiB wire limit.
+                            count = 2 if case == "cdp_backlog_control" else 3
+                            name = "Runtime.consoleAPICalled" if case == "cdp_filtered_control" else "Network.loadingFinished"
+                            for _ in range(count):
+                                send_message(self.wfile, {"method": name, "sessionId": "page", "params": {"payload": "s" * (6 * 1024 * 1024)}})
                     elif method == "Network.getResponseBody":
                         result = {"body": '{"id":7}', "base64Encoded": False}
                     elif method == "Runtime.evaluate":
@@ -236,9 +244,10 @@ def exercise(binary, case):
             timeout=20,
         )
         finish()
-        control = case in ("http_control", "http_exact", "ws_control")
+        control = case in ("http_control", "http_exact", "ws_control", "cdp_backlog_control", "cdp_filtered_control")
         require(result.returncode == (0 if control else 1), f"{case}: unexpected CLI exit {result.returncode}")
-        require(calls.count("Page.navigate") == 1, f"{case}: probe unexpectedly retried navigation")
+        require(calls.count("Target.createTarget") == 1, f"{case}: probe unexpectedly retried browser setup")
+        require(calls.count("Page.navigate") == (0 if case == "cdp_backlog" else 1), f"{case}: unexpected navigation count")
         body_calls = calls.count("Network.getResponseBody")
         if control:
             report = json.loads(result.stdout)
@@ -250,13 +259,20 @@ def exercise(binary, case):
             require(body_calls == int(case != "ws_control"), f"{case}: incorrect body command count")
         else:
             require(not result.stdout.strip(), f"{case}: rejected probe published output")
-            require("browser capture" in result.stderr, f"{case}: expected metadata error")
+            expected = "event queue overflowed" if case == "cdp_backlog" else "browser capture"
+            require(expected in result.stderr, f"{case}: expected admission error")
             require("private-value" not in result.stderr and "x-private" not in result.stderr, f"{case}: metadata error leaked a field")
             require(body_calls == 0 and "Network.getCookies" not in calls, f"{case}: rejected metadata continued extraction")
         info = json.loads(record.read_text())
+        try:
+            os.kill(info["pid"], 0)
+        except ProcessLookupError:
+            pass
+        else:
+            raise ValueError(f"{case}: browser child was not reaped")
         require(Path(info["profile"]).parent == browser_temp, f"{case}: invalid fixture profile path")
         require(not Path(info["profile"]).exists(), f"{case}: browser profile was not reaped")
-        return {"case": case, "exit": result.returncode, "body_commands": body_calls, "profile_removed": True}
+        return {"case": case, "exit": result.returncode, "body_commands": body_calls, "child_reaped": True, "profile_removed": True}
 
 
 

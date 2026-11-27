@@ -162,9 +162,21 @@ its correlation rather than leaving older metadata replayable. The error ends
 the probe without publishing partial output or retrying navigation; child/profile
 cleanup follows the normal owner lifecycle. Foreign/noise requests, unknown
 response IDs and other flattened sessions remain ignored. This is a retained
-header policy, not a bound on raw CDP input, URLs, cookies, all queued event bytes,
+header policy, not a bound on raw CDP input, URLs, cookies,
 browser buffers or process memory. See [HARDENING.md](../../HARDENING.md#browser-capture-metadata)
 for the exact boundary and reproducible adversarial/CLI checks.
+
+The CDP event queue independently admits at most 1,024 events and 16 MiB of source
+JSON UTF-8 bytes. The byte count includes each complete event envelope, including
+whitespace, escaped text and unused fields. Command replies and events discarded
+by the probe's method filter do not consume that budget. Receiving events releases
+their budget for later admissions. Overflow stops the socket instead of silently
+dropping traffic; pending commands fail and the receiver drains its admitted
+prefix before closing. The public `CdpEvent` and receiver types are unchanged.
+This bounds queued source bytes, not decoded JSON allocation overhead, input
+currently being parsed, consumer-owned events or process memory. Individual CDP
+messages and frames retain their existing 8 MiB limit. See the
+[queue contract](../../HARDENING.md#cdp-event-backlog) for edge cases and checks.
 
 Credentials are extracted only after first-party/noise checks: Authorization,
 `x-api-key`, `api-key`, `apikey`, `x-auth-token`, `x-access-token`, and CSRF headers.

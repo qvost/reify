@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -19,6 +19,48 @@ use tokio_tungstenite::{
     tungstenite::{Message, protocol::WebSocketConfig},
 };
 use url::Url;
+
+const MAX_EVENT_COUNT: usize = 1024;
+const MAX_EVENT_BYTES: usize = 16 * 1024 * 1024;
+
+// The sender is private and never cloned or reserved. Its capacity therefore
+// identifies the consumed prefix without changing the public receiver or event.
+// A receive racing this snapshot can only make admission more conservative.
+struct EventQueue {
+    sender: mpsc::Sender<CdpEvent>,
+    weights: VecDeque<usize>,
+    bytes: usize,
+    limit: usize,
+}
+
+impl EventQueue {
+    fn new(sender: mpsc::Sender<CdpEvent>, limit: usize) -> Self {
+        Self {
+            sender,
+            weights: VecDeque::new(),
+            bytes: 0,
+            limit,
+        }
+    }
+
+    fn try_send(&mut self, event: CdpEvent, wire_bytes: usize) -> Result<(), ReifyError> {
+        let retained = self.sender.max_capacity() - self.sender.capacity();
+        while self.weights.len() > retained {
+            if let Some(weight) = self.weights.pop_front() {
+                self.bytes -= weight;
+            }
+        }
+        if wire_bytes > self.limit.saturating_sub(self.bytes) {
+            return Err(ReifyError::CapacityExceeded("CDP event backlog bytes"));
+        }
+        self.sender
+            .try_send(event)
+            .map_err(|_| failure("CDP events", "queue full or closed"))?;
+        self.weights.push_back(wire_bytes);
+        self.bytes += wire_bytes;
+        Ok(())
+    }
+}
 
 /// An incoming CDP event, including its flattened target session.
 #[derive(Debug, Deserialize)]
@@ -201,6 +243,7 @@ impl CdpClient {
         Self::connect_with_filter(url, filter).await
     }
     /// Open a loopback CDP socket with bounded message and command queues.
+    /// Events retain at most 1,024 messages and 16 MiB of source JSON UTF-8 bytes.
     pub async fn connect(endpoint: &str) -> Result<Self, ReifyError> {
         Self::connect_with_filter(endpoint, None).await
     }
@@ -227,7 +270,8 @@ impl CdpClient {
         .map_err(|_| failure("CDP connect", "timeout"))?
         .map_err(|e| failure("CDP connect", e))?;
         let (commands, mut receive) = mpsc::channel::<Call>(64);
-        let (events_tx, events) = mpsc::channel(1024);
+        let (events_tx, events) = mpsc::channel(MAX_EVENT_COUNT);
+        let mut event_queue = EventQueue::new(events_tx, MAX_EVENT_BYTES);
         let task = tokio::spawn(async move {
             let mut pending: HashMap<u64, oneshot::Sender<Result<Value, ReifyError>>> =
                 HashMap::with_capacity(16);
@@ -245,7 +289,7 @@ impl CdpClient {
                         match incoming {
                             Some(Ok(Message::Text(text))) => match filter.map_or_else(||parse_message(&text).map(Some),|methods|parse_filtered(&text,methods)) {
                                 Ok(Some(Incoming::Reply(id, result))) => { if let Some(sender) = pending.remove(&id) { let _ = sender.send(result); } }
-                                Ok(Some(Incoming::Event(event))) => { if events_tx.try_send(event).is_err() { break; } }
+                                Ok(Some(Incoming::Event(event))) => { if event_queue.try_send(event, text.len()).is_err() { break; } }
                                 Ok(None)=>{},
                                 Err(_) => break,
                             },
@@ -364,3 +408,6 @@ mod filter_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod backlog_tests;

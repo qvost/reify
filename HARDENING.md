@@ -167,6 +167,7 @@ bound. Reify's small synthetic content-type/provenance fields are outside this
 input budget. Existing CDP message/queue, capture-count, body and WebSocket
 message limits remain independent. Browser-owned buffers, parsed CDP input,
 URLs, command replies, and the cookie-extraction bundle are outside this slice.
+The event backlog now has the independent source-byte policy below.
 General-purpose `CdpClient` parsing retains its existing public API and behavior;
 the new policy applies when the probe consumes correlated capture events.
 
@@ -194,6 +195,60 @@ service or installed Chromium is needed. The pre-fix optimized panic-abort CLI
 reproduces SIGABRT on the malformed HTTP response control; normal observations
 work on both revisions. Existing real Chromium integration tests separately
 cover ordinary HTTP discovery and live WebSocket/SSE capture.
+
+## CDP event backlog
+
+Both general-purpose and probe-filtered `CdpClient` sockets admit at most
+**1,024 queued events / 16 MiB of combined source JSON UTF-8 bytes**. The existing
+**8 MiB per-message and per-frame** bounds still apply. The byte weight is the
+complete received text message, including envelope metadata, whitespace, unused
+fields and the encoded spelling of escaped characters. Exact limits pass.
+Command replies and events discarded by the probe's method filter have no event
+queue weight. Events from other flattened sessions still count if their method
+passes that filter; session selection occurs later at the consumer.
+
+The sole sender records FIFO byte weights and reclaims the consumed prefix from
+the channel's available capacity before each admission. No sender clone or
+reserved permit can bypass that ledger. An asynchronous receive racing that
+snapshot can make admission conservative; it cannot increase the budget. Count
+or byte rejection enqueues no part of the rejected event and stops the socket,
+preserving the existing overflow behavior rather than dropping capture events
+and continuing with an incomplete trace. Pending command callers receive the
+existing redacted socket error. A receiver can drain the already admitted FIFO
+prefix and then observes closure. `CdpEvent` and `take_events` retain their public
+types; no receiver wrapper or per-event lifecycle token is required.
+
+This is a queue source-byte budget, not a bound on RSS, decoded JSON node/string
+overhead, the current message being parsed, browser buffers, consumer-owned
+events, command replies or HTTP discovery/cookie payloads. Parsing still precedes
+event admission, so one decoded message can transiently coexist with the queue.
+The ledger retains at most 1,024 integer weights, including any consumed prefix
+awaiting reclamation. This slice does not alter the standalone parser's
+error-code handling.
+
+```sh
+cargo test -p reify-probe --lib cdp::backlog_tests
+cargo test --release -p reify-probe --lib cdp::backlog_tests
+cargo build --release -p reify-cli
+python3 scripts/smoke_capture_metadata.py --binary target/release/reify
+```
+
+The tests include exact count/byte edges, reclaimed prefixes, failed admission,
+closed consumers, `usize::MAX` arithmetic, 4,096 generated operations against an
+independent FIFO model and 4,096 concurrent send/receive operations. Actual socket
+tests exercise stalled consumers in both parser modes, retained order, pending
+and subsequent command failures, filtered-event exemption, the exact 16 MiB wire
+edge with unused fields, and encoded Unicode escapes whose source is six times
+the decoded payload size. These are bounded adversarial checks, not exhaustive
+fuzzing or throughput measurements.
+
+The CLI fixture holds the attach reply while sending individually valid 6 MiB
+events. Two events preserve ordinary capture and synthesis; a third stops setup
+before navigation, response-body fetching or cookie extraction. The fixture
+checks no partial output, no setup retry, redacted errors, and normal owned
+child/profile cleanup. Three discarded-method events still allow normal operation.
+Both the stalled-socket regression and the CLI overflow check fail against the
+preceding revision, which retains the whole burst and returns success.
 
 ## Fallible Rust APIs
 
