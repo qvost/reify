@@ -1,0 +1,71 @@
+name: Bug report
+description: Report a reproducible failure with redacted diagnostics.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A small local reproduction helps us fix the failure. Remove bearer tokens, cookies, signing seeds, private URLs, and personal data from every attachment and log.
+  - type: input
+    id: version
+    attributes:
+      label: Reify version and commit
+      description: Paste reify --version and git rev-parse --short HEAD for a source checkout.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include OS, CPU architecture, Rust version, and relevant Python, Node, browser, or MCP client versions.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - Gateway or CLI
+        - Capture or synthesis
+        - HTTP, gRPC-Web, GraphQL, or subscriptions
+        - Community profiles
+        - Authentication or tenant isolation
+        - Telemetry
+        - Python or Node bindings
+        - Documentation or examples
+        - Other or unknown
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include exact commands, redacted configuration, and a minimal fixture. State whether the failure reproduces against a loopback service.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the error code or response and whether the failure is repeatable.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Redacted logs and additional context
+      description: Review diagnostics before attaching them. Captures can contain credential headers and private bodies.
+      render: text
+  - type: checkboxes
+    id: review
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing reports and removed credentials and private data.
+          required: true

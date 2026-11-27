@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Contributor guide and starter issues
+    url: https://github.com/qvost/reify#contribute
+    about: Find the local profile walkthrough, example conventions, and scoped starter tasks.

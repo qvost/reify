@@ -1,0 +1,57 @@
+name: New community profile
+description: Propose one service and a small set of typed operations.
+title: "[Profile] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Start with CONTRIBUTING.md and COMMUNITY_PROFILES.md. Profiles need exact domain and API-origin scopes. Never include tokens, cookies, private captures, or signing seeds.
+  - type: input
+    id: service
+    attributes:
+      label: Service and website domain
+      description: Give the service name and exact canonical website domain.
+      placeholder: Service, service.example
+    validations:
+      required: true
+  - type: textarea
+    id: origins
+    attributes:
+      label: API origins and documentation
+      description: List exact API origins and links to official API documentation. Explain any per-account hostname.
+      placeholder: https://api.service.example
+    validations:
+      required: true
+  - type: textarea
+    id: operations
+    attributes:
+      label: Proposed operations
+      description: Start with one or two read operations. Include method, path, typed arguments, expected output, and a redacted fixture if available. Identify mutations explicitly.
+    validations:
+      required: true
+  - type: textarea
+    id: authentication
+    attributes:
+      label: Authentication and required headers
+      description: List header names, required permissions, and origin restrictions. Never include credential values. State anonymous access when applicable.
+    validations:
+      required: true
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: How would you like to contribute?
+      options:
+        - I can implement the profile and local tests.
+        - I can supply redacted fixtures or review the API contract.
+        - I am requesting the profile.
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked existing profiles and open requests for this service.
+          required: true
+        - label: This request contains no credentials, private data, or signing seeds.
+          required: true

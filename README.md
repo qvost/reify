@@ -211,6 +211,14 @@ all 10 tests on Node 20.20.2. These package checks used development builds on
 Linux x86-64. See the [binding contract](bindings/README.md) for supported APIs
 and the [benchmark guide](BENCHMARKS.md) for the separately verified release CLI.
 
+## Contribute
+
+Use the [contributor guide](CONTRIBUTING.md) for a 10-minute signed-profile
+walkthrough, framework example conventions, and required checks. Pick one of
+[12 starter issues](GOOD_FIRST_ISSUES.md), or browse the
+[examples index](examples/README.md). Profile requests and reproducible bug
+reports have dedicated GitHub issue forms.
+
 ## License
 
 Reify is available under either the [MIT license](LICENSE-MIT) or the
