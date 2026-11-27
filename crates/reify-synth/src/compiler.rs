@@ -119,6 +119,17 @@ pub fn compile(
     let mut input_schema = json!({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false});
     input_schema["properties"] = Value::Object(properties);
     input_schema["required"] = Value::Array(required.into_iter().map(Value::String).collect());
+    let stream = cluster.frames.iter().any(|frame| {
+        frame
+            .response_headers
+            .get("x-reify-stream")
+            .is_some_and(|kind| kind == "sse")
+    });
+    let execution_mode = if stream {
+        ToolKind::StreamSubscription
+    } else {
+        ToolKind::WireRpc
+    };
     let definition = ToolDefinition {
         name,
         description: {
@@ -132,6 +143,9 @@ pub fn compile(
                     .contains_key("x-reify-speculative-form")
             }) {
                 description.push_str(" Speculative HTML form: structure inspected without submission; upstream behavior is unverified.");
+            }
+            if stream {
+                description.push_str(" Subscribes to the observed Server-Sent Events stream and emits bounded MCP stream notifications.");
             }
             description
         },
@@ -149,6 +163,9 @@ pub fn compile(
                 }) {
                     tags.push("speculative_form".into());
                 }
+                if stream {
+                    tags.push("sse".into());
+                }
                 tags
             },
             source_endpoint: Some(format!("{}{}", cluster.origin, cluster.path_template)),
@@ -157,7 +174,7 @@ pub fn compile(
     definition.validate()?;
     Ok(CompiledTool {
         is_mutation: reify_core::domain::is_mutating_method(&cluster.method),
-        execution_mode: ToolKind::WireRpc,
+        execution_mode,
         definition,
         execution: ExecutionSpec {
             body_encoding: encoding,

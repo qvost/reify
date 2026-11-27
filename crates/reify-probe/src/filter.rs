@@ -71,6 +71,7 @@ pub fn is_api(frame: &CapturedFrame, mime: &str) -> bool {
             .get(mime.len().saturating_sub(5)..)
             .is_some_and(|s| s.eq_ignore_ascii_case("+json"))
         || frame.is_graphql()
+        || mime.eq_ignore_ascii_case("text/event-stream")
 }
 /// Classify static initiators before URL parsing or frame allocation.
 pub fn is_static_type(resource_type: &str) -> bool {

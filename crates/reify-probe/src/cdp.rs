@@ -164,6 +164,7 @@ impl CdpClient {
             "Network.responseReceived",
             "Network.loadingFinished",
             "Network.loadingFailed",
+            "Network.eventSourceMessageReceived",
         ];
         Self::discover_with_filter(port, Some(METHODS)).await
     }

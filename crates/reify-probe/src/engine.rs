@@ -455,6 +455,21 @@ impl Capture {
             Value::String(id) => id,
             _ => return None,
         };
+        if event.method == "Network.eventSourceMessageReceived" {
+            let (sequence, mut frame) = self.pending.get(&id)?.clone();
+            let data = p.get("data").cloned().unwrap_or(Value::Null);
+            let payload = serde_json::from_str::<Value>(data.as_str().unwrap_or_default())
+                .unwrap_or_else(|_| Value::String(data.as_str().unwrap_or_default().to_owned()));
+            frame.response_body = Some(payload);
+            frame
+                .response_headers
+                .insert("x-reify-stream".into(), "sse".into());
+            frame
+                .response_headers
+                .insert("content-type".into(), "text/event-stream".into());
+            self.completed.push((sequence, frame));
+            return None;
+        }
         match event.method.as_str() {
             "Network.requestWillBeSent" => {
                 // Redirects reuse request IDs; never associate an old body or auth
@@ -846,6 +861,58 @@ mod ssr_tests {
             json!({"name":"Ada","tag":["rust","systems"]})
         );
         assert_eq!(frame.method, "POST");
+    }
+
+    #[test]
+    fn event_source_messages_become_bounded_json_stream_frames() {
+        let event = |method: &str, params| CdpEvent {
+            method: method.into(),
+            params,
+            session_id: Some("page".into()),
+        };
+        let target = Url::parse("https://example.com").unwrap();
+        let mut capture = Capture::default();
+        capture.event(
+            &mut event(
+                "Network.requestWillBeSent",
+                json!({"requestId":"stream","type":"Other","request":{"url":"https://example.com/events","method":"GET","headers":{}}}),
+            ),
+            &target,
+        );
+        capture.event(
+            &mut event(
+                "Network.responseReceived",
+                json!({"requestId":"stream","response":{"status":200,"headers":{"Content-Type":"text/event-stream"},"mimeType":"text/event-stream"}}),
+            ),
+            &target,
+        );
+        assert!(
+            capture
+                .event(
+                    &mut event(
+                        "Network.eventSourceMessageReceived",
+                        json!({"requestId":"stream","data":"{\"id\":7}"}),
+                    ),
+                    &target,
+                )
+                .is_none()
+        );
+        capture.event(
+            &mut event(
+                "Network.eventSourceMessageReceived",
+                json!({"requestId":"stream","data":"plain message"}),
+            ),
+            &target,
+        );
+        assert_eq!(capture.pending.len(), 1);
+        assert_eq!(capture.completed.len(), 2);
+        let frame = &capture.completed[0].1;
+        assert_eq!(frame.response_body, Some(json!({"id":7})));
+        assert_eq!(frame.response_headers["x-reify-stream"], "sse");
+        assert_eq!(
+            capture.completed[1].1.response_body,
+            Some(json!("plain message"))
+        );
     }
     #[test]
     fn incomplete_mutation_bodies_never_become_empty_replay_plans() {

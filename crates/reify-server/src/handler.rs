@@ -528,7 +528,12 @@ pub(crate) async fn handle(
                     };
                 }
                 let proxy = state.proxy.get().expect("proxy initialized");
-                if stream_response && tool.execution_mode == ToolKind::WireRpc {
+                if stream_response
+                    && matches!(
+                        tool.execution_mode,
+                        ToolKind::WireRpc | ToolKind::StreamSubscription
+                    )
+                {
                     let upstream = match proxy
                         .execute_prepared_streaming(
                             tool,

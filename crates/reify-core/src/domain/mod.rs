@@ -210,6 +210,8 @@ pub enum ToolKind {
     LinkExtractor,
     /// Return contact details discovered in the document.
     ContactExtractor,
+    /// Subscribe to a captured Server-Sent Events stream.
+    StreamSubscription,
 }
 impl ToolKind {
     fn is_wire_rpc(&self) -> bool {

@@ -85,6 +85,9 @@ impl SynthEngine {
                             .is_some_and(|s| s.ends_with('.'))))
                     && (f.is_json_response()
                         || f.is_graphql()
+                        || f.response_headers
+                            .get("x-reify-stream")
+                            .is_some_and(|kind| kind == "sse")
                         || (reify_core::domain::is_mutating_method(&f.method)
                             && f.request_body.is_some()
                             && reify_core::domain::BodyEncoding::from_headers(&f.request_headers)

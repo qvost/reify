@@ -23,6 +23,43 @@ fn frame(url: &str, method: &str, body: Option<Value>, response: Value) -> Captu
         resource_type: ResourceType::Fetch,
     }
 }
+
+#[test]
+fn event_stream_capture_compiles_to_subscription_tool() {
+    let target = Target::new("https://example.com", None).unwrap();
+    let stream = CapturedFrame {
+        id: uuid::Uuid::new_v4(),
+        url: Url::parse("https://example.com/events").unwrap(),
+        method: "GET".into(),
+        request_headers: HashMap::new(),
+        request_body: None,
+        status_code: 200,
+        response_headers: HashMap::from([
+            ("content-type".into(), "text/event-stream".into()),
+            ("x-reify-stream".into(), "sse".into()),
+        ]),
+        response_body: Some(json!({"id":7})),
+        timestamp: chrono::Utc::now(),
+        resource_type: ResourceType::Other,
+    };
+    let output = SynthEngine::new()
+        .synthesize_for_page(&target, &[stream], &AuthContext::default(), &target.url)
+        .unwrap();
+    assert_eq!(
+        output.tools[0].execution_mode,
+        reify_core::domain::ToolKind::StreamSubscription
+    );
+    assert!(
+        output.tools[0]
+            .definition
+            .metadata
+            .as_ref()
+            .unwrap()
+            .tags
+            .iter()
+            .any(|tag| tag == "sse")
+    );
+}
 fn assert_accepts(schema: &Value, samples: &[Value]) {
     jsonschema::meta::validate(schema).unwrap();
     let validator = jsonschema::options()

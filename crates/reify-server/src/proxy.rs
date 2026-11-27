@@ -134,7 +134,10 @@ impl UpstreamProxy {
         let request = self
             .prepare_request(tool, prepared, arguments, auth, headers)
             .await?;
-        let document = tool.execution_mode != ToolKind::WireRpc;
+        let document = matches!(
+            tool.execution_mode,
+            ToolKind::DocumentReader | ToolKind::LinkExtractor | ToolKind::ContactExtractor
+        );
         let document_url = document.then(|| request.url().clone());
         // Bridge credentials may rotate independently. Never bypass bridge/auth checks.
         let key = self.cache_key(&request, tool, headers);
@@ -196,7 +199,9 @@ impl UpstreamProxy {
                     ToolKind::ContactExtractor => ContentBlock::Json {
                         json: json!(document.contact_points()),
                     },
-                    ToolKind::WireRpc => unreachable!("wire responses use body_result"),
+                    ToolKind::WireRpc | ToolKind::StreamSubscription => {
+                        return body_result(status, bytes.to_vec());
+                    }
                 };
                 result_with_content(status, block)
             })
@@ -380,7 +385,10 @@ impl UpstreamProxy {
             && request.url().password().is_none())
         .then(|| {
             self.cache.key(
-                tool.execution_mode != ToolKind::WireRpc,
+                matches!(
+                    tool.execution_mode,
+                    ToolKind::DocumentReader | ToolKind::LinkExtractor | ToolKind::ContactExtractor
+                ),
                 request.url().as_str(),
             )
         })
