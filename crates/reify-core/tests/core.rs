@@ -572,6 +572,7 @@ fn compiled_tools_auth_and_error_conversion() {
         )
         .unwrap(),
         execution: ExecutionSpec {
+            websocket: None,
             body_encoding: Default::default(),
             upstream_url_template: "https://example.com/{id}".into(),
             http_method: "GET".into(),

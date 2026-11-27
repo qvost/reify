@@ -18,6 +18,7 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace", "cors"] }
 reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
 futures-util = "0.3"
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -33,3 +34,6 @@ moka = { version = "0.12", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+rcgen = "0.14.10"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+h2 = "0.4"

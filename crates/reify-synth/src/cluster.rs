@@ -88,6 +88,13 @@ pub fn parameterize_path(path: &str) -> (String, BTreeMap<String, Value>) {
     (segments.join("/"), params)
 }
 fn operation(frame: &CapturedFrame) -> String {
+    if frame.is_websocket() {
+        return serde_json::json!({
+            "origin": frame.response_headers.get("x-reify-websocket-origin"),
+            "subprotocol": frame.response_headers.get("sec-websocket-protocol"),
+        })
+        .to_string();
+    }
     if !frame.is_graphql() {
         return String::new();
     }
@@ -109,10 +116,19 @@ pub fn cluster_frames(frames: &[CapturedFrame]) -> Vec<EndpointCluster<'_>> {
 pub fn cluster_refs<'a>(
     frames: impl IntoIterator<Item = &'a CapturedFrame>,
 ) -> Vec<EndpointCluster<'a>> {
-    type ClusterKey = (String, String, String, String, Option<BodyEncoding>);
+    type ClusterKey = (
+        String,
+        String,
+        String,
+        String,
+        Option<BodyEncoding>,
+        Option<String>,
+    );
     let mut groups: BTreeMap<ClusterKey, Vec<&CapturedFrame>> = BTreeMap::new();
     for frame in frames {
-        if !matches!(frame.url.scheme(), "http" | "https") || frame.url.host_str().is_none() {
+        if (!matches!(frame.url.scheme(), "http" | "https") && !frame.is_websocket())
+            || frame.url.host_str().is_none()
+        {
             continue;
         }
         let (path, _) = parameterize_path(frame.url.path());
@@ -123,6 +139,7 @@ pub fn cluster_refs<'a>(
                 path,
                 operation(frame),
                 BodyEncoding::from_headers(&frame.request_headers),
+                frame.response_headers.get("x-reify-stream").cloned(),
             ))
             .or_default()
             .push(frame);
@@ -130,7 +147,7 @@ pub fn cluster_refs<'a>(
     groups
         .into_iter()
         .map(
-            |((origin, method, path_template, operation, _), mut frames)| {
+            |((origin, method, path_template, operation, _, _), mut frames)| {
                 frames.sort_by_cached_key(|f| {
                     (
                         f.url.as_str(),
@@ -160,7 +177,7 @@ pub fn cluster_refs<'a>(
                     }
                     for (key, mut values) in values {
                         let value = if values.len() == 1 {
-                            Value::String(values.pop().expect("one query value"))
+                            Value::String(values.remove(0))
                         } else {
                             Value::Array(values.into_iter().map(Value::String).collect())
                         };

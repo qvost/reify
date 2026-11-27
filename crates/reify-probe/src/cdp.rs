@@ -165,6 +165,13 @@ impl CdpClient {
             "Network.loadingFinished",
             "Network.loadingFailed",
             "Network.eventSourceMessageReceived",
+            "Network.webSocketCreated",
+            "Network.webSocketWillSendHandshakeRequest",
+            "Network.webSocketHandshakeResponseReceived",
+            "Network.webSocketFrameSent",
+            "Network.webSocketFrameReceived",
+            "Network.webSocketClosed",
+            "Network.webSocketFrameError",
         ];
         Self::discover_with_filter(port, Some(METHODS)).await
     }

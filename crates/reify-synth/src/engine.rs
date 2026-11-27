@@ -158,6 +158,7 @@ impl SynthEngine {
 
 fn synthesize_document_tools(url: &Url) -> [CompiledTool; 3] {
     let execution = ExecutionSpec {
+        websocket: None,
         body_encoding: Default::default(),
         upstream_url_template: url.as_str().into(),
         http_method: "GET".into(),
@@ -198,6 +199,7 @@ fn synthesize_document_tools(url: &Url) -> [CompiledTool; 3] {
                 "additionalProperties": false,
             }),
             metadata: None,
+            output_schema: None,
         },
         execution_mode,
         execution: execution.clone(),

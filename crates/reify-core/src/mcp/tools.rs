@@ -44,6 +44,13 @@ pub struct ToolDefinition {
     /// JSON Schema object (defaults to Draft 2020-12).
     #[serde(deserialize_with = "deserialize_schema")]
     pub input_schema: Value,
+    /// Optional schema for structured tool results, including subscription messages.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_schema"
+    )]
+    pub output_schema: Option<Value>,
     /// Reify provenance, optional.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<ToolMetadata>,
@@ -51,11 +58,16 @@ pub struct ToolDefinition {
 impl Serialize for ToolDefinition {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.validate().map_err(serde::ser::Error::custom)?;
-        let mut state = serializer
-            .serialize_struct("ToolDefinition", 3 + usize::from(self.metadata.is_some()))?;
+        let mut state = serializer.serialize_struct(
+            "ToolDefinition",
+            3 + usize::from(self.metadata.is_some()) + usize::from(self.output_schema.is_some()),
+        )?;
         state.serialize_field("name", &self.name)?;
         state.serialize_field("description", &self.description)?;
         state.serialize_field("inputSchema", &self.input_schema)?;
+        if let Some(schema) = &self.output_schema {
+            state.serialize_field("outputSchema", schema)?;
+        }
         if let Some(metadata) = &self.metadata {
             state.serialize_field("metadata", metadata)?;
         }
@@ -65,6 +77,13 @@ impl Serialize for ToolDefinition {
 fn deserialize_schema<'de, D: Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
     let value = Value::deserialize(d)?;
     validate_schema(&value).map_err(serde::de::Error::custom)?;
+    Ok(value)
+}
+fn deserialize_optional_schema<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    let value = Option::<Value>::deserialize(d)?;
+    if let Some(schema) = &value {
+        validate_schema(schema).map_err(serde::de::Error::custom)?;
+    }
     Ok(value)
 }
 fn validate_schema(schema: &Value) -> Result<(), McpError> {
@@ -138,6 +157,8 @@ impl ToolDefinition {
             description: &'a str,
             #[serde(rename = "inputSchema")]
             schema: &'a Value,
+            #[serde(rename = "outputSchema", skip_serializing_if = "Option::is_none")]
+            output_schema: Option<&'a Value>,
             #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
             meta: Option<Meta<'a>>,
         }
@@ -146,6 +167,7 @@ impl ToolDefinition {
             name: &self.name,
             description: &self.description,
             schema: &self.input_schema,
+            output_schema: self.output_schema.as_ref(),
             meta: self.metadata.as_ref().map(|provenance| Meta {
                 provenance,
                 is_mutation: self.annotations().map(|a| !a.read_only_hint),
@@ -156,6 +178,9 @@ impl ToolDefinition {
     pub fn to_mcp_value(&self) -> Result<Value, McpError> {
         self.validate()?;
         let mut value = serde_json::json!({"name":self.name, "description":self.description, "inputSchema":self.input_schema});
+        if let Some(schema) = &self.output_schema {
+            value["outputSchema"] = schema.clone();
+        }
         if let Some(metadata) = &self.metadata {
             value["_meta"] = serde_json::json!({"reify/provenance":metadata});
         }
@@ -167,7 +192,11 @@ impl ToolDefinition {
     }
     /// Validate a schema after programmatic construction or mutation.
     pub fn validate(&self) -> Result<(), McpError> {
-        validate_schema(&self.input_schema)
+        validate_schema(&self.input_schema)?;
+        if let Some(schema) = &self.output_schema {
+            validate_schema(schema)?;
+        }
+        Ok(())
     }
 }
 fn empty_arguments() -> Map<String, Value> {

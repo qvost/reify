@@ -289,13 +289,17 @@ impl ProbeEngine {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
-        let mut cookie_urls = vec![target.url.as_str()];
-        cookie_urls.extend(
-            capture
-                .completed
-                .iter()
-                .map(|(_, frame)| frame.url.as_str()),
-        );
+        let mut cookie_urls = vec![target.url.as_str().to_owned()];
+        cookie_urls.extend(capture.completed.iter().filter_map(|(_, frame)| {
+            let mut url = frame.url.clone();
+            let scheme = match url.scheme() {
+                "ws" => "http",
+                "wss" => "https",
+                _ => return Some(url.to_string()),
+            };
+            url.set_scheme(scheme).ok()?;
+            Some(url.to_string())
+        }));
         let mut cookies = cdp
             .command(
                 "Network.getCookies",
@@ -322,7 +326,7 @@ impl ProbeEngine {
         })
     }
 }
-fn headers(value: &mut Value) -> HashMap<String, String> {
+pub(crate) fn headers(value: &mut Value) -> HashMap<String, String> {
     let Value::Object(map) = value.take() else {
         return HashMap::new();
     };
@@ -355,6 +359,7 @@ fn decode_body(response: &Value) -> Option<Value> {
 }
 #[derive(Default)]
 struct Capture {
+    websockets: crate::websocket::Capture,
     pending: HashMap<String, (u64, CapturedFrame)>,
     completed: Vec<(u64, CapturedFrame)>,
     auth: AuthExtractor,
@@ -362,6 +367,14 @@ struct Capture {
     discovery_scope: Option<Url>,
 }
 impl Capture {
+    fn has_pending_requests(&self) -> bool {
+        self.pending.values().any(|(_, frame)| {
+            !frame
+                .response_headers
+                .get("x-reify-stream")
+                .is_some_and(|kind| kind == "sse")
+        })
+    }
     fn matches_goal(&self, goal: &str) -> bool {
         fn fields_match(value: &Value, keywords: &[&str], depth: usize) -> bool {
             if depth >= 64 {
@@ -430,7 +443,7 @@ impl Capture {
                     let mut event = event.ok_or_else(|| failure("CDP events", "socket closed or event queue overflowed"))?;
                     if event.session_id.as_deref() != Some(session) { continue; }
                     if event.method == "Page.loadEventFired" { loaded = true; last_activity = tokio::time::Instant::now(); }
-                    let was_pending=!self.pending.is_empty();
+                    let was_pending=self.has_pending_requests();
                     if let Some((sequence, frame)) = self.event(&mut event, target) {
                         if bodies.len() >= 16 { return Err(failure("capture", "response concurrency limit exceeded")); }
                         bodies.push(async move {
@@ -438,9 +451,9 @@ impl Capture {
                             (sequence.0, frame, response)
                         });
                     }
-                    if was_pending || !self.pending.is_empty() { last_activity = tokio::time::Instant::now(); }
+                    if was_pending || self.has_pending_requests() { last_activity = tokio::time::Instant::now(); }
                 }
-                _ = tokio::time::sleep_until(quiet), if deadline.is_none() && loaded && self.pending.is_empty() && bodies.is_empty() => break,
+                _ = tokio::time::sleep_until(quiet), if deadline.is_none() && loaded && !self.has_pending_requests() && bodies.is_empty() => break,
             }
         }
         Ok(())
@@ -450,24 +463,43 @@ impl Capture {
         event: &mut CdpEvent,
         target: &Url,
     ) -> Option<((u64, String), CapturedFrame)> {
+        if event.method.starts_with("Network.webSocket") {
+            let _ = self.websockets.event(
+                event,
+                (self.discovery_scope.as_ref().unwrap_or(target), target),
+                &mut self.auth,
+                &mut self.completed,
+                &mut self.next,
+            );
+            return None;
+        }
         let p = &mut event.params;
         let id = match p.get_mut("requestId")?.take() {
             Value::String(id) => id,
             _ => return None,
         };
         if event.method == "Network.eventSourceMessageReceived" {
-            let (sequence, mut frame) = self.pending.get(&id)?.clone();
+            if self.completed.len() >= MAX_FRAMES
+                || self.next >= MAX_FRAMES as u64
+                || p.get("data").and_then(Value::as_str)?.len() > MAX_BODY
+            {
+                return None;
+            }
+            let (_, mut frame) = self.pending.get(&id)?.clone();
             let data = p.get("data").cloned().unwrap_or(Value::Null);
             let payload = serde_json::from_str::<Value>(data.as_str().unwrap_or_default())
                 .unwrap_or_else(|_| Value::String(data.as_str().unwrap_or_default().to_owned()));
             frame.response_body = Some(payload);
+            frame.id = Uuid::new_v4();
+            frame.timestamp = Utc::now();
             frame
                 .response_headers
                 .insert("x-reify-stream".into(), "sse".into());
             frame
                 .response_headers
                 .insert("content-type".into(), "text/event-stream".into());
-            self.completed.push((sequence, frame));
+            self.completed.push((self.next, frame));
+            self.next += 1;
             return None;
         }
         match event.method.as_str() {
@@ -568,6 +600,22 @@ impl Capture {
                     return None;
                 }
                 frame.status_code = status as u16;
+                if response["mimeType"]
+                    .as_str()
+                    .is_some_and(|mime| mime.eq_ignore_ascii_case("text/event-stream"))
+                    || frame
+                        .response_headers
+                        .get("content-type")
+                        .is_some_and(|mime| {
+                            mime.split(';').next().is_some_and(|mime| {
+                                mime.trim().eq_ignore_ascii_case("text/event-stream")
+                            })
+                        })
+                {
+                    frame
+                        .response_headers
+                        .insert("x-reify-stream".into(), "sse".into());
+                }
                 self.auth.observe_headers(&frame.response_headers, false);
                 if !filter::is_api(frame, response["mimeType"].as_str().unwrap_or("")) {
                     self.pending.remove(&id);
@@ -913,6 +961,61 @@ mod ssr_tests {
             capture.completed[1].1.response_body,
             Some(json!("plain message"))
         );
+    }
+    #[test]
+    fn event_source_sampling_shares_admission_with_pending_http_but_does_not_block_quiet() {
+        let event = |method: &str, params| CdpEvent {
+            method: method.into(),
+            params,
+            session_id: Some("page".into()),
+        };
+        let target = Url::parse("https://example.com").unwrap();
+        let mut capture = Capture::default();
+        for id in ["sse", "http"] {
+            capture.event(&mut event("Network.requestWillBeSent",json!({"requestId":id,"type":"Other","request":{"url":format!("https://example.com/{id}"),"method":"GET","headers":{}}})),&target);
+            let mime = if id == "sse" {
+                "text/event-stream"
+            } else {
+                "application/json"
+            };
+            capture.event(&mut event("Network.responseReceived",json!({"requestId":id,"response":{"status":200,"headers":{"content-type":mime},"mimeType":mime}})),&target);
+        }
+        assert!(capture.has_pending_requests());
+        for _ in 0..MAX_FRAMES + 10 {
+            capture.event(
+                &mut event(
+                    "Network.eventSourceMessageReceived",
+                    json!({"requestId":"sse","data":"{\"id\":1}"}),
+                ),
+                &target,
+            );
+        }
+        assert_eq!(capture.next, MAX_FRAMES as u64);
+        assert_eq!(capture.completed.len(), MAX_FRAMES - 2);
+        let ((sequence, _), frame) = capture
+            .event(
+                &mut event("Network.loadingFinished", json!({"requestId":"http"})),
+                &target,
+            )
+            .unwrap();
+        capture.completed.push((sequence, frame));
+        assert!(!capture.has_pending_requests());
+        let ((sequence, _), frame) = capture
+            .event(
+                &mut event("Network.loadingFinished", json!({"requestId":"sse"})),
+                &target,
+            )
+            .unwrap();
+        capture.completed.push((sequence, frame));
+        assert_eq!(capture.completed.len(), MAX_FRAMES);
+        let mut ids: Vec<_> = capture
+            .completed
+            .iter()
+            .map(|(_, frame)| frame.id)
+            .collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), MAX_FRAMES);
     }
     #[test]
     fn incomplete_mutation_bodies_never_become_empty_replay_plans() {

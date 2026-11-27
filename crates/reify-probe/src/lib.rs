@@ -9,6 +9,7 @@ pub mod filter;
 mod mutation;
 pub mod process;
 pub mod ssr;
+mod websocket;
 pub use engine::{ProbeEngine, ProbeOutput};
 use reify_core::ReifyError;
 fn failure(context: &str, error: impl std::fmt::Display) -> ReifyError {

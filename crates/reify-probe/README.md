@@ -96,7 +96,9 @@ The overall probe timeout covers SSR fetching, launch, setup, observation, page 
 cookie extraction. A zero budget starts no browser. Observation completes after
 page load and 750ms without retained pending requests or body retrievals. Failed
 requests are removed; redirects replace state for the reused request ID, capturing
-the final hop. Continuous requests, long polling, and missing load events can
+the final hop. Open WebSocket and identified EventSource connections are sampled
+without preventing the quiet window from ending. Continuous ordinary requests,
+long polling, and missing load events can
 exhaust the overall deadline, which returns an error rather than partial output.
 
 One shared process registry admits at most **64 queued launches, live browser
@@ -122,6 +124,12 @@ operation can admit more work on an uncertain cleanup. Already-removed profiles
 count as clean. OS termination of the host cannot guarantee Rust destructors run.
 
 ## Capture and credentials
+
+The probe also correlates successful WebSocket handshakes with sent/received
+JSON text messages and retains EventSource messages. Both use bounded capture
+state and feed subscription-tool synthesis. WebSocket scope checks use the
+corresponding HTTP(S) URL. The [subscription contract](../../STREAMING.md)
+documents message/connection limits, schema inference, and unsupported codecs.
 
 Static assets and the configured tracker substrings are discarded at the event
 layer; they are not blocked from downloading, preserving normal page behavior.

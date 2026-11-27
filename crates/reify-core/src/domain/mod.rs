@@ -144,6 +144,16 @@ fn graphql_body(value: &Value) -> bool {
     }
 }
 impl CapturedFrame {
+    /// An explicitly marked JSON WebSocket observation, never an HTTP exchange.
+    pub fn is_websocket(&self) -> bool {
+        self.resource_type == ResourceType::WebSocket
+            && matches!(self.url.scheme(), "ws" | "wss")
+            && self.status_code == 101
+            && self
+                .response_headers
+                .get("x-reify-stream")
+                .is_some_and(|v| v == "websocket")
+    }
     /// Whether this frame is an extracted JSON projection of an HTML document
     /// rather than an observed network request to an API.
     pub fn is_ssr_projection(&self) -> bool {
@@ -212,10 +222,66 @@ pub enum ToolKind {
     ContactExtractor,
     /// Subscribe to a captured Server-Sent Events stream.
     StreamSubscription,
+    /// Send explicit JSON initialization messages and subscribe to WebSocket JSON messages.
+    WebSocketSubscription,
 }
 impl ToolKind {
     fn is_wire_rpc(&self) -> bool {
         *self == Self::WireRpc
+    }
+    /// Conservative side-effect classification, including arbitrary WebSocket sends.
+    pub fn is_mutating(self, method: &str) -> bool {
+        self == Self::WebSocketSubscription || (self == Self::WireRpc && is_mutating_method(method))
+    }
+    /// Whether this kind reads a page rather than an observed API or subscription.
+    pub fn is_document(self) -> bool {
+        matches!(
+            self,
+            Self::DocumentReader | Self::LinkExtractor | Self::ContactExtractor
+        )
+    }
+}
+/// Browser handshake context for a JSON WebSocket subscription. Credentials and
+/// observed application messages are deliberately excluded from this plan.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebSocketSpec {
+    /// HTTP(S) page origin sent in the browser's opening handshake.
+    pub origin: String,
+    /// Negotiated application protocol, if any; never the entire offered list.
+    pub subprotocol: Option<String>,
+}
+impl WebSocketSpec {
+    /// Maximum UTF-8 bytes in one captured or executed JSON message.
+    pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+    /// Maximum total bytes in one explicitly supplied initialization sequence.
+    pub const MAX_INITIAL_BYTES: usize = 64 * 1024;
+    /// Maximum messages sent at the beginning of one subscription.
+    pub const MAX_INITIAL_MESSAGES: usize = 16;
+    /// Maximum messages received during one bounded subscription.
+    pub const MAX_MESSAGES: usize = 256;
+    /// Maximum total received JSON bytes during one subscription.
+    pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+    /// Reject malformed origins and protocol/header injection before dialing.
+    pub fn validate(&self) -> Result<(), ReifyError> {
+        let invalid =
+            || ReifyError::SchemaValidationError("invalid WebSocket handshake context".into());
+        let origin = Url::parse(&self.origin).map_err(|_| invalid())?;
+        if !matches!(origin.scheme(), "http" | "https")
+            || origin.host_str().is_none()
+            || origin.origin().ascii_serialization() != self.origin
+            || self.subprotocol.as_ref().is_some_and(|protocol| {
+                protocol.is_empty()
+                    || protocol.len() > 128
+                    || !protocol
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+            })
+        {
+            return Err(invalid());
+        }
+        Ok(())
     }
 }
 /// A discoverable tool paired with its upstream execution plan.
@@ -234,6 +300,9 @@ pub struct CompiledTool {
 /// Declarative execution configuration; interpolation belongs to the executor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionSpec {
+    /// Present only for WebSocket subscription plans; absent in legacy plans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub websocket: Option<WebSocketSpec>,
     /// Request-body serialization. Legacy plans default to JSON.
     #[serde(default, skip_serializing_if = "BodyEncoding::is_json")]
     pub body_encoding: BodyEncoding,
@@ -263,8 +332,7 @@ impl<'de> Deserialize<'de> for CompiledTool {
             is_mutation: Option<bool>,
         }
         let wire = Wire::deserialize(deserializer)?;
-        let is_mutation = wire.execution_mode == ToolKind::WireRpc
-            && is_mutating_method(&wire.execution.http_method);
+        let is_mutation = wire.execution_mode.is_mutating(&wire.execution.http_method);
         if wire.is_mutation.is_some_and(|flag| flag != is_mutation) {
             return Err(serde::de::Error::custom(
                 "mutation flag conflicts with execution method",

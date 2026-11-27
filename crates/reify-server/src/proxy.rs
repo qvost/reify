@@ -1,4 +1,7 @@
 //! Bounded upstream invocation. Redirects are disabled to prevent credential forwarding.
+#[cfg(test)]
+#[path = "proxy/websocket_tests.rs"]
+mod websocket_tests;
 use crate::{
     failure,
     response_cache::{Entry, Key, ResponseCache},
@@ -63,7 +66,7 @@ struct StreamFill {
 
 // Failed, canceled, or truncated writes can still have upstream side effects.
 // Fencing both ends also rejects cache fills that race an in-flight mutation.
-struct MutationGuard(ResponseCache);
+pub(crate) struct MutationGuard(ResponseCache);
 impl Drop for MutationGuard {
     fn drop(&mut self) {
         self.0.invalidate_all();
@@ -94,6 +97,7 @@ pub struct UpstreamProxy {
     bridge: Option<reify_bridge::BridgeClient>,
     cache: ResponseCache,
     resilience: crate::resilience::Resilience,
+    websocket_slots: Arc<tokio::sync::Semaphore>,
 }
 impl UpstreamProxy {
     /// Configure a pooled client; no automatic retries of mutation methods.
@@ -108,6 +112,7 @@ impl UpstreamProxy {
             client,
             cache: ResponseCache::new(),
             resilience: crate::resilience::Resilience::new(),
+            websocket_slots: crate::websocket::shared_slots(),
             bridge: reify_bridge::BridgeClient::from_env()?,
         })
     }
@@ -131,6 +136,20 @@ impl UpstreamProxy {
         auth: &AuthContext,
         headers: &http::HeaderMap,
     ) -> Result<ProxyResponse, ReifyError> {
+        if tool.execution_mode == ToolKind::WebSocketSubscription {
+            use futures_util::StreamExt;
+            let mut upstream = self
+                .execute_websocket(tool, prepared, arguments, auth, headers)
+                .await?;
+            let mut messages = Vec::new();
+            while let Some(chunk) = upstream.chunks.next().await {
+                match chunk {
+                    Ok(chunk) => messages.push(serde_json::from_slice(&chunk)?),
+                    Err(message) => return Ok(body_failure(200, message)),
+                }
+            }
+            return Ok(websocket_result(messages));
+        }
         let request = self
             .prepare_request(tool, prepared, arguments, auth, headers)
             .await?;
@@ -199,7 +218,9 @@ impl UpstreamProxy {
                     ToolKind::ContactExtractor => ContentBlock::Json {
                         json: json!(document.contact_points()),
                     },
-                    ToolKind::WireRpc | ToolKind::StreamSubscription => {
+                    ToolKind::WireRpc
+                    | ToolKind::StreamSubscription
+                    | ToolKind::WebSocketSubscription => {
                         return body_result(status, bytes.to_vec());
                     }
                 };
@@ -224,6 +245,11 @@ impl UpstreamProxy {
         auth: &AuthContext,
         headers: &http::HeaderMap,
     ) -> Result<StreamingProxyResponse, ReifyError> {
+        if tool.execution_mode == ToolKind::WebSocketSubscription {
+            return self
+                .execute_websocket(tool, prepared, arguments, auth, headers)
+                .await;
+        }
         let request = self
             .prepare_request(tool, prepared, arguments, auth, headers)
             .await?;
@@ -370,6 +396,75 @@ impl UpstreamProxy {
         })
     }
 
+    async fn execute_websocket(
+        &self,
+        tool: &CompiledTool,
+        prepared: &reify_synth::compiler::PreparedTool,
+        arguments: &Value,
+        auth: &AuthContext,
+        headers: &http::HeaderMap,
+    ) -> Result<StreamingProxyResponse, ReifyError> {
+        let permit = crate::websocket::reserve(Arc::clone(&self.websocket_slots))?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+        let rendered = prepared.render(arguments)?;
+        let initial = crate::websocket::initial_messages(rendered.body.as_deref())?;
+        let mut request = tokio::time::timeout_at(
+            deadline,
+            self.prepare_request(tool, prepared, arguments, auth, headers),
+        )
+        .await
+        .map_err(|_| failure("WebSocket preparation deadline exceeded"))??;
+        let deadline = deadline.min(
+            tokio::time::Instant::now()
+                + request
+                    .timeout()
+                    .copied()
+                    .unwrap_or(Duration::from_secs(20)),
+        );
+        *request.timeout_mut() =
+            Some(deadline.saturating_duration_since(tokio::time::Instant::now()));
+        let key = request
+            .headers()
+            .get("sec-websocket-key")
+            .ok_or_else(|| failure("missing WebSocket key"))?;
+        let expected_accept =
+            tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
+        let protocol = tool
+            .execution
+            .websocket
+            .as_ref()
+            .and_then(|spec| spec.subprotocol.clone());
+        self.cache.invalidate_all();
+        let mutation = MutationGuard(self.cache.clone());
+        let (response, completion) = tokio::time::timeout_at(
+            deadline,
+            self.resilience.execute(
+                &self.client,
+                request,
+                reify_transport::EarlyDataPolicy::Disabled,
+            ),
+        )
+        .await
+        .map_err(|_| failure("WebSocket handshake deadline exceeded"))??;
+        let chunks = crate::websocket::upgrade(crate::websocket::Upgrade {
+            response,
+            completion,
+            expected_accept,
+            protocol,
+            initial,
+            deadline,
+            permit,
+            mutation,
+            prepared: prepared.clone(),
+        })
+        .await?;
+        Ok(StreamingProxyResponse {
+            status: 200,
+            chunks,
+            cache_status: CacheStatus::Miss,
+        })
+    }
+
     fn cache_key(
         &self,
         request: &reqwest::Request,
@@ -377,6 +472,10 @@ impl UpstreamProxy {
         headers: &http::HeaderMap,
     ) -> Option<Key> {
         (self.bridge.is_none()
+            && !matches!(
+                tool.execution_mode,
+                ToolKind::StreamSubscription | ToolKind::WebSocketSubscription
+            )
             && headers.is_empty()
             && tool.execution.required_auth_keys.is_empty()
             && request.method() == Method::GET
@@ -540,8 +639,18 @@ impl UpstreamProxy {
         headers: &http::HeaderMap,
     ) -> Result<reqwest::Request, ReifyError> {
         let rendered = prepared.render(arguments)?;
+        let mut url = rendered.url;
+        if tool.execution_mode == ToolKind::WebSocketSubscription {
+            let scheme = match url.scheme() {
+                "ws" => "http",
+                "wss" => "https",
+                _ => return Err(failure("invalid WebSocket scheme")),
+            };
+            url.set_scheme(scheme)
+                .map_err(|_| failure("invalid WebSocket destination"))?;
+        }
         let current = match &self.bridge {
-            Some(bridge) => Some(bridge.auth_for(&rendered.url).await?.unwrap_or_default()),
+            Some(bridge) => Some(bridge.auth_for(&url).await?.unwrap_or_default()),
             None => None,
         };
         let current_headers = current.as_ref().map(AuthContext::to_headers).transpose()?;
@@ -566,22 +675,37 @@ impl UpstreamProxy {
                 )));
             }
         }
-        let mut request = if tool.execution_mode == ToolKind::WireRpc {
+        let mut request = if tool.execution_mode == ToolKind::WebSocketSubscription {
+            let spec = tool
+                .execution
+                .websocket
+                .as_ref()
+                .ok_or_else(|| failure("missing WebSocket context"))?;
+            let handshake = crate::websocket::handshake_headers(&url, spec, headers)?;
+            self.client
+                .get(url)
+                .headers(handshake)
+                .version(http::Version::HTTP_11)
+        } else if matches!(
+            tool.execution_mode,
+            ToolKind::WireRpc | ToolKind::StreamSubscription
+        ) {
             let method = Method::from_bytes(rendered.method.as_bytes())
                 .map_err(|_| failure("invalid upstream HTTP method"))?;
-            self.client
-                .request(method, rendered.url)
-                .headers(headers.clone())
+            self.client.request(method, url).headers(headers.clone())
         } else {
-            self.client
-                .get(rendered.url)
-                .headers(headers.clone())
-                .header(
-                    http::header::ACCEPT,
-                    "text/html, application/xhtml+xml, text/plain;q=0.8, */*;q=0.1",
-                )
+            self.client.get(url).headers(headers.clone()).header(
+                http::header::ACCEPT,
+                "text/html, application/xhtml+xml, text/plain;q=0.8, */*;q=0.1",
+            )
         };
-        if let Some(body) = rendered.body {
+        if tool.execution_mode == ToolKind::StreamSubscription {
+            request = request.header(http::header::ACCEPT, "text/event-stream");
+        }
+        if let Some(body) = rendered
+            .body
+            .filter(|_| tool.execution_mode != ToolKind::WebSocketSubscription)
+        {
             request = match tool.execution.body_encoding {
                 reify_core::domain::BodyEncoding::Json => request.json(body.as_ref()),
                 reify_core::domain::BodyEncoding::FormUrlEncoded => request
@@ -602,6 +726,14 @@ impl UpstreamProxy {
             .build()
             .map_err(|_| failure("cannot construct upstream request"))
     }
+}
+pub(crate) fn websocket_result(messages: Vec<Value>) -> ProxyResponse {
+    result_with_content(
+        200,
+        ContentBlock::Json {
+            json: json!({"messages":messages}),
+        },
+    )
 }
 pub(crate) fn body_result(status: u16, bytes: Vec<u8>) -> ProxyResponse {
     let block = match serde_json::from_slice(&bytes) {

@@ -81,11 +81,22 @@ impl Config {
         self.tcp_with_layer(tcp::layer())
     }
     fn tcp_with_layer(&self, layer: tcp::ConnectLayer) -> Result<reqwest::Client, ReifyError> {
+        self.tcp_config(layer, false)
+    }
+    fn tcp_config(
+        &self,
+        layer: tcp::ConnectLayer,
+        upgrade: bool,
+    ) -> Result<reqwest::Client, ReifyError> {
         let mut tls = self.network.tls.clone();
-        tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        tls.alpn_protocols = if upgrade {
+            vec![b"http/1.1".to_vec()]
+        } else {
+            vec![b"h2".to_vec(), b"http/1.1".to_vec()]
+        };
         tls.enable_early_data = false;
         tls.resumption = rustls::client::Resumption::in_memory_sessions(2);
-        reqwest::Client::builder()
+        let builder = reqwest::Client::builder()
             .dns_resolver(self.network.dns.clone())
             .connector_layer(layer)
             .no_proxy()
@@ -100,7 +111,13 @@ impl Config {
             .timeout(self.timeout)
             .pool_idle_timeout(IDLE)
             .pool_max_idle_per_host(1)
-            .http2_max_header_list_size(65536)
+            .http2_max_header_list_size(65536);
+        let builder = if upgrade {
+            builder.http1_only()
+        } else {
+            builder
+        };
+        builder
             .build()
             .map_err(|_| failure("cannot build HTTP transport"))
     }
@@ -188,6 +205,9 @@ struct Pool {
 }
 struct Origin {
     tcp: reqwest::Client,
+    // Bounded by this origin's lifetime, including any unsuccessful upgrades.
+    // A live H2 connection cannot carry an HTTP/1.1 WebSocket upgrade.
+    upgrades: OnceCell<reqwest::Client>,
     state: tokio::sync::Mutex<State>,
     streams: Arc<Semaphore>,
     tickets: Arc<settings::Vault>,
@@ -262,6 +282,7 @@ impl Client {
         }
         let origin = Arc::new(Origin {
             tcp: self.0.config.tcp()?,
+            upgrades: OnceCell::new(),
             state: tokio::sync::Mutex::new(State::default()),
             streams: Arc::new(Semaphore::new(MAX_STREAMS)),
             tickets: Arc::new(settings::Vault::default()),
@@ -314,8 +335,10 @@ impl Client {
             _stream: stream,
         };
         tokio::time::timeout_at(deadline, async {
-            if let Some((response, observation)) =
-                self.h3(&origin, &request, deadline, policy).await?
+            let upgrade = request.headers().contains_key(header::UPGRADE);
+            if !upgrade
+                && let Some((response, observation)) =
+                    self.h3(&origin, &request, deadline, policy).await?
             {
                 let mut response =
                     response.map(|body| reqwest::Body::wrap(Leased::new(body, deadline, lease)));
@@ -326,7 +349,16 @@ impl Client {
             }
             budget(deadline)?;
             *request.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
-            let response = origin.tcp.execute(request).await.map_err(|error| {
+            let tcp = if upgrade {
+                *request.version_mut() = Version::HTTP_11;
+                origin
+                    .upgrades
+                    .get_or_try_init(|| async { self.0.config.tcp_config(tcp::layer(), true) })
+                    .await?
+            } else {
+                &origin.tcp
+            };
+            let response = tcp.execute(request).await.map_err(|error| {
                 local_capacity(&error).unwrap_or_else(|| failure("HTTP request failed"))
             })?;
             self.learn(&origin, &response).await;

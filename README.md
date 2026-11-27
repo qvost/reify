@@ -175,6 +175,16 @@ uncertain mutations are never replayed. Responses retain original deadlines and
 stream leases through completion or cancellation. See [the transport design](TRANSPORT_DESIGN.md)
 and [verification record](VALIDATION.md) for limits and protocol fixtures.
 
+### WebSocket and SSE subscriptions
+
+Live discovery captures EventSource events and sent/received WebSocket JSON
+messages. Synthesized WebSocket tools expose ordered initialization arguments
+and an inferred message `outputSchema`; MCP calls can stream typed notifications
+over SSE or return a bounded structured result. Upgrades use the shared transport
+with TLS verification, explicit credentials, cancellation, and capacity limits.
+See the [subscription contract](STREAMING.md) for invocation examples, bounds,
+and supported protocol scope.
+
 ### MCP resources and prompts
 
 Mounted document tools expose resource listings and reads, including

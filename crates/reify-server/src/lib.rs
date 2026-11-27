@@ -12,6 +12,7 @@ mod resilience;
 mod response_cache;
 pub mod server;
 pub mod store;
+mod websocket;
 mod wire;
 use reify_core::ReifyError;
 pub use server::{AppBuilder, BrowserAppBuilder, MountedApp, ReifyServer, prewarmed_app};

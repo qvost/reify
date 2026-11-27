@@ -23,7 +23,7 @@ use std::{sync::Arc, time::Duration};
 
 /// Return the always-available bootstrap tool, with a strict input schema.
 pub fn meta_tool() -> ToolDefinition {
-    ToolDefinition {name:"reify".into(),description:"Compile an HTTP(S) website into task-scoped API tools. Embedded profiles skip discovery; fresh forces live capture. Return its mount token on subsequent calls.".into(),input_schema:json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false}},"required":["url"],"additionalProperties":false}),metadata:None}
+    ToolDefinition {name:"reify".into(),description:"Compile an HTTP(S) website into task-scoped API tools. Embedded profiles skip discovery; fresh forces live capture. Return its mount token on subsequent calls.".into(),input_schema:json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false}},"required":["url"],"additionalProperties":false}),output_schema:None,metadata:None}
 }
 fn server_info() -> Value {
     json!({"name":"reify","version":env!("CARGO_PKG_VERSION")})
@@ -77,6 +77,8 @@ pub(crate) fn rpc_body(
 struct ToolSseStream {
     chunks: crate::proxy::UpstreamChunks,
     collected: Vec<u8>,
+    websocket_messages: Option<Vec<Value>>,
+    heal: bool,
     status: u16,
     chunk_index: usize,
     cache_status: &'static str,
@@ -94,18 +96,32 @@ impl ToolSseStream {
         if let Some(chunk) = self.chunks.next().await {
             match chunk {
                 Ok(chunk) => {
-                    self.collected.extend_from_slice(&chunk);
                     self.chunk_index += 1;
+                    let data = if let Some(messages) = &mut self.websocket_messages {
+                        let value: Value = match serde_json::from_slice(&chunk) {
+                            Ok(value) => value,
+                            Err(_) => {
+                                return Some((
+                                    Ok(self
+                                        .final_event(Some("Invalid WebSocket JSON message"))
+                                        .await),
+                                    self,
+                                ));
+                            }
+                        };
+                        messages.push(value.clone());
+                        json!({"message":value,"index":self.chunk_index})
+                    } else {
+                        self.collected.extend_from_slice(&chunk);
+                        json!({"chunk":String::from_utf8_lossy(&chunk),"index":self.chunk_index})
+                    };
                     let notification = json!({
                         "jsonrpc":"2.0",
                         "method":"notifications/message",
                         "params":{
                             "level":"info",
                             "logger":"reify.upstream",
-                            "data":{
-                                "chunk":String::from_utf8_lossy(&chunk),
-                                "index":self.chunk_index
-                            }
+                            "data":data
                         }
                     });
                     return Some((Ok(crate::wire::sse_message(&notification)), self));
@@ -117,11 +133,17 @@ impl ToolSseStream {
     }
     async fn final_event(&mut self, read_error: Option<&str>) -> Event {
         self.done = true;
+        let websocket = self.websocket_messages.is_some();
         let mut upstream = match read_error {
             Some(message) => crate::proxy::body_failure(self.status, message),
-            None => crate::proxy::body_result(self.status, std::mem::take(&mut self.collected)),
+            None => match self.websocket_messages.take() {
+                Some(messages) => crate::proxy::websocket_result(messages),
+                None => crate::proxy::body_result(self.status, std::mem::take(&mut self.collected)),
+            },
         };
-        if let Some(event) = healing::detect(self.key, upstream.status, &upstream.result.content)
+        if self.heal
+            && let Some(event) =
+                healing::detect(self.key, upstream.status, &upstream.result.content)
             && self
                 .state
                 .store
@@ -132,10 +154,20 @@ impl ToolSseStream {
             self.state.healing.submit_observed(event, &self.cached);
         }
         upstream.result.cache_hint = Some(hint(Duration::ZERO, app_scope(&self.cached)));
+        let structured = (!upstream.result.is_error)
+            .then(|| upstream.result.content.first())
+            .flatten()
+            .and_then(|content| match content {
+                ContentBlock::Json { json } if websocket => Some(json.clone()),
+                _ => None,
+            });
         let mut result = upstream
             .result
             .into_mcp_value()
-            .expect("captured JSON serializes");
+            .unwrap_or_else(|_| tool_failure_result("Cannot serialize upstream result"));
+        if let Some(structured) = structured {
+            result["structuredContent"] = structured;
+        }
         result["_meta"]["reify/cache"] = json!(self.cache_status);
         let (body, _) = rpc_body(self.id.clone(), Ok(result));
         crate::wire::sse_message(&body)
@@ -527,11 +559,15 @@ pub(crate) async fn handle(
                         }
                     };
                 }
-                let proxy = state.proxy.get().expect("proxy initialized");
+                let Some(proxy) = state.proxy.get() else {
+                    return tool_failure(id, "Cannot configure upstream client");
+                };
                 if stream_response
                     && matches!(
                         tool.execution_mode,
-                        ToolKind::WireRpc | ToolKind::StreamSubscription
+                        ToolKind::WireRpc
+                            | ToolKind::StreamSubscription
+                            | ToolKind::WebSocketSubscription
                     )
                 {
                     let upstream = match proxy
@@ -560,6 +596,10 @@ pub(crate) async fn handle(
                         ToolSseStream {
                             chunks: upstream.chunks,
                             collected: Vec::new(),
+                            websocket_messages: (tool.execution_mode
+                                == ToolKind::WebSocketSubscription)
+                                .then(Vec::new),
+                            heal: tool.execution_mode == ToolKind::WireRpc,
                             status: upstream.status,
                             chunk_index: 0,
                             cache_status,
@@ -612,10 +652,23 @@ pub(crate) async fn handle(
                 if upstream.result.cache_hint.is_none() {
                     upstream.result.cache_hint = Some(hint(Duration::ZERO, app_scope(cached)));
                 }
+                let structured = tool
+                    .definition
+                    .output_schema
+                    .as_ref()
+                    .filter(|_| !upstream.result.is_error)
+                    .and_then(|_| upstream.result.content.first())
+                    .and_then(|content| match content {
+                        ContentBlock::Json { json } => Some(json.clone()),
+                        _ => None,
+                    });
                 let mut result = upstream
                     .result
                     .into_mcp_value()
-                    .expect("captured JSON serializes");
+                    .unwrap_or_else(|_| tool_failure_result("Cannot serialize upstream result"));
+                if let Some(structured) = structured {
+                    result["structuredContent"] = structured;
+                }
                 result["_meta"]["reify/cache"] = json!(cache_status);
                 if stream_response {
                     let (body, _) = rpc_body(id, Ok(result));

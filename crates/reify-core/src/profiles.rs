@@ -244,12 +244,14 @@ fn compile_tool(tool: &PrewarmedTool) -> Result<CompiledTool, ReifyError> {
             name: tool.name.into(),
             description: tool.description.into(),
             input_schema,
+            output_schema: None,
             metadata: Some(crate::mcp::ToolMetadata {
                 tags: vec!["prewarmed".into(), tool.method.to_ascii_lowercase()],
                 source_endpoint: Some(tool.endpoint.into()),
             }),
         },
         execution: ExecutionSpec {
+            websocket: None,
             body_encoding: Default::default(),
             upstream_url_template: tool.endpoint.into(),
             http_method: tool.method.into(),

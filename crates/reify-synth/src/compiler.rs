@@ -2,7 +2,7 @@
 use crate::{cluster::EndpointCluster, prune, schema, words::snake};
 use reify_core::{
     ReifyError,
-    domain::{AuthContext, CompiledTool, ExecutionSpec, ToolKind},
+    domain::{AuthContext, CompiledTool, ExecutionSpec, ToolKind, WebSocketSpec},
     mcp::{ToolDefinition, ToolMetadata},
 };
 use serde_json::{Map, Value, json};
@@ -38,6 +38,29 @@ pub fn compile(
     if cluster.frames.is_empty() {
         return Err(invalid("cannot compile an empty endpoint cluster"));
     }
+    let websocket = cluster
+        .frames
+        .first()
+        .filter(|frame| frame.is_websocket())
+        .map(|frame| {
+            let spec = WebSocketSpec {
+                origin: frame
+                    .response_headers
+                    .get("x-reify-websocket-origin")
+                    .ok_or_else(|| invalid("missing WebSocket page origin"))?
+                    .clone(),
+                subprotocol: frame
+                    .response_headers
+                    .get("sec-websocket-protocol")
+                    .cloned(),
+            };
+            spec.validate()?;
+            if cluster.method != "GET" || cluster.frames.iter().any(|frame| !frame.is_websocket()) {
+                return Err(invalid("invalid WebSocket cluster"));
+            }
+            Ok(spec)
+        })
+        .transpose()?;
     if !cluster
         .method
         .bytes()
@@ -110,7 +133,44 @@ pub fn compile(
     let body_template = if bodies.is_empty() {
         None
     } else {
-        properties.insert("body".into(), schema::induce_refs(&bodies));
+        let body_schema = if websocket.is_some() {
+            let sequences = bodies
+                .iter()
+                .map(|body| {
+                    body.as_array()
+                        .filter(|messages| messages.len() <= WebSocketSpec::MAX_INITIAL_MESSAGES)
+                        .ok_or_else(|| invalid("invalid WebSocket initialization sequence"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let max = sequences
+                .iter()
+                .map(|messages| messages.len())
+                .max()
+                .unwrap_or(0);
+            let min = sequences
+                .iter()
+                .map(|messages| messages.len())
+                .min()
+                .unwrap_or(0);
+            let prefix: Vec<_> = (0..max)
+                .map(|index| {
+                    let messages: Vec<_> = sequences
+                        .iter()
+                        .filter_map(|sequence| sequence.get(index))
+                        .collect();
+                    schema::induce_refs(&messages)
+                })
+                .collect();
+            let mut schema = json!({"type":"array","minItems":min,"maxItems":max,
+                "items":false,"description":"Ordered JSON initialization messages, sent once immediately after the handshake. Supply values explicitly; observed payloads are never replayed automatically."});
+            if !prefix.is_empty() {
+                schema["prefixItems"] = json!(prefix);
+            }
+            schema
+        } else {
+            schema::induce_refs(&bodies)
+        };
+        properties.insert("body".into(), body_schema);
         if bodies.len() == cluster.frames.len() {
             required.insert("body".into());
         }
@@ -125,16 +185,22 @@ pub fn compile(
             .get("x-reify-stream")
             .is_some_and(|kind| kind == "sse")
     });
-    let execution_mode = if stream {
+    let execution_mode = if websocket.is_some() {
+        ToolKind::WebSocketSubscription
+    } else if stream {
         ToolKind::StreamSubscription
     } else {
         ToolKind::WireRpc
     };
     let definition = ToolDefinition {
         name,
+        output_schema: websocket.as_ref().map(|_| {
+            let messages: Vec<_> = cluster.frames.iter().filter_map(|frame| frame.response_body.as_ref()).collect();
+            json!({"type":"object","properties":{"messages":{"type":"array","items":schema::induce_refs(&messages),"maxItems":WebSocketSpec::MAX_MESSAGES}},"required":["messages"],"additionalProperties":false})
+        }),
         description: {
             let mut description = prune::description(cluster);
-            if reify_core::domain::is_mutating_method(&cluster.method) {
+            if execution_mode.is_mutating(&cluster.method) {
                 description.push_str(" Causes upstream side effects; invoke only for an explicitly requested action.");
             }
             if cluster.frames.iter().any(|frame| {
@@ -147,13 +213,16 @@ pub fn compile(
             if stream {
                 description.push_str(" Subscribes to the observed Server-Sent Events stream and emits bounded MCP stream notifications.");
             }
+            if websocket.is_some() {
+                description.push_str(" Opens the observed JSON WebSocket subscription. Sends the explicit body array in order, then emits bounded MCP message notifications. Does not coordinate acknowledgement-dependent protocols; requires SSE Accept for incremental delivery.");
+            }
             description
         },
         input_schema,
         metadata: Some(ToolMetadata {
             tags: {
                 let mut tags = vec!["observed".into(), cluster.method.to_ascii_lowercase()];
-                if reify_core::domain::is_mutating_method(&cluster.method) {
+                if execution_mode.is_mutating(&cluster.method) {
                     tags.push("mutation".into());
                 }
                 if cluster.frames.iter().any(|frame| {
@@ -166,6 +235,7 @@ pub fn compile(
                 if stream {
                     tags.push("sse".into());
                 }
+                if websocket.is_some() { tags.push("websocket".into()); }
                 tags
             },
             source_endpoint: Some(format!("{}{}", cluster.origin, cluster.path_template)),
@@ -173,10 +243,11 @@ pub fn compile(
     };
     definition.validate()?;
     Ok(CompiledTool {
-        is_mutation: reify_core::domain::is_mutating_method(&cluster.method),
+        is_mutation: execution_mode.is_mutating(&cluster.method),
         execution_mode,
         definition,
         execution: ExecutionSpec {
+            websocket,
             body_encoding: encoding,
             upstream_url_template: format!("{}{}", cluster.origin, cluster.path_template),
             http_method: cluster.method.clone(),
@@ -205,6 +276,7 @@ pub struct RenderedRequest {
 #[derive(Clone)]
 pub struct PreparedTool {
     validator: jsonschema::Validator,
+    message_validator: Option<jsonschema::Validator>,
     properties: BTreeSet<String>,
     required: Vec<String>,
     template: String,
@@ -232,12 +304,24 @@ pub struct RenderedRequestRef<'a> {
 impl PreparedTool {
     /// Compile schema validation once, retaining only execution configuration.
     pub fn new(tool: &CompiledTool) -> Result<Self, ReifyError> {
-        if tool.is_mutation
-            != (tool.execution_mode == ToolKind::WireRpc
-                && reify_core::domain::is_mutating_method(&tool.execution.http_method))
-        {
+        if tool.is_mutation != tool.execution_mode.is_mutating(&tool.execution.http_method) {
             return Err(invalid("mutation flag conflicts with execution method"));
         }
+        match (&tool.execution.websocket, tool.execution_mode) {
+            (Some(spec), ToolKind::WebSocketSubscription) => {
+                spec.validate()?;
+                if tool.execution.http_method != "GET"
+                    || tool.execution.body_encoding != reify_core::domain::BodyEncoding::Json
+                {
+                    return Err(invalid("invalid WebSocket execution method or encoding"));
+                }
+            }
+            (None, ToolKind::WebSocketSubscription) | (Some(_), _) => {
+                return Err(invalid("WebSocket execution kind/context mismatch"));
+            }
+            (None, _) => {}
+        }
+        tool.definition.validate()?;
         if ["CONNECT", "TRACE"]
             .iter()
             .any(|m| tool.execution.http_method.eq_ignore_ascii_case(m))
@@ -246,6 +330,20 @@ impl PreparedTool {
         }
         let validator = jsonschema::validator_for(&tool.definition.input_schema)
             .map_err(|e| invalid(format!("invalid input schema: {e}")))?;
+        let message_validator = if tool.execution_mode == ToolKind::WebSocketSubscription {
+            let schema = tool
+                .definition
+                .output_schema
+                .as_ref()
+                .and_then(|schema| schema.pointer("/properties/messages/items"))
+                .ok_or_else(|| invalid("missing WebSocket message output schema"))?;
+            Some(
+                jsonschema::validator_for(schema)
+                    .map_err(|_| invalid("invalid WebSocket message schema"))?,
+            )
+        } else {
+            None
+        };
         let properties = tool.definition.input_schema["properties"]
             .as_object()
             .ok_or_else(|| invalid("missing input properties"))?
@@ -279,6 +377,7 @@ impl PreparedTool {
         };
         Ok(Self {
             validator,
+            message_validator,
             properties,
             required,
             template: tool.execution.upstream_url_template.clone(),
@@ -288,6 +387,15 @@ impl PreparedTool {
             path_defaults: tool.execution.path_parameter_defaults.clone(),
             body,
         })
+    }
+    /// Check one received JSON message against the observed output shape.
+    pub fn validate_websocket_message(&self, message: &Value) -> Result<(), ReifyError> {
+        if let Some(validator) = &self.message_validator {
+            validator
+                .validate(message)
+                .map_err(|_| invalid("WebSocket message differs from observed schema"))?;
+        }
+        Ok(())
     }
     /// Validate and render without cloning the request body's JSON tree.
     pub fn render<'a>(
@@ -312,8 +420,10 @@ impl PreparedTool {
         }
         let mut template = self.template.clone();
         let mut encoder = None;
-        while self.execution_mode == ToolKind::WireRpc
-            && let Some(start) = template.find('{')
+        while matches!(
+            self.execution_mode,
+            ToolKind::WireRpc | ToolKind::StreamSubscription | ToolKind::WebSocketSubscription
+        ) && let Some(start) = template.find('{')
         {
             let end = template[start..]
                 .find('}')
@@ -337,19 +447,34 @@ impl PreparedTool {
             if value.is_empty() || matches!(value.as_str(), "." | "..") {
                 return Err(invalid("path argument cannot be empty or a dot segment"));
             }
+            if encoder.is_none() {
+                encoder = Some(
+                    Url::parse("https://encode.invalid/")
+                        .map_err(|_| invalid("cannot create path encoder"))?,
+                );
+            }
             let encoder = encoder
-                .get_or_insert_with(|| Url::parse("https://encode.invalid/").expect("literal URL"));
+                .as_mut()
+                .ok_or_else(|| invalid("missing path encoder"))?;
             encoder.set_path("/");
             encoder
                 .path_segments_mut()
-                .expect("hierarchical URL")
+                .map_err(|_| invalid("path encoder must be hierarchical"))?
                 .push(&value);
             template.replace_range(start..=end, encoder.path().trim_start_matches('/'));
         }
         let mut url =
             Url::parse(&template).map_err(|e| invalid(format!("invalid rendered URL: {e}")))?;
-        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-            return Err(invalid("rendered URL must be HTTP(S)"));
+        let allowed = if self.execution_mode == ToolKind::WebSocketSubscription {
+            matches!(url.scheme(), "ws" | "wss")
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none()
+        } else {
+            matches!(url.scheme(), "http" | "https")
+        };
+        if !allowed || url.host_str().is_none() {
+            return Err(invalid("rendered URL scheme or authority is invalid"));
         }
         let mut pairs = self
             .queries

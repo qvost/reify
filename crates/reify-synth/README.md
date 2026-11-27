@@ -108,6 +108,13 @@ copying scalar response values. Provenance includes a credential-free URL templa
 
 ## Execution contract
 
+WebSocket observations compile to `WebSocketSubscription` with an ordered JSON
+initialization array and a separate inferred received-message `outputSchema`.
+Handshake page origin and negotiated subprotocol are explicit plan context;
+live payloads do not become defaults. SSE observations use `StreamSubscription`.
+See the [subscription contract](../../STREAMING.md) for argument examples,
+execution bounds, and the scope of supported subscription protocols.
+
 `compiler::compile` emits an object input schema with three argument categories:
 
 - Named path arguments, always required strings (IDs are opaque text).

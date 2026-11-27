@@ -2,7 +2,7 @@
 use reify_core::{
     ReifyError,
     cache::CacheKey,
-    domain::{AuthContext, CompiledTool, Target, ToolKind},
+    domain::{AuthContext, CompiledTool, Target},
 };
 use std::{
     collections::HashMap,
@@ -34,7 +34,7 @@ impl CachedApp {
         if self
             .tools
             .iter()
-            .all(|tool| tool.execution_mode != ToolKind::WireRpc)
+            .all(|tool| tool.execution_mode.is_document())
         {
             CacheKey::from_document(&self.target)
         } else {

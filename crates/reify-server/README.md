@@ -42,8 +42,11 @@ access. Configure canonical origins with `with_allowed_origins` before cloning t
 server. This validates origins; it does not add cross-origin browser CORS grants.
 Non-browser clients can omit Origin. GET/DELETE `/mcp` receive HTTP 405.
 
-The server chooses single JSON responses and emits `Mcp-Stream: false`; it does
-not advertise SSE subscriptions. All successful results include server identity
+The server negotiates JSON or SSE responses from `Accept`. Observed SSE and
+WebSocket subscriptions use the same mounted `tools/call` route; WebSocket
+messages have inferred output schemas and structured final results. See the
+[subscription contract](../../STREAMING.md) for examples, limits, cancellation,
+and supported protocols. All successful results include server identity
 in `_meta["io.modelcontextprotocol/serverInfo"]`. `server/discover` advertises modern
 versions and tools capability. Requested `initialize` support is a compatibility
 RPC returning the same protocol/capabilities, requiring current request metadata;

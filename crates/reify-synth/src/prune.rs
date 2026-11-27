@@ -114,7 +114,7 @@ pub fn score(cluster: &EndpointCluster<'_>, goal: Option<&str>) -> EndpointScore
     let overlap = goal.intersection(&observed).count() as i64;
     let topical_overlap = topical.intersection(&observed).count() as i64;
     let rich = cluster.frames.iter().any(|f| {
-        (200..300).contains(&f.status_code)
+        ((200..300).contains(&f.status_code) || f.is_websocket())
             && f.response_body
                 .as_ref()
                 .is_some_and(|b| b.is_array() || b.is_object())
@@ -165,18 +165,23 @@ pub fn tool_name(cluster: &EndpointCluster<'_>) -> String {
             s != "api" && !(s.starts_with('v') && s[1..].bytes().all(|c| c.is_ascii_digit()))
         })
         .collect();
+    let websocket = cluster.frames.iter().any(|frame| frame.is_websocket());
     let explicit = parts
         .iter()
         .position(|p| ACTIONS.contains(&stem(p).as_str()));
-    let action = explicit.map(|i| stem(&parts.remove(i))).unwrap_or_else(|| {
-        match cluster.method.as_str() {
-            "GET" | "HEAD" => "get",
-            "DELETE" => "delete",
-            "PUT" | "PATCH" => "update",
-            _ => "create",
-        }
-        .into()
-    });
+    let action = if websocket {
+        "subscribe".into()
+    } else {
+        explicit.map(|i| stem(&parts.remove(i))).unwrap_or_else(|| {
+            match cluster.method.as_str() {
+                "GET" | "HEAD" => "get",
+                "DELETE" => "delete",
+                "PUT" | "PATCH" => "update",
+                _ => "create",
+            }
+            .into()
+        })
+    };
     if parts.is_empty() {
         parts.push("endpoint".into());
     }

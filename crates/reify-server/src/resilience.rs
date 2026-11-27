@@ -313,7 +313,8 @@ impl Resilience {
         let retryable = matches!(
             *request.method(),
             Method::GET | Method::HEAD | Method::OPTIONS
-        ) && request.body().is_none();
+        ) && request.body().is_none()
+            && !request.headers().contains_key(http::header::UPGRADE);
         let mut pending = request;
         for retry in 0..=2 {
             let attempt = Self::admit(&origin, deadline).await?;
