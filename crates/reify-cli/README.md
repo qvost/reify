@@ -8,6 +8,26 @@ cargo install --path crates/reify-cli
 reify --help
 ```
 
+## Public reproducible benchmark
+
+```sh
+reify bench
+reify bench --iterations 5 --warm-calls 20 --format json
+reify --chromium /path/to/chromium bench --output-dir /tmp/reify-bench-run
+```
+
+`bench` measures a versioned local fixture using real production HTTP MCP mounts
+and tool calls, compared with real Chromium form submission and DOM reads. It
+reports cold/warm latency, exact tokenizer counts, balanced held-out input-schema
+accuracy, raw samples, and checked upstream work. Default warm pacing is 100ms
+outside timing; use `--pace-ms 0` to include production admission queueing.
+`--timeout` bounds each operation. Profiles are bypassed and companion credentials
+must be unset. Missing Chromium and failed samples exit nonzero without a
+successful report. `--output-dir` creates a new directory with both `report.json`
+and `report.md` from the same measurement; its parent must exist. Run release
+builds for measurements. The [benchmark guide](../../BENCHMARKS.md) defines each
+baseline, timing boundary, schema corpus, and scope limitation.
+
 ## Connect an AI agent
 
 ```sh

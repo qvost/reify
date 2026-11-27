@@ -191,6 +191,25 @@ Reify proxies tool executions upstream. If an internal API changes its schema or
 
 ---
 
+## Reproducible benchmark
+
+Compare the production MCP path with an actual Chromium form baseline using a
+versioned local catalog fixture:
+
+```sh
+cargo build --locked --release -p reify-cli
+./target/release/reify bench --output-dir /tmp/reify-bench-run
+./target/release/reify bench --format json > /tmp/reify-bench.json
+```
+
+The command measures cold readiness, warm dispatch, actual `cl100k_base` context
+tokens, and held-out input-schema classification. A new output directory receives
+JSON evidence and Markdown tables from the same run. Every timed call must return
+the complete expected result and reach the upstream exactly once. Chromium is
+required; failures never become successful timing samples. See
+[BENCHMARKS.md](BENCHMARKS.md) for measurement boundaries, baseline definitions,
+reproduction, and limitations. This controlled fixture is not a global ranking.
+
 ## Testing & Quality
 
 Run the comprehensive unit and integration test suite:
@@ -206,8 +225,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-All 404 workspace tests pass in the recorded validation environment, including
-local HTTP, TLS and QUIC fixtures. Release benchmarks are opt-in;
+The workspace includes local HTTP, TLS and QUIC fixtures. Release benchmarks are opt-in;
 see [VALIDATION.md](VALIDATION.md).
 The performance audit and scoped release measurements are in
 [PERFORMANCE.md](PERFORMANCE.md).

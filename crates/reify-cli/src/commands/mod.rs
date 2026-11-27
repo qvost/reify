@@ -1,4 +1,5 @@
 //! Command dispatch, cancellation, and cache-aware compilation.
+mod bench;
 pub mod gateway;
 pub mod install;
 pub mod probe;
@@ -62,7 +63,11 @@ impl AppBuilder for CliBuilder {
             if self.profiles_enabled {
                 let started = Instant::now();
                 if let Some((profile, app)) = reify_server::prewarmed_app(target.clone())? {
-                    *self.metrics.lock().expect("metrics mutex") = Some(CompileMetrics {
+                    *self.metrics.lock().map_err(|_| {
+                        reify_core::ReifyError::ExecutionError(
+                            "compiler metrics unavailable".into(),
+                        )
+                    })? = Some(CompileMetrics {
                         frames: 0,
                         capture_ms: 0,
                         synthesis_ms: 0,
@@ -115,7 +120,9 @@ impl AppBuilder for CliBuilder {
             .map_err(|_| {
                 reify_core::ReifyError::ExecutionError("synthesis worker failed".into())
             })??;
-            *self.metrics.lock().expect("metrics mutex") = Some(CompileMetrics {
+            *self.metrics.lock().map_err(|_| {
+                reify_core::ReifyError::ExecutionError("compiler metrics unavailable".into())
+            })? = Some(CompileMetrics {
                 frames,
                 capture_ms,
                 synthesis_ms,
@@ -179,6 +186,13 @@ where
         profiles_enabled: !cli.fresh,
     }));
     match cli.command {
+        Some(Command::Bench(options)) => {
+            let report = tokio::select! {
+                report = bench::run(&options, cli.chromium.as_deref(), timeout) => report?,
+                _ = wait_for_shutdown(stop) => return Err(CliError::Interrupted),
+            };
+            ui::write_stdout(&report)
+        }
         Some(Command::Install(options)) => install::run(&options, color),
         Some(Command::Profiles) => ui::write_stdout(&profile_listing()),
         Some(Command::Serve { host, port }) => {
@@ -305,7 +319,10 @@ where
             let progress = ui::Progress::start("Discovering and compiling tools", color);
             let mounted = tokio::select! {mounted=server.mount(target)=>mounted?,_=wait_for_shutdown(stop.clone())=>return Err(CliError::Interrupted)};
             drop(progress);
-            let metrics = metrics.lock().expect("metrics mutex").clone();
+            let metrics = metrics
+                .lock()
+                .map_err(|_| failure("compiler metrics unavailable"))?
+                .clone();
             ui::write_stdout(&ui::mount_summary(
                 &mounted,
                 metrics.as_ref(),

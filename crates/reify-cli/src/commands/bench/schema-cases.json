@@ -1,0 +1,22 @@
+[
+  {"name":"query only","arguments":{"q":"held-out"},"accepted":true},
+  {"name":"all category","arguments":{"q":"paper","category":"all"},"accepted":true},
+  {"name":"science category","arguments":{"q":"stars","category":"science"},"accepted":true},
+  {"name":"arts category","arguments":{"q":"music","category":"arts"},"accepted":true},
+  {"name":"unicode query","arguments":{"q":"कला 猫 🌍"},"accepted":true},
+  {"name":"spaces are nonempty","arguments":{"q":"   "},"accepted":true},
+  {"name":"numeric string","arguments":{"q":"123"},"accepted":true},
+  {"name":"punctuation","arguments":{"q":"a&b=c?"},"accepted":true},
+  {"name":"quotes","arguments":{"q":"a \"quoted\" paper"},"accepted":true},
+  {"name":"special token is text","arguments":{"q":"<|endoftext|>"},"accepted":true},
+  {"name":"missing query","arguments":{},"accepted":false},
+  {"name":"empty query","arguments":{"q":""},"accepted":false},
+  {"name":"numeric query","arguments":{"q":123},"accepted":false},
+  {"name":"boolean query","arguments":{"q":true},"accepted":false},
+  {"name":"null query","arguments":{"q":null},"accepted":false},
+  {"name":"array query","arguments":{"q":["paper"]},"accepted":false},
+  {"name":"object query","arguments":{"q":{"text":"paper"}},"accepted":false},
+  {"name":"unknown category","arguments":{"q":"paper","category":"sports"},"accepted":false},
+  {"name":"numeric category","arguments":{"q":"paper","category":3},"accepted":false},
+  {"name":"unknown argument","arguments":{"q":"paper","extra":"value"},"accepted":false}
+]

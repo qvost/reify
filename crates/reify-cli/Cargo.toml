@@ -27,6 +27,9 @@ thiserror.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 colored = "2.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json"] }
+jsonschema.workspace = true
+tiktoken-rs = "=0.12.1"
 
 [dev-dependencies]
 uuid.workspace = true

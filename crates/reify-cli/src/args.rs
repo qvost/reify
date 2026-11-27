@@ -28,6 +28,33 @@ pub enum InstallAgent {
     /// Discover installed agents automatically.
     All,
 }
+/// Output representation for the reproducible local benchmark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BenchFormat {
+    /// Human-readable tables and measurement scopes.
+    Markdown,
+    /// Versioned evidence, raw samples, and derived summaries.
+    Json,
+}
+/// Bounded repetitions for the embedded catalog benchmark.
+#[derive(Debug, clap::Args)]
+pub struct BenchArgs {
+    /// Independent cold trials per side, alternating which side runs first.
+    #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u16).range(1..=100))]
+    pub iterations: u16,
+    /// Checked warm calls per trial, following one untimed warmup.
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u16).range(1..=1000))]
+    pub warm_calls: u16,
+    /// Pause between calls outside timing; 100ms respects the default origin rate.
+    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u16).range(0..=10000))]
+    pub pace_ms: u16,
+    /// Report written to stdout after every check succeeds.
+    #[arg(long, value_enum, default_value_t = BenchFormat::Markdown)]
+    pub format: BenchFormat,
+    /// Create a new directory containing report.json and report.md from this run.
+    #[arg(long, value_name = "DIR")]
+    pub output_dir: Option<PathBuf>,
+}
 /// Configure an agent to connect to the Reify gateway.
 #[derive(Debug, clap::Args)]
 pub struct InstallArgs {
@@ -109,6 +136,8 @@ pub struct Cli {
 /// Supported developer commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Compare production MCP execution with a real Chromium form baseline locally.
+    Bench(BenchArgs),
     /// Connect installed AI agents to the Reify MCP gateway.
     Install(InstallArgs),
     /// Start the long-running stateless MCP gateway.
@@ -246,6 +275,7 @@ impl Cli {
                 || matches!(
                     argument.as_ref(),
                     "serve"
+                        | "bench"
                         | "probe"
                         | "watch"
                         | "call"
