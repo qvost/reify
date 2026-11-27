@@ -116,7 +116,8 @@ documents the catalog, API authentication, and timing measurements.
 
 ## Architecture
 
-Reify is organized as a modular Rust workspace across 7 crates:
+Reify's engine is organized across seven Rust crates, with native language
+adapters and a shared binding boundary under [`bindings`](bindings/README.md):
 
 | Crate | Responsibility |
 | :--- | :--- |
@@ -201,6 +202,15 @@ Mounted document tools expose resource listings and reads, including
 Prompt listings and retrieval provide inert task templates tailored to the
 compiled tools, with warnings for mutations. Private catalogs are prepared once
 per application generation; IDs, remaining TTLs and metadata are written per request.
+
+### Native Python and TypeScript bindings
+
+Use core target/cache-key operations, schema induction, capture-to-tool synthesis,
+workflow compilation, request rendering, and bounded HTTP transport directly in
+Python or Node. The source scaffolds include a PyO3/maturin `abi3` wheel package,
+a NAPI-RS addon with generated TypeScript declarations, and tests against installed
+artifacts and local HTTP servers. See the [binding contract and build guides](bindings/README.md)
+for exact APIs, runtime ownership, limits, and supported scope.
 
 ### Amortized Zero-Latency (<10ms)
 The first agent to access a site pays a ~1–2s probe and compilation cost. Every subsequent agent request hits Reify's content-addressed Blake3 cache in `<10ms`.

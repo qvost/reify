@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/reify-core", "crates/reify-probe", "crates/reify-synth", "crates/reify-server", "crates/reify-cli", "crates/reify-bridge", "crates/reify-transport"]
+members = ["crates/reify-core", "crates/reify-probe", "crates/reify-synth", "crates/reify-server", "crates/reify-cli", "crates/reify-bridge", "crates/reify-transport", "bindings/common", "bindings/python", "bindings/node"]
 resolver = "2"
 
 [profile.release]
@@ -13,6 +13,7 @@ strip = true
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/qvost/reify"
 
 [workspace.dependencies]
 tokio = { version = "1.42", features = ["full"] }

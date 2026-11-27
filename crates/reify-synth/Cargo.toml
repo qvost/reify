@@ -3,6 +3,7 @@ name = "reify-synth"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Deterministic endpoint and JSON Schema compiler"
 
 [dependencies]

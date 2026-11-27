@@ -3,6 +3,7 @@ name = "reify-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Protocol types, domain models, and content-addressed keys for Reify"
 
 [dependencies]

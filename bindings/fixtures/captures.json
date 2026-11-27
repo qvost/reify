@@ -1,0 +1,26 @@
+[
+  {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "url": "http://127.0.0.1:1/items?q=rust",
+    "method": "GET",
+    "request_headers": {},
+    "request_body": null,
+    "status_code": 200,
+    "response_headers": {"content-type": "application/json"},
+    "response_body": {"items": [{"id": 1, "title": "Rust"}]},
+    "timestamp": "2026-11-27T00:00:00Z",
+    "resource_type": "Fetch"
+  },
+  {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "url": "http://127.0.0.1:1/items?q=systems",
+    "method": "GET",
+    "request_headers": {},
+    "request_body": null,
+    "status_code": 200,
+    "response_headers": {"content-type": "application/json"},
+    "response_body": {"items": [{"id": 2, "title": "Systems"}]},
+    "timestamp": "2026-11-27T00:00:01Z",
+    "resource_type": "Fetch"
+  }
+]

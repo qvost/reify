@@ -1,0 +1,210 @@
+//! Thin PyO3 ABI. No Python references cross the detached Rust execution region.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+use pyo3::{exceptions::PyException, prelude::*, types::PyBytes};
+use reify_bindings::{self as api, Transport, TransportOptions};
+use reify_core::ReifyError as CoreError;
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicU32, Ordering},
+};
+use tokio::runtime::Runtime;
+
+pyo3::create_exception!(reify, ReifyError, PyException);
+
+static IMPORT_PID: AtomicU32 = AtomicU32::new(0);
+
+fn check_process() -> Result<(), CoreError> {
+    if IMPORT_PID.load(Ordering::Relaxed) != std::process::id() {
+        return Err(CoreError::ExecutionError(
+            "forked Python binding requires exec".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn detached<T: Send>(
+    py: Python<'_>,
+    operation: impl FnOnce() -> Result<T, CoreError> + Send,
+) -> PyResult<T> {
+    check_process().map_err(|error| python_error(py, error))?;
+    py.detach(operation)
+        .map_err(|error| python_error(py, error))
+}
+
+fn python_error(py: Python<'_>, error: CoreError) -> PyErr {
+    let (code, message) = api::public_error(&error);
+    let mapped = ReifyError::new_err(message);
+    match mapped.value(py).setattr("code", code) {
+        Ok(()) => mapped,
+        Err(error) => error,
+    }
+}
+
+// Process-lifetime runtime, shared by all Python clients and caller threads.
+// Deliberately not torn down from Python GC, a foreign runtime, or finalization.
+// A failed construction is remembered; no per-call runtime/thread retry storm.
+fn runtime() -> Result<&'static Runtime, CoreError> {
+    static RUNTIME: OnceLock<Result<Runtime, std::io::Error>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .max_blocking_threads(8)
+                .thread_name("reify-python")
+                .enable_all()
+                .build()
+        })
+        .as_ref()
+        .map_err(|_| CoreError::ExecutionError("cannot initialize Python binding runtime".into()))
+}
+
+#[pyfunction]
+#[pyo3(signature = (url, goal=None))]
+fn normalize_target_json(py: Python<'_>, url: &str, goal: Option<String>) -> PyResult<String> {
+    detached(py, || api::normalize_target_json(url, goal))
+}
+
+#[pyfunction]
+#[pyo3(signature = (url, goal=None))]
+fn cache_key(py: Python<'_>, url: &str, goal: Option<String>) -> PyResult<String> {
+    detached(py, || api::cache_key(url, goal))
+}
+
+#[pyfunction]
+fn induce_schema_json(py: Python<'_>, samples_json: &str) -> PyResult<String> {
+    detached(py, || api::induce_schema_json(samples_json))
+}
+
+#[pyfunction]
+#[pyo3(signature = (url, frames_json="[]", goal=None, auth_json=None))]
+fn synthesize_json(
+    py: Python<'_>,
+    url: &str,
+    frames_json: &str,
+    goal: Option<String>,
+    auth_json: Option<&str>,
+) -> PyResult<String> {
+    detached(py, || {
+        api::synthesize_json(url, frames_json, goal, auth_json)
+    })
+}
+
+#[pyfunction]
+fn compile_workflow_json(py: Python<'_>, recipe_json: &str, tools_json: &str) -> PyResult<String> {
+    detached(py, || api::compile_workflow_json(recipe_json, tools_json))
+}
+
+#[pyfunction]
+fn render_request_json(py: Python<'_>, tool_json: &str, arguments_json: &str) -> PyResult<String> {
+    detached(py, || api::render_request_json(tool_json, arguments_json))
+}
+
+/// Complete wire response, preserving duplicate headers and binary bodies.
+#[pyclass(frozen, module = "reify._native")]
+struct HttpResponse {
+    #[pyo3(get)]
+    status: u16,
+    #[pyo3(get)]
+    protocol: String,
+    #[pyo3(get)]
+    headers: Vec<(String, Py<PyBytes>)>,
+    #[pyo3(get)]
+    body: Py<PyBytes>,
+}
+
+/// Isolated pool with shared bounded runtime; requests release the Python GIL.
+#[pyclass(frozen, module = "reify._native")]
+struct HttpClient(Transport);
+
+#[pymethods]
+impl HttpClient {
+    #[new]
+    #[pyo3(signature = (*, timeout_ms=20_000, connect_timeout_ms=5_000, max_response_bytes=4_194_304))]
+    fn new(
+        py: Python<'_>,
+        timeout_ms: u32,
+        connect_timeout_ms: u32,
+        max_response_bytes: u32,
+    ) -> PyResult<Self> {
+        detached(py, || {
+            Transport::new(TransportOptions {
+                timeout_ms,
+                connect_timeout_ms,
+                max_response_bytes,
+            })
+        })
+        .map(Self)
+    }
+
+    #[getter]
+    fn closed(&self) -> bool {
+        check_process().is_err() || self.0.is_closed()
+    }
+
+    fn close(&self, py: Python<'_>) -> PyResult<()> {
+        check_process().map_err(|error| python_error(py, error))?;
+        self.0.close().map_err(|error| python_error(py, error))
+    }
+
+    #[pyo3(signature = (method, url, headers_json="[]", body=None))]
+    fn request(
+        &self,
+        py: Python<'_>,
+        method: &str,
+        url: &str,
+        headers_json: &str,
+        body: Option<&[u8]>,
+    ) -> PyResult<HttpResponse> {
+        let response = detached(py, || {
+            let pending = self.0.prepare(method, url, headers_json, body)?;
+            if tokio::runtime::Handle::try_current().is_ok() {
+                return Err(CoreError::ExecutionError(
+                    "cannot block a foreign Tokio runtime".into(),
+                ));
+            }
+            runtime()?.block_on(pending.execute())
+        })?;
+        Ok(HttpResponse {
+            status: response.status,
+            protocol: response.protocol,
+            headers: response
+                .headers
+                .into_iter()
+                .map(|(name, value)| (name, PyBytes::new(py, &value).unbind()))
+                .collect(),
+            body: PyBytes::new(py, &response.body).unbind(),
+        })
+    }
+
+    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __exit__(
+        &self,
+        py: Python<'_>,
+        _exc_type: &Bound<'_, PyAny>,
+        _exc_value: &Bound<'_, PyAny>,
+        _traceback: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        self.close(py)
+    }
+}
+
+#[pymodule]
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let _ =
+        IMPORT_PID.compare_exchange(0, std::process::id(), Ordering::Relaxed, Ordering::Relaxed);
+    check_process().map_err(|error| python_error(m.py(), error))?;
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add("ReifyError", m.py().get_type::<ReifyError>())?;
+    m.add_class::<HttpClient>()?;
+    m.add_class::<HttpResponse>()?;
+    m.add_function(wrap_pyfunction!(normalize_target_json, m)?)?;
+    m.add_function(wrap_pyfunction!(cache_key, m)?)?;
+    m.add_function(wrap_pyfunction!(induce_schema_json, m)?)?;
+    m.add_function(wrap_pyfunction!(synthesize_json, m)?)?;
+    m.add_function(wrap_pyfunction!(compile_workflow_json, m)?)?;
+    m.add_function(wrap_pyfunction!(render_request_json, m)?)?;
+    Ok(())
+}

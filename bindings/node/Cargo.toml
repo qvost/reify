@@ -1,0 +1,22 @@
+[package]
+name = "reify-node"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "NAPI-RS native in-process bindings for Reify"
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+reify-bindings = { path = "../common" }
+reify-core = { path = "../../crates/reify-core" }
+napi = { version = "3.16.3", default-features = false, features = ["napi8", "tokio_rt", "dyn-symbols"] }
+napi-derive = "3.7.2"
+
+[build-dependencies]
+napi-build = "2.7.0"

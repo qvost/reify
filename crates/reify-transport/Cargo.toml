@@ -3,6 +3,7 @@ name = "reify-transport"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Bounded HTTP/2 and HTTP/3 connection pools with replay-safe QUIC early data"
 
 [dependencies]

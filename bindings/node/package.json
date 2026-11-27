@@ -1,0 +1,24 @@
+{
+  "name": "@shaligram/reify",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Native in-process Reify compiler and bounded HTTP transport",
+  "license": "MIT OR Apache-2.0",
+  "main": "index.cjs",
+  "types": "index.d.ts",
+  "exports": {".": {"types": "./index.d.ts", "default": "./index.cjs"}},
+  "files": ["index.cjs", "index.d.ts", "reify.node", "README.md"],
+  "engines": {"node": ">=20.17.0"},
+  "napi": {"binaryName": "reify"},
+  "scripts": {
+    "build": "napi build --no-js --dts index.d.ts",
+    "build:release": "npm run build -- --release -- --locked",
+    "test": "node --test tests/*.test.cjs",
+    "typecheck": "tsc --project tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.11.1",
+    "@types/node": "^20.0.0",
+    "typescript": "^5.9.0"
+  }
+}
