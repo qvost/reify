@@ -242,6 +242,22 @@ edge with unused fields, and encoded Unicode escapes whose source is six times
 the decoded payload size. These are bounded adversarial checks, not exhaustive
 fuzzing or throughput measurements.
 
+Both CDP reply parsers accept `error.code` only as a signed or unsigned JSON
+integer. Missing or wrong-typed codes produce the same fixed diagnostic; arbitrary
+error fields and malformed code values are never copied into the returned
+`ReifyError`. Valid integer codes, including negative CDP codes, retain their
+numeric value. This protects emitted diagnostics from untrusted content and
+unbounded code-string copying; it does not bound the already received message,
+its parsed JSON value, or browser/process memory.
+
+```sh
+cargo test -p reify-probe --lib cdp::error_code_tests
+```
+
+The regression first reproduced an echoed private sentinel in the direct parser.
+The focused checks then cover both parser paths, signed/unsigned integer controls,
+missing codes, and string, null, boolean, fractional, array and object values.
+
 The CLI fixture holds the attach reply while sending individually valid 6 MiB
 events. Two events preserve ordinary capture and synthesis; a third stops setup
 before navigation, response-body fetching or cookie extraction. The fixture

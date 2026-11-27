@@ -102,16 +102,25 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::E
     Value::deserialize(d).map(Some)
 }
 
+fn command_rejected(error: &Value) -> ReifyError {
+    let code = error.get("code").and_then(|code| {
+        code.as_i64()
+            .map(|code| code.to_string())
+            .or_else(|| code.as_u64().map(|code| code.to_string()))
+    });
+    failure(
+        "CDP command rejected with code",
+        code.as_deref().unwrap_or("invalid error code"),
+    )
+}
+
 /// Parses a raw Chrome DevTools Protocol JSON message into an [`Incoming`] enum.
 /// Decode a CDP envelope directly into typed metadata and owned payloads.
 pub fn parse_message(text: &str) -> Result<Incoming, ReifyError> {
     let wire: IncomingWire = serde_json::from_str(text)?;
     if let Some(id) = wire.id.as_ref().and_then(Value::as_u64) {
         let result = if let Some(error) = wire.error {
-            Err(failure(
-                "CDP command rejected with code",
-                error.get("code").unwrap_or(&Value::Null),
-            ))
+            Err(command_rejected(&error))
         } else {
             wire.result
                 .ok_or_else(|| failure("CDP response", "missing result"))
@@ -148,10 +157,7 @@ fn parse_filtered(text: &str, methods: &[&str]) -> Result<Option<Incoming>, Reif
     let wire: FilteredWire<'_> = serde_json::from_str(text)?;
     if let Some(id) = wire.id.as_ref().and_then(Value::as_u64) {
         let result = if let Some(error) = wire.error {
-            Err(failure(
-                "CDP command rejected with code",
-                error.get("code").unwrap_or(&Value::Null),
-            ))
+            Err(command_rejected(&error))
         } else {
             wire.result
                 .ok_or_else(|| failure("CDP response", "missing result"))
@@ -392,6 +398,67 @@ mod filter_tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod error_code_tests {
+    use super::*;
+
+    fn error_text(text: &str, filtered: bool) -> String {
+        let incoming = if filtered {
+            parse_filtered(text, &[]).unwrap().unwrap()
+        } else {
+            parse_message(text).unwrap()
+        };
+        match incoming {
+            Incoming::Reply(1, Err(error)) => error.to_string(),
+            _ => panic!("expected rejected command reply"),
+        }
+    }
+
+    #[test]
+    fn malformed_error_codes_do_not_escape_through_either_parser() {
+        let secret = "private-code-".repeat(16);
+        let malformed_codes = [
+            serde_json::json!(secret),
+            serde_json::json!(null),
+            serde_json::json!(true),
+            serde_json::json!(12.5),
+            serde_json::json!(["private-code"]),
+            serde_json::json!({"value": "private-code"}),
+        ];
+        let expected = "execution failed: CDP command rejected with code: invalid error code";
+        let messages = malformed_codes
+            .into_iter()
+            .map(|code| serde_json::json!({"id": 1, "error": {"code": code}}).to_string())
+            .chain(std::iter::once(
+                serde_json::json!({"id": 1, "error": {}}).to_string(),
+            ));
+        for message in messages {
+            for filtered in [false, true] {
+                assert_eq!(error_text(&message, filtered), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn signed_and_unsigned_integer_codes_are_preserved_in_both_parsers() {
+        for code in [-32000_i64, 0, i64::MAX] {
+            let message = serde_json::json!({"id": 1, "error": {"code": code}}).to_string();
+            let expected = format!("execution failed: CDP command rejected with code: {code}");
+            for filtered in [false, true] {
+                assert_eq!(error_text(&message, filtered), expected);
+            }
+        }
+        let message = serde_json::json!({"id": 1, "error": {"code": u64::MAX}}).to_string();
+        let expected = format!(
+            "execution failed: CDP command rejected with code: {}",
+            u64::MAX
+        );
+        for filtered in [false, true] {
+            assert_eq!(error_text(&message, filtered), expected);
+        }
     }
 }
 
