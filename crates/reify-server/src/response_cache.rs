@@ -11,6 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod headers;
+pub(crate) use headers::{cache_policy, revalidated_headers};
+
 pub(crate) type Key = (u64, bool, String);
 pub(crate) struct Entry {
     pub bytes: Bytes,
@@ -77,7 +80,9 @@ impl ResponseCache {
     }
     pub fn insert(&self, key: Key, entry: Arc<Entry>) {
         // A mutation invalidates requests which began before it completed too.
-        if key.0 == self.generation.load(Ordering::Acquire) {
+        if key.0 == self.generation.load(Ordering::Acquire)
+            && headers::within_limits(&entry.headers)
+        {
             self.entries.insert(key, entry);
         }
     }
@@ -125,6 +130,48 @@ mod tests {
         cache.invalidate_all();
         cache.insert(key.clone(), entry);
         assert!(cache.get(&key).is_none());
+    }
+    #[test]
+    fn metadata_admission_covers_all_insertions_and_preserves_a_valid_incumbent() {
+        let cache = ResponseCache::new();
+        let key = cache.key(false, "http://localhost/");
+        let policy = HttpCachePolicy {
+            max_age: Duration::from_secs(60),
+            stale_while_revalidate: Duration::ZERO,
+            initial_age: Duration::ZERO,
+        };
+        let incumbent = Arc::new(Entry::new(
+            Bytes::from_static(b"valid"),
+            HeaderMap::new(),
+            policy,
+        ));
+        cache.insert(key.clone(), Arc::clone(&incumbent));
+        let mut too_many_bytes = HeaderMap::new();
+        too_many_bytes.insert(
+            "x",
+            http::HeaderValue::from_bytes(&vec![b'a'; 65_536]).unwrap(),
+        );
+        let mut too_many_fields = HeaderMap::new();
+        for _ in 0..129 {
+            too_many_fields.append("x", http::HeaderValue::from_static("v"));
+        }
+        for headers in [too_many_bytes, too_many_fields] {
+            cache.insert(
+                key.clone(),
+                Arc::new(Entry::new(
+                    Bytes::from_static(b"excess"),
+                    headers.clone(),
+                    policy,
+                )),
+            );
+            assert!(Arc::ptr_eq(&cache.get(&key).unwrap(), &incumbent));
+            let new_key = cache.key(false, "http://localhost/other");
+            cache.insert(
+                new_key.clone(),
+                Arc::new(Entry::new(Bytes::new(), headers, policy)),
+            );
+            assert!(cache.get(&new_key).is_none());
+        }
     }
     #[test]
     #[ignore = "release-only microbenchmark; run scripts/verify-roadmap.sh"]

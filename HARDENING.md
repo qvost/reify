@@ -69,6 +69,69 @@ errors, finite inspection of infinite sources, binding admission reuse, and
 verified H1/H2/H3 successes after rejection. They are bounded adversarial checks,
 not an exhaustive fuzzing campaign or a proof about other dependency paths.
 
+## Response cache metadata
+
+One representation's metadata is bounded to **128 fields** and **65,536 combined
+name/value bytes**, using the same allocation-free accounting as request headers.
+Every repeated value counts as a field and includes its header name in the byte
+total. Exact limits are accepted. The shared insertion boundary enforces this
+even for internal callers; a rejected replacement does not overwrite an admitted
+incumbent. Ordinary HTTP 200 responses above this metadata budget still execute
+within the existing body limits, but receive no positive cache freshness hint
+and are not stored. Direct proxy results omit the hint; MCP supplies its usual
+zero-TTL hint. The streaming path checks admission before cloning metadata or creating
+an extra cache-fill body buffer.
+
+Small, individually valid 304 responses can otherwise accumulate distinct header
+names across revalidations until `http::HeaderMap::append` panics. Revalidation now
+checks a borrowed view of the final map **before cloning header values or
+allocating its destination**. All values of replaced names are removed from the
+old view, old Age and Date are retired, and updates preserve their repeated-value
+ordering, binary bytes, and sensitive flags. Construction uses `try_append` as a
+second fallible boundary. Inputs and published snapshots remain immutable.
+
+An excessive merge returns a generic `ReifyError::ExecutionError` without header
+names or values, evicts the stored entry, and records an upstream failure rather
+than local capacity pressure or a healthy validation. There is no automatic
+redispatch for that failed call. JSON/SSE report a tool error; a subsequent
+admitted call can fetch and cache a fresh response without the old validator.
+SWR may already have returned stale bytes; failed background validation evicts
+the entry and releases its refresh guard without extending freshness.
+
+These limits cover retained response-cache metadata, including amplification
+over time. They do not change wire-decoder limits, bound trailers or upstream
+input already held by dependencies, or prove a process/RSS bound. The independent
+Moka weighted capacity and existing response-body limits remain in force.
+
+```sh
+cargo test -p reify-server --lib response_cache
+cargo test -p reify-server --lib proxy::cache_metadata_tests
+cargo test -p reify-server --test cache_metadata
+```
+
+The checks cover count/byte edges, duplicate and binary fields, sensitive flags,
+replacement precedence, Age/Date retirement, 256 generated merge pairs against
+an independent model, 512 rejected growth attempts, and an actual loopback 304
+against a dependency-capacity stored entry. Public proxy and MCP JSON/SSE checks
+verify error redaction, recovery with exact upstream-call counts, cache bypass,
+and real SWR refresh behavior. The dependency-capacity fixture first reproduced
+the original panic before the fix; it is a seeded accumulated-state regression,
+not a claim that a single network response can supply that many fields.
+
+Exercise the actual optimized CLI, including normal document discovery, JSON and
+SSE tool calls, metadata rejection, replacement, exact recovery dispatch counts,
+and clean shutdown without Chromium or external services:
+
+```sh
+cargo build --release -p reify-cli
+python3 scripts/smoke_cache_metadata.py --binary target/release/reify
+```
+
+The smoke prints JSON with the executable SHA-256 and checked upstream-call
+counts. Discovery traffic is excluded from those counts. The unit/private proxy
+tests cover seeded dependency-capacity state, and the integration suite also
+covers incremental wire SSE; the CLI smoke uses document tools.
+
 ## Fallible Rust APIs
 
 The following helpers now return `Result<_, ReifyError>` instead of asserting

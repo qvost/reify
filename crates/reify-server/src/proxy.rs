@@ -1,11 +1,13 @@
 //! Bounded upstream invocation. Redirects are disabled to prevent credential forwarding.
 #[cfg(test)]
+mod cache_metadata_tests;
+#[cfg(test)]
 #[path = "proxy/websocket_tests.rs"]
 mod websocket_tests;
 mod workflow;
 use crate::{
     failure,
-    response_cache::{Entry, Key, ResponseCache},
+    response_cache::{Entry, Key, ResponseCache, cache_policy, revalidated_headers},
 };
 use bytes::Bytes;
 use chrono::Utc;
@@ -339,9 +341,8 @@ impl UpstreamProxy {
             .execute(&self.client, request, early)
             .await?;
         let status = response.status().as_u16();
-        let response_headers = response.headers().clone();
         let policy = if status == 200 && key.is_some() {
-            HttpCachePolicy::from_headers(&response_headers, start.elapsed())
+            cache_policy(response.headers(), start.elapsed())
         } else {
             None
         };
@@ -357,7 +358,7 @@ impl UpstreamProxy {
             let fill = key.zip(policy).map(|(key, policy)| StreamFill {
                 cache: self.cache.clone(),
                 key,
-                headers: response_headers,
+                headers: response.headers().clone(),
                 policy,
                 bytes: Vec::new(),
                 started: Instant::now(),
@@ -594,18 +595,18 @@ impl UpstreamProxy {
                 }
                 return Err(failure("upstream returned a mismatched revalidation ETag"));
             }
-            completion.success();
-            let updates = headers;
-            headers = previous.headers.clone();
-            headers.remove(http::header::AGE);
-            headers.remove(http::header::DATE);
-            for name in updates.keys() {
-                headers.remove(name);
-                for value in updates.get_all(name) {
-                    headers.append(name.clone(), value.clone());
+            headers = match revalidated_headers(&previous.headers, &headers) {
+                Ok(headers) => headers,
+                Err(error) => {
+                    completion.failure();
+                    if let Some(key) = &key {
+                        self.cache.remove(key);
+                    }
+                    return Err(error);
                 }
-            }
-            let policy = HttpCachePolicy::from_headers(&headers, delay);
+            };
+            completion.success();
+            let policy = cache_policy(&headers, delay);
             if let Some(key) = key {
                 self.cache.remove(&key);
                 if let Some(policy) = policy {
@@ -657,7 +658,7 @@ impl UpstreamProxy {
         completion.success();
         let bytes = Bytes::from(bytes);
         let policy = (status == 200 && key.is_some())
-            .then(|| HttpCachePolicy::from_headers(&headers, start.elapsed()))
+            .then(|| cache_policy(&headers, start.elapsed()))
             .flatten();
         if let Some(key) = key {
             if status < 500 {

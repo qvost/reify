@@ -11,6 +11,9 @@ cargo test --release -p reify-core --test credential_headers
 cargo test --release -p reify-bridge --test header_limits
 cargo test --release -p reify-transport --lib tests::header_limits
 cargo test --release -p reify-server --test resilience oversized_credentials
+cargo test --release -p reify-server --lib response_cache
+cargo test --release -p reify-server --lib proxy::cache_metadata_tests
+cargo test --release -p reify-server --test cache_metadata
 cargo test --release -p reify-bindings --test transport header_budget
 cargo test --release -p reify-core --test hardening
 cargo test --release -p reify-synth --test hardening

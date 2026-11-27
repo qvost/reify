@@ -246,6 +246,20 @@ a matching 304 retains the body and merges policy headers. Failed refreshes neve
 extend the stale window. Successful mutations invalidate the cache and fence late
 fills from requests started before the mutation.
 
+Stored response metadata admits at most **128 fields** (including repeated values)
+and **64 KiB of combined name/value bytes**. A larger initial response still
+executes under the usual body limits, but bypasses storage and positive freshness hints;
+wire SSE does not allocate a cache-fill buffer for it. Every cache insertion
+checks this policy. Revalidation checks the effective merged headers before
+allocating a new map, counting replacements only once and retiring old Age/Date
+fields. Excessive merged metadata evicts the entry and returns a redacted
+`ReifyError::ExecutionError`, counted as an upstream failure. JSON and SSE callers
+receive a tool error; the next admitted request fetches without the old validator.
+An already served SWR result remains usable, while its rejected background
+refresh evicts the entry and releases its guard. These are cache-retention bounds,
+not network decoder, transport trailer, or whole-process memory limits. See
+[hardening checks](../../HARDENING.md#response-cache-metadata) for reproduction.
+
 Compiled calls publish `X-Reify-Cache: HIT | MISS | STALE` and result metadata
 `_meta["reify/cache"]`. A synchronously validated 304 reports HIT. Cold wire SSE
 requests remain incremental and admit their bodies only after successful bounded
