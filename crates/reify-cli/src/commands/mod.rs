@@ -9,8 +9,9 @@ use crate::{Cli, CliError, Command, failure, ui};
 use reify_core::domain::Target;
 use reify_core::profiles::registry::ProfileCatalog;
 use reify_probe::ProbeEngine;
-use reify_server::{AppBuilder, ReifyServer, store::CachedApp};
+use reify_server::{AppBuilder, ReifyServer, ReifyTelemetry, store::CachedApp};
 use reify_synth::SynthEngine;
+use reify_telemetry::{CompileStage, SpanOperation};
 use std::{
     collections::HashMap,
     future::Future,
@@ -94,6 +95,13 @@ impl AppBuilder for CliBuilder {
         &self,
         target: Target,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, reify_core::ReifyError>> + Send + '_>> {
+        self.build_with_telemetry(target, None)
+    }
+    fn build_with_telemetry(
+        &self,
+        target: Target,
+        telemetry: Option<ReifyTelemetry>,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, reify_core::ReifyError>> + Send + '_>> {
         Box::pin(async move {
             if self.profiles_enabled {
                 let started = Instant::now();
@@ -115,12 +123,19 @@ impl AppBuilder for CliBuilder {
                     return Ok(app);
                 }
             }
-            self.build_live(target).await
+            self.build_live_with_telemetry(target, telemetry).await
         })
     }
     fn build_live(
         &self,
         target: Target,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, reify_core::ReifyError>> + Send + '_>> {
+        self.build_live_with_telemetry(target, None)
+    }
+    fn build_live_with_telemetry(
+        &self,
+        target: Target,
+        telemetry: Option<ReifyTelemetry>,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, reify_core::ReifyError>> + Send + '_>> {
         Box::pin(async move {
             let permit =
@@ -128,21 +143,45 @@ impl AppBuilder for CliBuilder {
                     reify_core::ReifyError::ExecutionError("compiler stopped".into())
                 })?;
             let started = Instant::now();
-            let captured = self.probe.probe(&target, self.timeout).await?;
+            let capture = self.probe.probe(&target, self.timeout).await;
+            if let Some(telemetry) = &telemetry {
+                telemetry.record_compile(CompileStage::Capture, started.elapsed(), capture.is_ok());
+            }
+            let captured = capture?;
             let capture_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
             let frames = captured.frames.len();
             let synth = self.synth.clone();
+            let synthesis_telemetry = telemetry.clone();
             let (app, synthesis_ms) = tokio::task::spawn_blocking(move || {
                 // A started blocking job outlives a canceled awaiter. Keep the
                 // builder slot in the job until synthesis has actually stopped.
                 let _permit = permit;
-                let output = synth.synthesize_with_documents(
-                    &target,
-                    &captured.frames,
-                    &captured.auth,
-                    &captured.final_url,
-                    &captured.documents,
-                )?;
+                let synthesis_started = synthesis_telemetry.as_ref().map(|_| Instant::now());
+                let synthesize = || {
+                    synth.synthesize_with_documents(
+                        &target,
+                        &captured.frames,
+                        &captured.auth,
+                        &captured.final_url,
+                        &captured.documents,
+                    )
+                };
+                let output = match synthesis_telemetry
+                    .as_ref()
+                    .and_then(|telemetry| telemetry.span(SpanOperation::Synthesis))
+                {
+                    Some(span) => span.in_scope(synthesize),
+                    None => synthesize(),
+                };
+                if let (Some(telemetry), Some(started)) = (&synthesis_telemetry, synthesis_started)
+                {
+                    telemetry.record_compile(
+                        CompileStage::Synthesis,
+                        started.elapsed(),
+                        output.is_ok(),
+                    );
+                }
+                let output = output?;
                 Ok::<_, reify_core::ReifyError>((
                     CachedApp {
                         target,
@@ -195,6 +234,31 @@ impl Drop for Watcher {
 /// Servers drain for up to five seconds. Short commands and active capture are
 /// canceled promptly; the probe's browser owner handles process reaping.
 pub async fn run_with_shutdown<F>(cli: Cli, shutdown: F) -> Result<(), CliError>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let telemetry = configured_telemetry(&cli)?;
+    run_with_shutdown_and_telemetry(cli, shutdown, telemetry).await
+}
+
+/// Configure OTLP only for commands that start a Reify HTTP gateway.
+pub fn configured_telemetry(cli: &Cli) -> Result<Option<ReifyTelemetry>, CliError> {
+    if !matches!(&cli.command, None | Some(Command::Serve { .. })) {
+        return Ok(None);
+    }
+    cli.otlp_endpoint
+        .as_deref()
+        .map(ReifyTelemetry::new)
+        .transpose()
+        .map_err(Into::into)
+}
+
+/// Run a checked invocation with an explicitly configured telemetry owner.
+pub async fn run_with_shutdown_and_telemetry<F>(
+    cli: Cli,
+    shutdown: F,
+    telemetry: Option<ReifyTelemetry>,
+) -> Result<(), CliError>
 where
     F: Future<Output = ()> + Send + 'static,
 {
@@ -261,6 +325,10 @@ where
         profiles_enabled: !cli.fresh,
         community_profiles: community_profiles.clone(),
     }));
+    let server = match telemetry.clone() {
+        Some(telemetry) => server.with_telemetry(telemetry)?,
+        None => server,
+    };
     match cli.command {
         Some(Command::Bench(options)) => {
             let report = tokio::select! {

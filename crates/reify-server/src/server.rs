@@ -11,6 +11,7 @@ use reify_core::profiles::registry::ProfileCatalog;
 use reify_core::{ReifyError, cache::CacheKey, domain::Target};
 use reify_probe::ProbeEngine;
 use reify_synth::SynthEngine;
+use reify_telemetry::{CompileStage, MountCacheOutcome, ReifyTelemetry, SpanOperation};
 use std::{
     future::Future,
     net::SocketAddr,
@@ -28,12 +29,28 @@ pub trait AppBuilder: Send + Sync + 'static {
         &self,
         target: Target,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>>;
+    /// Build with optional telemetry supplied by the owning server.
+    fn build_with_telemetry(
+        &self,
+        target: Target,
+        _telemetry: Option<ReifyTelemetry>,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        self.build(target)
+    }
     /// Force discovery for a fresh request or recovery after upstream drift.
     fn build_live(
         &self,
         target: Target,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         self.build(target)
+    }
+    /// Force a live build with optional telemetry supplied by the owning server.
+    fn build_live_with_telemetry(
+        &self,
+        target: Target,
+        _telemetry: Option<ReifyTelemetry>,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        self.build_live(target)
     }
 }
 /// Production Chromium probe plus deterministic synth compiler.
@@ -74,6 +91,13 @@ impl AppBuilder for BrowserAppBuilder {
         &self,
         target: Target,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        self.build_with_telemetry(target, None)
+    }
+    fn build_with_telemetry(
+        &self,
+        target: Target,
+        telemetry: Option<ReifyTelemetry>,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         Box::pin(async move {
             if self.profiles_enabled {
                 if let Some((_, app)) = prewarmed_app(target.clone())? {
@@ -83,12 +107,19 @@ impl AppBuilder for BrowserAppBuilder {
                     return Ok(app);
                 }
             }
-            self.build_live(target).await
+            self.build_live_with_telemetry(target, telemetry).await
         })
     }
     fn build_live(
         &self,
         target: Target,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        self.build_live_with_telemetry(target, None)
+    }
+    fn build_live_with_telemetry(
+        &self,
+        target: Target,
+        telemetry: Option<ReifyTelemetry>,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         Box::pin(async move {
             let permit = self
@@ -97,16 +128,40 @@ impl AppBuilder for BrowserAppBuilder {
                 .acquire_owned()
                 .await
                 .map_err(|_| failure("compiler closed"))?;
-            let output = self.probe.probe(&target, Duration::from_secs(30)).await?;
+            let capture_started = telemetry.as_ref().map(|_| Instant::now());
+            let capture = self.probe.probe(&target, Duration::from_secs(30)).await;
+            if let (Some(telemetry), Some(started)) = (&telemetry, capture_started) {
+                telemetry.record_compile(CompileStage::Capture, started.elapsed(), capture.is_ok());
+            }
+            let output = capture?;
             let synth = self.synth.clone();
+            let synthesis_telemetry = telemetry.clone();
             admission::blocking(permit, move || {
-                let compiled = synth.synthesize_with_documents(
-                    &target,
-                    &output.frames,
-                    &output.auth,
-                    &output.final_url,
-                    &output.documents,
-                )?;
+                let started = synthesis_telemetry.as_ref().map(|_| Instant::now());
+                let synthesize = || {
+                    synth.synthesize_with_documents(
+                        &target,
+                        &output.frames,
+                        &output.auth,
+                        &output.final_url,
+                        &output.documents,
+                    )
+                };
+                let compiled = match synthesis_telemetry
+                    .as_ref()
+                    .and_then(|telemetry| telemetry.span(SpanOperation::Synthesis))
+                {
+                    Some(span) => span.in_scope(synthesize),
+                    None => synthesize(),
+                };
+                if let (Some(telemetry), Some(started)) = (&synthesis_telemetry, started) {
+                    telemetry.record_compile(
+                        CompileStage::Synthesis,
+                        started.elapsed(),
+                        compiled.is_ok(),
+                    );
+                }
+                let compiled = compiled?;
                 Ok(CachedApp {
                     target,
                     tools: compiled.tools,
@@ -168,6 +223,7 @@ pub(crate) struct State {
     admission: CompilationAdmission,
     tokens: MountTokens,
     pub origins: Vec<String>,
+    pub telemetry: Option<ReifyTelemetry>,
 }
 impl State {
     pub async fn mount(&self, target: Target) -> Result<MountedGeneration, ReifyError> {
@@ -194,17 +250,58 @@ impl State {
         let domain_key = CacheKey::from_target(&target);
         let document_key = CacheKey::from_document(&target);
         if !fresh && let Some(mount) = self.cached_mount(document_key, domain_key).await {
+            if let Some(telemetry) = &self.telemetry {
+                telemetry.record_mount_cache(MountCacheOutcome::Hit);
+            }
             return Ok(mount);
         }
         let _compilation = self.admission.enter(domain_key).await?;
         if !fresh && let Some(mount) = self.cached_mount(document_key, domain_key).await {
+            if let Some(telemetry) = &self.telemetry {
+                telemetry.record_mount_cache(MountCacheOutcome::Hit);
+            }
             return Ok(mount);
         }
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.record_mount_cache(if fresh {
+                MountCacheOutcome::Bypass
+            } else {
+                MountCacheOutcome::Miss
+            });
+        }
+        let started = self.telemetry.as_ref().map(|_| Instant::now());
+        let build = self.build_mount(target, fresh, document_key, domain_key);
+        let result = match self
+            .telemetry
+            .as_ref()
+            .and_then(|telemetry| telemetry.span(SpanOperation::ColdMount))
+        {
+            Some(span) => {
+                use tracing::Instrument;
+                build.instrument(span).await
+            }
+            None => build.await,
+        };
+        if let (Some(telemetry), Some(started)) = (&self.telemetry, started) {
+            telemetry.record_compile(CompileStage::ColdMount, started.elapsed(), result.is_ok());
+        }
+        result
+    }
+    async fn build_mount(
+        &self,
+        target: Target,
+        fresh: bool,
+        document_key: CacheKey,
+        domain_key: CacheKey,
+    ) -> Result<MountedGeneration, ReifyError> {
         let requested = target.clone();
+        let telemetry = self.telemetry.clone();
         let built = if fresh {
-            self.builder.build_live(target).await?
+            self.builder
+                .build_live_with_telemetry(target, telemetry)
+                .await?
         } else {
-            self.builder.build(target).await?
+            self.builder.build_with_telemetry(target, telemetry).await?
         };
         let key = built.key();
         if built.target != requested || !built.valid_for(key) {
@@ -322,6 +419,7 @@ impl ReifyServer {
                 admission: CompilationAdmission::default(),
                 tokens: MountTokens::new(),
                 origins: vec![],
+                telemetry: None,
             }),
         }
     }
@@ -339,6 +437,14 @@ impl ReifyServer {
             }
         }
         state.origins = origins;
+        Ok(self)
+    }
+    /// Enable OTLP export, Prometheus scraping, and request instrumentation.
+    /// Configure before cloning the server or constructing a router.
+    pub fn with_telemetry(mut self, telemetry: ReifyTelemetry) -> Result<Self, ReifyError> {
+        let state = Arc::get_mut(&mut self.state)
+            .ok_or_else(|| failure("configure telemetry before sharing the server"))?;
+        state.telemetry = telemetry.is_enabled().then_some(telemetry);
         Ok(self)
     }
     /// Resolve a BLAKE3 cache entry or compile it once, sharing the HTTP handler path.
@@ -377,6 +483,7 @@ impl ReifyServer {
     pub fn router(&self) -> axum::Router {
         axum::Router::new()
             .route("/mcp", axum::routing::post(handler::handle))
+            .route("/metrics", axum::routing::get(crate::metrics::handle))
             .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
             .with_state(self.state.clone())
     }

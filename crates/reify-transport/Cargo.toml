@@ -8,12 +8,14 @@ description = "Bounded HTTP/2 and HTTP/3 connection pools with replay-safe QUIC 
 
 [dependencies]
 reify-core = { path = "../reify-core" }
+reify-telemetry = { path = "../reify-telemetry" }
 tokio.workspace = true
 bytes.workspace = true
 http.workspace = true
 url.workspace = true
 reqwest = { version = "0.12.28", default-features = false, features = ["http2", "rustls-tls"] }
 futures-util = "0.3"
+tracing.workspace = true
 tower = { version = "0.5.3", default-features = false }
 http-body = "1"
 h3 = "0.0.8"
@@ -22,6 +24,7 @@ rustls = { version = "0.23.46", default-features = false, features = ["std", "ri
 webpki-roots = "1"
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
 tokio = { workspace = true, features = ["test-util"] }
 rcgen = "0.14.10"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }

@@ -81,6 +81,9 @@ fn parse_registry(value: &str) -> Result<Url, String> {
     }
     Ok(url)
 }
+fn parse_otlp_endpoint(value: &str) -> Result<String, String> {
+    reify_server::validate_endpoint(value).map_err(|error| error.to_string())
+}
 /// Configure an agent to connect to the Reify gateway.
 #[derive(Debug, clap::Args)]
 pub struct InstallArgs {
@@ -164,6 +167,16 @@ pub struct Cli {
     /// Local scoped public-key policy (default: <profile-dir>/trust.json).
     #[arg(long, global = true, env = "REIFY_PROFILE_TRUST", value_name = "PATH")]
     pub profile_trust: Option<PathBuf>,
+    /// OTLP/HTTP base endpoint for traces and metrics.
+    #[arg(
+        long,
+        global = true,
+        env = "OTEL_EXPORTER_OTLP_ENDPOINT",
+        hide_env_values = true,
+        value_name = "URL",
+        value_parser = parse_otlp_endpoint
+    )]
+    pub otlp_endpoint: Option<String>,
 }
 /// Supported developer commands.
 #[derive(Debug, Subcommand)]

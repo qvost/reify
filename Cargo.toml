@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/reify-core", "crates/reify-probe", "crates/reify-synth", "crates/reify-server", "crates/reify-cli", "crates/reify-bridge", "crates/reify-transport", "bindings/common", "bindings/python", "bindings/node"]
+members = ["crates/reify-core", "crates/reify-probe", "crates/reify-synth", "crates/reify-server", "crates/reify-cli", "crates/reify-bridge", "crates/reify-transport", "crates/reify-telemetry", "bindings/common", "bindings/python", "bindings/node"]
 resolver = "2"
 
 [profile.release]
@@ -23,6 +23,12 @@ thiserror = "2.0"
 blake3 = "1.5"
 url = { version = "2.5", features = ["serde"] }
 tracing = "0.1"
+opentelemetry = { version = "=0.33.1", default-features = false, features = ["trace", "metrics"] }
+opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace", "metrics"] }
+opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls", "trace", "metrics"] }
+opentelemetry-prometheus = { version = "=0.33.1", default-features = false }
+tracing-opentelemetry = { version = "=0.34.0", default-features = false }
+prometheus = "0.14"
 chrono = { version = "0.4", features = ["serde"] }
 bytes = "1.9"
 http = "1.2"

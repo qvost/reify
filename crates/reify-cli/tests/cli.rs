@@ -61,6 +61,26 @@ fn test_cli_argument_parsing() {
     assert_eq!(parsed.goal, vec!["search", "flights"]);
     let parsed = Cli::parse_checked_from(["reify", "serve"]).unwrap();
     assert!(matches!(parsed.command,Some(Command::Serve{host,port:8080}) if host=="127.0.0.1"));
+    let parsed = Cli::parse_checked_from([
+        "reify",
+        "serve",
+        "--otlp-endpoint",
+        "https://collector.example/otlp",
+    ])
+    .unwrap();
+    assert_eq!(
+        parsed.otlp_endpoint.as_deref(),
+        Some("https://collector.example/otlp")
+    );
+    assert!(
+        Cli::parse_checked_from([
+            "reify",
+            "serve",
+            "--otlp-endpoint",
+            "http://user:secret@collector.example",
+        ])
+        .is_err()
+    );
     let parsed =
         Cli::parse_checked_from(["reify", "serve", "--host", "::1", "--port", "9000"]).unwrap();
     assert!(matches!(

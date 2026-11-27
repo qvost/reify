@@ -20,6 +20,7 @@ use reify_core::{
     html::Document,
     mcp::{CacheHint, CacheScope, ContentBlock, ToolCallResult},
 };
+use reify_telemetry::{ReifyTelemetry, ResponseCacheOutcome, SpanOperation};
 use serde_json::{Value, json};
 use std::{
     pin::Pin,
@@ -108,14 +109,23 @@ pub struct UpstreamProxy {
     resilience: crate::resilience::Resilience,
     websocket_slots: Arc<tokio::sync::Semaphore>,
     workflow_slots: Arc<tokio::sync::Semaphore>,
+    telemetry: Option<ReifyTelemetry>,
 }
 impl UpstreamProxy {
     /// Configure a pooled client; no automatic retries of mutation methods.
     pub fn new() -> Result<Self, ReifyError> {
-        let client = reify_transport::Client::builder()
+        Self::new_with_telemetry(None)
+    }
+    /// Configure the pooled client with optional shared server telemetry.
+    pub fn new_with_telemetry(telemetry: Option<ReifyTelemetry>) -> Result<Self, ReifyError> {
+        let mut builder = reify_transport::Client::builder()
             .user_agent(concat!("reify/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(20))
+            .timeout(Duration::from_secs(20));
+        if let Some(telemetry) = &telemetry {
+            builder = builder.telemetry(telemetry.clone());
+        }
+        let client = builder
             .build()
             .map_err(|_| failure("cannot construct upstream client"))?;
         Ok(Self {
@@ -125,7 +135,48 @@ impl UpstreamProxy {
             websocket_slots: crate::websocket::shared_slots(),
             workflow_slots: workflow::shared_slots(),
             bridge: reify_bridge::BridgeClient::from_env()?,
+            telemetry,
         })
+    }
+
+    fn observe_response_cache(&self, cacheable: bool, status: CacheStatus) {
+        let Some(telemetry) = &self.telemetry else {
+            return;
+        };
+        let outcome = if !cacheable {
+            ResponseCacheOutcome::Bypass
+        } else {
+            match status {
+                CacheStatus::Hit => ResponseCacheOutcome::Hit,
+                CacheStatus::Miss => ResponseCacheOutcome::Miss,
+                CacheStatus::Stale => ResponseCacheOutcome::Stale,
+            }
+        };
+        telemetry.record_response_cache(outcome);
+    }
+
+    async fn revalidate(
+        &self,
+        request: reqwest::Request,
+        key: Option<Key>,
+        previous: Option<Arc<Entry>>,
+    ) -> Result<Fetched, ReifyError> {
+        let future = self.fetch(request, key, previous);
+        let result = match self
+            .telemetry
+            .as_ref()
+            .and_then(|telemetry| telemetry.span(SpanOperation::Revalidation))
+        {
+            Some(span) => {
+                use tracing::Instrument;
+                future.instrument(span).await
+            }
+            None => future.await,
+        };
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.record_revalidation(result.is_ok());
+        }
+        result
     }
     /// Render and invoke a synthesized tool, preserving JSON and HTTP failures.
     pub async fn execute(
@@ -213,6 +264,30 @@ impl UpstreamProxy {
         headers: &http::HeaderMap,
         policy: RequestPolicy,
     ) -> Result<ProxyResponse, ReifyError> {
+        let future =
+            self.execute_http_prepared_inner(tool, prepared, arguments, auth, headers, policy);
+        match self
+            .telemetry
+            .as_ref()
+            .and_then(|telemetry| telemetry.span(SpanOperation::ResponseCache))
+        {
+            Some(span) => {
+                use tracing::Instrument;
+                future.instrument(span).await
+            }
+            None => future.await,
+        }
+    }
+
+    async fn execute_http_prepared_inner(
+        &self,
+        tool: &CompiledTool,
+        prepared: &reify_synth::compiler::PreparedTool,
+        arguments: &Value,
+        auth: &AuthContext,
+        headers: &http::HeaderMap,
+        policy: RequestPolicy,
+    ) -> Result<ProxyResponse, ReifyError> {
         let request = self
             .prepare_request(tool, prepared, arguments, auth, headers)
             .await?;
@@ -225,7 +300,19 @@ impl UpstreamProxy {
         let key = (policy == RequestPolicy::Ordinary)
             .then(|| self.cache_key(&request, tool, headers))
             .flatten();
+        let cacheable = key.is_some();
         let stored = key.as_ref().and_then(|key| self.cache.get(key));
+        let cache_status = stored.as_ref().map_or(CacheStatus::Miss, |entry| {
+            let age = entry.stored.elapsed();
+            if !entry.policy.remaining(age).is_zero() {
+                CacheStatus::Hit
+            } else if entry.policy.allows_stale(age) {
+                CacheStatus::Stale
+            } else {
+                CacheStatus::Miss
+            }
+        });
+        self.observe_response_cache(cacheable, cache_status);
         let fetched = if let Some(entry) = &stored {
             let age = entry.stored.elapsed();
             if !entry.policy.remaining(age).is_zero() {
@@ -237,7 +324,7 @@ impl UpstreamProxy {
                     let entry = Arc::clone(entry);
                     tokio::spawn(async move {
                         let _guard = guard;
-                        if proxy.fetch(request, key, Some(entry)).await.is_err() {
+                        if proxy.revalidate(request, key, Some(entry)).await.is_err() {
                             tracing::debug!("background response revalidation failed");
                         }
                     });
@@ -357,6 +444,7 @@ impl UpstreamProxy {
             .prepare_request(tool, prepared, arguments, auth, headers)
             .await?;
         let key = self.cache_key(&request, tool, headers);
+        let cacheable = key.is_some();
         let previous = key.as_ref().and_then(|key| self.cache.get(key));
         if let Some(entry) = &previous {
             let age = entry.stored.elapsed();
@@ -365,6 +453,14 @@ impl UpstreamProxy {
             } else {
                 CacheStatus::Stale
             };
+            self.observe_response_cache(
+                cacheable,
+                if status == CacheStatus::Stale && !entry.policy.allows_stale(age) {
+                    CacheStatus::Miss
+                } else {
+                    status
+                },
+            );
             if status == CacheStatus::Hit || entry.policy.allows_stale(age) {
                 if status == CacheStatus::Stale
                     && let Some(guard) = entry.begin_refresh()
@@ -373,7 +469,7 @@ impl UpstreamProxy {
                     let entry = Arc::clone(entry);
                     tokio::spawn(async move {
                         let _guard = guard;
-                        let _ = proxy.fetch(request, key, Some(entry)).await;
+                        let _ = proxy.revalidate(request, key, Some(entry)).await;
                     });
                 }
                 let bytes = entry.bytes.clone();
@@ -393,6 +489,7 @@ impl UpstreamProxy {
                 chunks: Box::pin(stream::once(async move { chunk })),
             });
         }
+        self.observe_response_cache(cacheable, CacheStatus::Miss);
         let mutation = self.mutation_guard(&request);
         let start = Instant::now();
         let early = if key.is_some() {
@@ -527,6 +624,7 @@ impl UpstreamProxy {
         auth: &AuthContext,
         headers: &http::HeaderMap,
     ) -> Result<StreamingProxyResponse, ReifyError> {
+        self.observe_response_cache(false, CacheStatus::Miss);
         let permit = crate::websocket::reserve(Arc::clone(&self.websocket_slots))?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
         let rendered = prepared.render(arguments)?;

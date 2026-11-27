@@ -568,7 +568,7 @@ pub(crate) async fn handle(
                     }
                 };
                 if state.proxy.get().is_none() {
-                    match UpstreamProxy::new() {
+                    match UpstreamProxy::new_with_telemetry(state.telemetry.clone()) {
                         Ok(proxy) => {
                             let _ = state.proxy.set(proxy);
                         }

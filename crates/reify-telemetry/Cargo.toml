@@ -1,0 +1,23 @@
+[package]
+name = "reify-telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Opt-in OpenTelemetry and Prometheus instrumentation for Reify"
+
+[dependencies]
+reify-core = { path = "../reify-core" }
+opentelemetry.workspace = true
+opentelemetry_sdk.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry-prometheus.workspace = true
+tracing-opentelemetry.workspace = true
+prometheus.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["registry"] }
+url.workspace = true
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
+tokio = { workspace = true, features = ["test-util"] }

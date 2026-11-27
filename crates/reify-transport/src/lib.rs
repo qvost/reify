@@ -25,6 +25,7 @@ use body::Leased;
 use http::{Method, Version, header};
 use reify_core::ReifyError;
 use reify_core::http_headers::check_header_limits;
+use reify_telemetry::{HttpProtocol, ReifyTelemetry, SpanOperation};
 use reqwest::{Request, Response, ResponseBuilderExt};
 use std::{
     collections::HashMap,
@@ -140,6 +141,7 @@ pub struct Builder {
     connect_timeout: Duration,
     agent: Option<String>,
     roots: Vec<Vec<u8>>,
+    telemetry: Option<ReifyTelemetry>,
 }
 impl Default for Builder {
     fn default() -> Self {
@@ -148,6 +150,7 @@ impl Default for Builder {
             connect_timeout: Duration::from_secs(5),
             agent: None,
             roots: Vec::new(),
+            telemetry: None,
         }
     }
 }
@@ -170,6 +173,11 @@ impl Builder {
     /// Add a DER root certificate while retaining public WebPKI roots.
     pub fn add_root_certificate_der(mut self, der: &[u8]) -> Self {
         self.roots.push(der.to_vec());
+        self
+    }
+    /// Record protocol and dispatch observations through the shared telemetry handle.
+    pub fn telemetry(mut self, telemetry: ReifyTelemetry) -> Self {
+        self.telemetry = telemetry.is_enabled().then_some(telemetry);
         self
     }
     /// Construct a cloneable pool; no network or runtime is required until use.
@@ -206,7 +214,7 @@ impl Builder {
                 })
                 .transpose()?,
         };
-        Client::from_config(config)
+        Client::from_config_with_telemetry(config, self.telemetry)
     }
 }
 struct Pool {
@@ -214,6 +222,7 @@ struct Pool {
     requests: reqwest::Client,
     origins: Mutex<HashMap<String, (Arc<Origin>, Instant)>>,
     active: Arc<Semaphore>,
+    telemetry: Option<ReifyTelemetry>,
 }
 struct Origin {
     tcp: reqwest::Client,
@@ -240,13 +249,21 @@ struct Lease {
 #[derive(Clone)]
 pub struct Client(Arc<Pool>);
 impl Client {
+    #[cfg(test)]
     fn from_config(config: Config) -> Result<Self, ReifyError> {
+        Self::from_config_with_telemetry(config, None)
+    }
+    fn from_config_with_telemetry(
+        config: Config,
+        telemetry: Option<ReifyTelemetry>,
+    ) -> Result<Self, ReifyError> {
         let requests = config.tcp()?;
         Ok(Self(Arc::new(Pool {
             config,
             requests,
             origins: Mutex::new(HashMap::new()),
             active: Arc::new(Semaphore::new(MAX_ACTIVE)),
+            telemetry,
         })))
     }
     /// Configure an isolated connection/ticket pool; clones share it. All pools
@@ -308,6 +325,38 @@ impl Client {
     /// acquiring an origin or exchange lease. A default User-Agent counts when
     /// needed; protocol-generated framing fields are outside this input budget.
     pub async fn execute(
+        &self,
+        request: Request,
+        deadline: Instant,
+        policy: EarlyDataPolicy,
+    ) -> Result<Response, ReifyError> {
+        let Some(telemetry) = &self.0.telemetry else {
+            return self.execute_inner(request, deadline, policy).await;
+        };
+        let started = Instant::now();
+        let result = match telemetry.span(SpanOperation::Transport) {
+            Some(span) => {
+                use tracing::Instrument;
+                self.execute_inner(request, deadline, policy)
+                    .instrument(span)
+                    .await
+            }
+            None => self.execute_inner(request, deadline, policy).await,
+        };
+        let protocol =
+            result
+                .as_ref()
+                .map_or(HttpProtocol::Unknown, |response| match response.version() {
+                    Version::HTTP_10 | Version::HTTP_11 => HttpProtocol::H1,
+                    Version::HTTP_2 => HttpProtocol::H2,
+                    Version::HTTP_3 => HttpProtocol::H3,
+                    _ => HttpProtocol::Unknown,
+                });
+        telemetry.record_dispatch(protocol, started.elapsed(), result.is_ok());
+        result
+    }
+
+    async fn execute_inner(
         &self,
         mut request: Request,
         deadline: Instant,

@@ -1,4 +1,5 @@
 use super::*;
+use axum::{Router, http::StatusCode, routing::post};
 use bytes::Bytes;
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -97,13 +98,23 @@ impl Peer {
     pub(crate) async fn new() -> Self {
         Self::with_names(vec!["localhost".into(), "127.0.0.1".into()]).await
     }
+    pub(crate) async fn new_with_telemetry(telemetry: ReifyTelemetry) -> Self {
+        let (listener, front) = fixture_sockets().await;
+        Self::on_sockets(
+            vec!["localhost".into(), "127.0.0.1".into()],
+            listener,
+            front,
+            Some(telemetry),
+        )
+        .await
+    }
     async fn with_names(names: Vec<String>) -> Self {
         let (listener, front) = fixture_sockets().await;
-        Self::on_sockets(names, listener, front).await
+        Self::on_sockets(names, listener, front, None).await
     }
     pub(crate) async fn ipv6(names: Vec<String>) -> Option<Self> {
         match fixture_sockets_on(std::net::Ipv6Addr::LOCALHOST.into()).await {
-            Ok((listener, front)) => Some(Self::on_sockets(names, listener, front).await),
+            Ok((listener, front)) => Some(Self::on_sockets(names, listener, front, None).await),
             Err(error) => {
                 assert!(
                     ipv6_unavailable(&error, IPV6_FAMILY_ERROR),
@@ -114,7 +125,12 @@ impl Peer {
             }
         }
     }
-    async fn on_sockets(names: Vec<String>, listener: TcpListener, front: UdpSocket) -> Self {
+    async fn on_sockets(
+        names: Vec<String>,
+        listener: TcpListener,
+        front: UdpSocket,
+        telemetry: Option<ReifyTelemetry>,
+    ) -> Self {
         let certificate = rcgen::generate_simple_self_signed(names).unwrap();
         let der = certificate.cert.der().clone();
         let key =
@@ -164,10 +180,11 @@ impl Peer {
                 }
             }
         });
-        let client = Client::builder()
-            .add_root_certificate_der(der.as_ref())
-            .build()
-            .unwrap();
+        let mut builder = Client::builder().add_root_certificate_der(der.as_ref());
+        if let Some(telemetry) = telemetry {
+            builder = builder.telemetry(telemetry);
+        }
+        let client = builder.build().unwrap();
         // SocketAddr preserves brackets for the IPv6 HTTP authority. The
         // default fixture still uses an IPv4 literal to exclude DNS ordering.
         let url = url::Url::parse(&format!("https://{address}/")).unwrap();
@@ -486,6 +503,63 @@ async fn h3_negotiates_multiplexes_and_preserves_metadata() {
         assert_eq!(response.bytes().await.unwrap(), "ok");
     }
     assert_eq!(peer.h3_connections.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn telemetry_records_real_h1_h2_h3_dispatch_protocols_and_latency() {
+    let collector = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", collector.local_addr().unwrap());
+    let collector_task = tokio::spawn(async move {
+        let app = Router::new().route("/v1/{signal}", post(|| async { StatusCode::OK }));
+        let _ = axum::serve(collector, app).await;
+    });
+    let telemetry = ReifyTelemetry::new(&endpoint).unwrap();
+
+    let peer = Peer::new_with_telemetry(telemetry.clone()).await;
+    peer.seed().await;
+    assert_eq!(peer.call("/").await.version(), Version::HTTP_3);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let http1_task = tokio::spawn(async move {
+        let app = Router::new().route("/", axum::routing::get(|| async { "ok" }));
+        let _ = axum::serve(listener, app).await;
+    });
+    let h1_client = Client::builder()
+        .telemetry(telemetry.clone())
+        .build()
+        .unwrap();
+    let h1_url = url::Url::parse(&format!("http://{address}/")).unwrap();
+    let h1_request = h1_client.get(h1_url).build().unwrap();
+    let h1_response = h1_client
+        .execute(
+            h1_request,
+            Instant::now() + Duration::from_secs(3),
+            EarlyDataPolicy::Anonymous,
+        )
+        .await
+        .unwrap();
+    assert_eq!(h1_response.version(), Version::HTTP_11);
+
+    let metrics = telemetry.prometheus_text().unwrap();
+    for protocol in ["h1", "h2", "h3"] {
+        assert!(
+            metrics.contains(&format!("protocol=\"{protocol}\"")),
+            "missing protocol {protocol}: {metrics}"
+        );
+        assert!(
+            metrics.lines().any(|line| {
+                line.starts_with("reify_dispatch_duration_seconds_count{")
+                    && line.contains("outcome=\"success\"")
+                    && line.contains(&format!("protocol=\"{protocol}\""))
+                    && line.ends_with(" 1")
+            }),
+            "missing dispatch latency for {protocol}: {metrics}"
+        );
+    }
+    telemetry.shutdown().unwrap();
+    collector_task.abort();
+    http1_task.abort();
 }
 
 #[tokio::test]

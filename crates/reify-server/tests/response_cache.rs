@@ -11,6 +11,7 @@ use reify_core::{
     cache::http::CacheStatus,
     domain::{AuthContext, Target},
 };
+use reify_server::ReifyTelemetry;
 use reify_server::proxy::UpstreamProxy;
 use serde_json::json;
 use std::sync::{
@@ -106,6 +107,18 @@ async fn fixture(mode: &str) -> (String, Fixture, tokio::task::JoinHandle<()>) {
         .with_state(state.clone());
     let job = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     (url, state, job)
+}
+async fn telemetry_fixture() -> (ReifyTelemetry, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let exporter = tokio::spawn(async move {
+        let router = Router::new().route(
+            "/v1/{signal}",
+            axum::routing::post(|| async { StatusCode::OK }),
+        );
+        let _ = axum::serve(listener, router).await;
+    });
+    (ReifyTelemetry::new(&endpoint).unwrap(), exporter)
 }
 fn tools(url: &str) -> Vec<reify_core::domain::CompiledTool> {
     reify_synth::SynthEngine::new()
@@ -229,10 +242,11 @@ async fn etag_304_reuses_content_and_updates_freshness() {
     assert_eq!(state.conditional.load(Ordering::SeqCst), 1);
     job.abort();
 }
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stale_reads_return_immediately_and_refresh_once() {
     let (url, state, job) = fixture("stale").await;
-    let proxy = UpstreamProxy::new().unwrap();
+    let (telemetry, exporter) = telemetry_fixture().await;
+    let proxy = UpstreamProxy::new_with_telemetry(Some(telemetry.clone())).unwrap();
     let tool = &tools(&url)[0];
     let auth = AuthContext::default();
     let first = proxy.execute(tool, &json!({}), &auth).await.unwrap();
@@ -253,6 +267,34 @@ async fn stale_reads_return_immediately_and_refresh_once() {
         .unwrap();
     assert_eq!(state.calls.load(Ordering::SeqCst), 2);
     state.release.add_permits(1);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let metrics = telemetry.prometheus_text().unwrap();
+            if metrics.lines().any(|line| {
+                line.starts_with("reify_response_revalidation_total{")
+                    && line.contains("outcome=\"success\"")
+                    && line.ends_with(" 1")
+            }) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let metrics = telemetry.prometheus_text().unwrap();
+    for (outcome, count) in [("miss", "1"), ("stale", "16")] {
+        assert!(
+            metrics.lines().any(|line| {
+                line.starts_with("reify_response_cache_total{")
+                    && line.contains(&format!("outcome=\"{outcome}\""))
+                    && line.ends_with(&format!(" {count}"))
+            }),
+            "missing {outcome} cache count: {metrics}"
+        );
+    }
+    telemetry.shutdown().unwrap();
+    exporter.abort();
     job.abort();
 }
 #[tokio::test]

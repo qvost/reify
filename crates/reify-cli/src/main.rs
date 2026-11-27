@@ -1,5 +1,6 @@
 use reify_cli::{Cli, CliError, commands};
 use std::{io::IsTerminal, process::ExitCode, time::Duration};
+use tracing_subscriber::prelude::*;
 fn main() -> ExitCode {
     let cli = match Cli::parse_checked_from(std::env::args_os()) {
         Ok(cli) => cli,
@@ -7,19 +8,6 @@ fn main() -> ExitCode {
     };
     let color = reify_cli::ui::use_color(cli.color);
     colored::control::set_override(color);
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
-    if let Err(error) = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_ansi(
-            cli.color == reify_cli::Color::Always || (color && std::io::stderr().is_terminal()),
-        )
-        .with_writer(std::io::stderr)
-        .try_init()
-    {
-        eprintln!("reify: cannot initialize logging: {error}");
-        return ExitCode::FAILURE;
-    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -30,10 +18,66 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let result = runtime.block_on(commands::run_with_shutdown(
+    let telemetry = match commands::configured_telemetry(&cli) {
+        Ok(telemetry) => telemetry,
+        Err(error) => {
+            eprintln!("reify: cannot initialize OTLP telemetry: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let with_ansi =
+        cli.color == reify_cli::Color::Always || (color && std::io::stderr().is_terminal());
+    let default_filter = if telemetry.is_some() { "info" } else { "warn" };
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default_filter));
+    let tracing_result = if let Some(telemetry) = &telemetry {
+        if let Some(otel_layer) = telemetry.tracing_layer::<tracing_subscriber::Registry>() {
+            tracing_subscriber::registry()
+                .with(otel_layer)
+                .with(filter)
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_ansi(with_ansi)
+                        .with_writer(std::io::stderr),
+                )
+                .try_init()
+        } else {
+            tracing_subscriber::registry()
+                .with(filter)
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_ansi(with_ansi)
+                        .with_writer(std::io::stderr),
+                )
+                .try_init()
+        }
+    } else {
+        tracing_subscriber::registry()
+            .with(filter)
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(with_ansi)
+                    .with_writer(std::io::stderr),
+            )
+            .try_init()
+    };
+    if let Err(error) = tracing_result {
+        eprintln!("reify: cannot initialize logging: {error}");
+        if let Some(telemetry) = &telemetry {
+            let _ = telemetry.shutdown();
+        }
+        return ExitCode::FAILURE;
+    }
+    let result = runtime.block_on(commands::run_with_shutdown_and_telemetry(
         cli,
         commands::shutdown_signal(),
+        telemetry.clone(),
     ));
+    if let Some(telemetry) = &telemetry
+        && telemetry.shutdown().is_err()
+    {
+        tracing::warn!("OTLP telemetry shutdown failed");
+    }
     // Cancel remaining HTTP tasks before waiting for independent browser reapers.
     runtime.shutdown_timeout(Duration::from_secs(5));
     let cleanup = reify_probe::process::wait_for_cleanup(Duration::from_secs(2));
