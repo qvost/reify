@@ -6,6 +6,7 @@ use tokio::sync::oneshot;
 
 mod freshness;
 mod observations;
+mod poison;
 
 enum Outcome {
     Success(Box<CachedApp>),

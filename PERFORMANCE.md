@@ -1093,3 +1093,66 @@ single local fixture measurement, not production-site or tail-latency evidence.
 ```sh
 cargo test -p reify-probe --release --test deep_crawl crawls_four_sections_in_parallel_and_follows_one_more_level -- --exact --nocapture
 ```
+
+## Fallible schema compilation (2026-11-27)
+
+The hardening slice replaces asserted schema partitions with typed borrowed
+partitions and propagates constructor errors. The checked
+`schema_hardening` example compares direct induction with a complete in-process
+`SynthEngine::synthesize` call. Twelve observed request bodies contain 24,339
+encoded bytes, sixteen fields each, nested objects, mixed arrays, dates, and
+nullable values. They compile into one real POST tool.
+
+Baseline `f04ba01` and the hardened implementation used the same fixture source
+and independent Cargo target directories. Both were optimized release builds
+with the workspace's Fat LTO settings and no profile overrides. Five alternating
+runs per revision each performed 1,000 operations per scope, at concurrency one,
+after all builds completed. On Linux x86-64, Rust/Cargo 1.99.1, the host exposed
+16 logical CPUs, used the `powersave` governor, and had one-minute load averages
+of 2.05 before and 2.26 after the comparison. Shared-host scheduling and frequency
+changes remain measurement limits.
+
+| Scope | Baseline median mean, µs | Hardened median mean, µs | Baseline range, µs | Hardened range, µs |
+| --- | ---: | ---: | ---: | ---: |
+| Direct schema induction | 218.015 | 172.561 | 216.852–218.503 | 170.878–178.176 |
+| Complete synthesis call | 557.709 | 512.049 | 549.423–565.897 | 505.903–524.888 |
+
+These are medians and ranges of five run averages, not request latency
+percentiles. Induction used 20.8% less time and complete synthesis used 8.2%
+less time on this fixture. The approximately 45 µs reduction in the helper is
+consistent with the approximately 46 µs reduction in its enclosing call.
+No browser, network request, MCP mount, or MCP dispatch is included.
+
+All 10,000 induction outputs and 10,000 synthesis outputs across both revisions
+matched their warmed references, with zero errors. Before timing, the inferred
+schema also accepted every observation under format validation. Equality,
+initial validation, output destruction, and reporting are outside the timed
+regions. Both revisions produced the same BLAKE3 schema digest
+`7b4b1599e8ddb4afdeb5fa47bacf6ee5a38f4abbdde436dd2562d27271a3cbb5`
+and tool digest
+`dc6492aa703c989eea559509985b999c49d016f18ace9f7db52013283f321264`.
+
+A separate Callgrind 3.25.1 run of 100 iterations recorded 583,936,316
+instructions for the final fixture process, including warmup, validation,
+equality checks, teardown, and both scopes. Its remaining work includes schema
+inference, endpoint field enumeration, date parsing, allocation, serialization,
+and the fixture's own validation. Instruction counts are diagnostic evidence,
+not wall-clock latency or allocation counts. Profiling exposed unnecessary
+serialization of owned schema subtrees during development; the final code moves
+those subtrees directly into the result.
+
+Reproduce the current side:
+
+```sh
+cargo run --release -p reify-synth --example schema_hardening -- 1000
+```
+
+For a revision comparison, follow the isolation and output checks in
+[HARDENING.md](HARDENING.md). The local comparison JSON and final profile were
+retained outside the repository at `/tmp/reify-iteration8-benchmark-final.json`
+and `/tmp/reify-iteration8-final-callgrind.out`; these temporary artifacts are
+not permanent project storage. The timed executable SHA-256 values were
+`e1b8d7d1e0084dddc687b0817b0093afea9af4e3247171354f21a6b1707e66e4`
+(baseline) and
+`7d8ca16daf972380d1403c326adf8532211445c64ea3409b85bd12ff29bcd44f`
+(hardened).

@@ -14,7 +14,7 @@ use reify_core::{
     domain::{Target, ToolKind},
     mcp::{
         CacheHint, CacheScope, ContentBlock, McpHeaders, McpRequest, PROTOCOL_VERSION, RequestId,
-        ToolCallResult, ToolDefinition,
+        ToolDefinition,
     },
 };
 use serde::Deserialize;
@@ -89,7 +89,7 @@ struct ToolSseStream {
     done: bool,
 }
 impl ToolSseStream {
-    async fn next(mut self) -> Option<(Result<Event, std::convert::Infallible>, Self)> {
+    async fn next(mut self) -> Option<(Result<Event, ReifyError>, Self)> {
         if self.done {
             return None;
         }
@@ -102,9 +102,8 @@ impl ToolSseStream {
                             Ok(value) => value,
                             Err(_) => {
                                 return Some((
-                                    Ok(self
-                                        .final_event(Some("Invalid WebSocket JSON message"))
-                                        .await),
+                                    self.final_event(Some("Invalid WebSocket JSON message"))
+                                        .await,
                                     self,
                                 ));
                             }
@@ -124,14 +123,14 @@ impl ToolSseStream {
                             "data":data
                         }
                     });
-                    return Some((Ok(crate::wire::sse_message(&notification)), self));
+                    return Some((crate::wire::sse_message(&notification), self));
                 }
-                Err(message) => return Some((Ok(self.final_event(Some(message)).await), self)),
+                Err(message) => return Some((self.final_event(Some(message)).await, self)),
             }
         }
-        Some((Ok(self.final_event(None).await), self))
+        Some((self.final_event(None).await, self))
     }
-    async fn final_event(&mut self, read_error: Option<&str>) -> Event {
+    async fn final_event(&mut self, read_error: Option<&str>) -> Result<Event, ReifyError> {
         self.done = true;
         let websocket = self.websocket_messages.is_some();
         let mut upstream = match read_error {
@@ -326,7 +325,7 @@ pub(crate) async fn handle(
             };
         }
     };
-    let id = serde_json::to_value(&request.id).expect("JSON-RPC ID serializes");
+    let id = Value::from(&request.id);
     let parsed = match McpHeaders::parse(&headers) {
         Ok(parsed) => parsed,
         Err(_) => return error(StatusCode::BAD_REQUEST, id, -32020, "HeaderMismatch"),
@@ -697,7 +696,7 @@ pub(crate) async fn handle(
                     let (body, _) = rpc_body(id, Ok(result));
                     return cache_header(
                         crate::wire::sse_response(
-                            stream::iter([Ok(crate::wire::sse_message(&body))]),
+                            stream::iter([crate::wire::sse_message(&body)]),
                             Duration::ZERO,
                             app_scope(cached),
                         ),
@@ -743,21 +742,15 @@ fn tool_failure(id: Value, message: &str) -> Response {
 fn tool_failure_sse(id: Value, message: &str) -> Response {
     let (body, scope) = rpc_body(id, Ok(tool_failure_result(message)));
     crate::wire::sse_response(
-        stream::iter([Ok(crate::wire::sse_message(&body))]),
+        stream::iter([crate::wire::sse_message(&body)]),
         Duration::ZERO,
         scope,
     )
 }
 fn tool_failure_result(message: &str) -> Value {
-    ToolCallResult {
-        content: vec![ContentBlock::Text {
-            text: message.into(),
-        }],
-        is_error: true,
-        cache_hint: None,
-    }
-    .into_mcp_value()
-    .expect("text result serializes")
+    // The error path constructs only JSON primitives and never invokes a
+    // fallible serializer while attempting to report an earlier failure.
+    json!({"resultType":"complete","content":[{"type":"text","text":message}],"isError":true})
 }
 
 pub(crate) fn cache_header(mut response: Response, status: &'static str) -> Response {

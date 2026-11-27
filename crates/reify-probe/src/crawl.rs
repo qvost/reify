@@ -1,6 +1,6 @@
 //! Deadline-bounded, same-origin static-document discovery with four workers.
 use crate::{engine::ProbeOutput, ssr::SsrProbe};
-use reify_core::{domain::Target, html::Document};
+use reify_core::{ReifyError, domain::Target, html::Document};
 use std::{
     collections::{BTreeSet, VecDeque},
     time::Duration,
@@ -10,14 +10,14 @@ use url::Url;
 const MAX_PAGES: usize = 8;
 const CONCURRENCY: usize = 4;
 
-pub(crate) fn links(bytes: &[u8], page: &Url) -> Vec<Url> {
-    candidates(
+pub(crate) fn links(bytes: &[u8], page: &Url) -> Result<Vec<Url>, ReifyError> {
+    Ok(candidates(
         page,
-        Document::parse(bytes, page)
+        Document::parse(bytes, page)?
             .links()
             .into_iter()
             .map(|link| link.href),
-    )
+    ))
 }
 pub(crate) fn candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec<Url> {
     let mut urls: Vec<_> = urls

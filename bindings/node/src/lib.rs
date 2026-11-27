@@ -1,5 +1,12 @@
 //! Thin Node-API adapters; only owned Rust request data enters the Tokio runtime.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
 use napi::{
     Env,
     bindgen_prelude::{Buffer, PromiseRaw, ToNapiValue},

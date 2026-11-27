@@ -2,6 +2,17 @@
 //!
 //! Authentication, redirects, status retries and representation caching belong
 //! to callers. This crate never follows a redirect or replays an uncertain call.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable
+    )
+)]
 mod body;
 mod dns;
 mod framing;

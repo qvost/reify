@@ -171,7 +171,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(
             "mcp-param-region",
-            reify_core::mcp::encode_header_value("世界"),
+            reify_core::mcp::encode_header_value("世界").unwrap(),
         );
         headers.insert("mcp-param-count", http::HeaderValue::from_static("42.0"));
         assert!(validate(&schema, &arguments, &headers).is_ok());

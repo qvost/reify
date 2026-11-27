@@ -1,10 +1,11 @@
 //! Diagnostic output intentionally excludes the standalone credential bundle.
+use reify_core::ReifyError;
 use reify_probe::ProbeOutput;
 use serde_json::Value;
 /// Produce formatted-JSON-ready frames and navigation diagnostics. Raw captured
 /// frame headers/bodies remain developer-visible, as requested by `reify probe`.
-pub fn as_json(output: ProbeOutput) -> Value {
-    serde_json::to_value(report(&output)).expect("probe diagnostics serialize")
+pub fn as_json(output: ProbeOutput) -> Result<Value, ReifyError> {
+    Ok(serde_json::to_value(report(&output))?)
 }
 
 /// Borrow diagnostics directly so large captures can stream to stdout without a

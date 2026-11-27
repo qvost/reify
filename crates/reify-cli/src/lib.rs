@@ -1,4 +1,15 @@
 //! CLI parsing, orchestration, and terminal rendering for the `reify` executable.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable
+    )
+)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 pub mod args;

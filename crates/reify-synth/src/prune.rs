@@ -4,6 +4,7 @@ use crate::{
     words::{singular, stem, stems, tokens},
 };
 use regex::Regex;
+use reify_core::ReifyError;
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::OnceLock};
 
@@ -52,7 +53,11 @@ pub struct EndpointScore {
     pub noise: bool,
 }
 /// Score path/query/body/response field names without reading scalar payload values.
-pub fn score(cluster: &EndpointCluster<'_>, goal: Option<&str>) -> EndpointScore {
+/// Lexical-pattern initialization errors use `ReifyError`.
+pub fn score(
+    cluster: &EndpointCluster<'_>,
+    goal: Option<&str>,
+) -> Result<EndpointScore, ReifyError> {
     let mut vocabulary = cluster.path_template.clone();
     for name in cluster.query_parameters.keys() {
         vocabulary.push(' ');
@@ -79,11 +84,14 @@ pub fn score(cluster: &EndpointCluster<'_>, goal: Option<&str>) -> EndpointScore
         if let Some(query) = operation["query"].as_str() {
             // Only document identifiers matter; discard comments and string literals
             // so user-provided scalar text cannot steer relevance.
-            static LITERALS: OnceLock<Regex> = OnceLock::new();
-            let literals = LITERALS.get_or_init(|| {
-                Regex::new(r#""""(?s:.*?)"""|"(?:\\.|[^"\\])*"|#[^\r\n]*"#)
-                    .expect("static GraphQL lexical pattern")
-            });
+            static LITERALS: OnceLock<Result<Regex, String>> = OnceLock::new();
+            let literals = LITERALS
+                .get_or_init(|| {
+                    Regex::new(r#""""(?s:.*?)"""|"(?:\\.|[^"\\])*"|#[^\r\n]*"#)
+                        .map_err(|error| format!("GraphQL lexical pattern: {error}"))
+                })
+                .as_ref()
+                .map_err(|message| ReifyError::SchemaValidationError(message.clone()))?;
             vocabulary.push(' ');
             vocabulary.push_str(&literals.replace_all(query, " "));
         }
@@ -119,7 +127,7 @@ pub fn score(cluster: &EndpointCluster<'_>, goal: Option<&str>) -> EndpointScore
                 .as_ref()
                 .is_some_and(|b| b.is_array() || b.is_object())
     });
-    EndpointScore {
+    Ok(EndpointScore {
         score: overlap * 100 + topical_overlap * 50 + if rich { 30 } else { 0 }
             - if noise { 1000 } else { 0 },
         relevant: goal.is_empty()
@@ -129,21 +137,23 @@ pub fn score(cluster: &EndpointCluster<'_>, goal: Option<&str>) -> EndpointScore
                 topical_overlap > 0
             },
         noise,
-    }
+    })
 }
 /// Return at most five relevant non-noise endpoints, ties resolved by canonical key.
 /// Fewer than three are returned when the capture does not support three tools.
 pub fn select<'a>(
     clusters: &'a [EndpointCluster<'a>],
     goal: Option<&str>,
-) -> Vec<&'a EndpointCluster<'a>> {
-    let mut scored: Vec<_> = clusters
-        .iter()
-        .map(|c| (c, score(c, goal), cluster_key(c)))
-        .filter(|(_, s, _)| s.relevant && !s.noise)
-        .collect();
+) -> Result<Vec<&'a EndpointCluster<'a>>, ReifyError> {
+    let mut scored = Vec::new();
+    for cluster in clusters {
+        let score = score(cluster, goal)?;
+        if score.relevant && !score.noise {
+            scored.push((cluster, score, cluster_key(cluster)));
+        }
+    }
     scored.sort_by(|(_, a, ka), (_, b, kb)| b.score.cmp(&a.score).then_with(|| ka.cmp(kb)));
-    scored.into_iter().take(5).map(|(c, _, _)| c).collect()
+    Ok(scored.into_iter().take(5).map(|(c, _, _)| c).collect())
 }
 /// Build a readable snake_case operation name from method and static resource path.
 pub fn tool_name(cluster: &EndpointCluster<'_>) -> String {

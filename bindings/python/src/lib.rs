@@ -1,5 +1,12 @@
 //! Thin PyO3 ABI. No Python references cross the detached Rust execution region.
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
 use pyo3::{exceptions::PyException, prelude::*, types::PyBytes};
 use reify_bindings::{self as api, Transport, TransportOptions};
 use reify_core::ReifyError as CoreError;

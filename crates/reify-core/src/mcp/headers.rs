@@ -178,17 +178,18 @@ pub fn decode_header_value(value: &str) -> Result<Cow<'_, str>, McpError> {
     Ok(Cow::Borrowed(value))
 }
 /// Encode unsafe UTF-8 or sentinel-shaped names into an injection-safe HTTP value.
-pub fn encode_header_value(value: &str) -> HeaderValue {
+/// Header construction errors are returned through the shared protocol error.
+pub fn encode_header_value(value: &str) -> Result<HeaderValue, McpError> {
     let safe = !value.is_empty()
         && value.trim_matches([' ', '\t']) == value
         && value
             .bytes()
             .all(|b| b == b'\t' || (0x20..=0x7e).contains(&b))
         && !(value.starts_with("=?base64?") && value.ends_with("?="));
-    if safe {
-        HeaderValue::from_str(value).expect("validated ASCII header")
+    let header = if safe {
+        HeaderValue::from_str(value)
     } else {
         HeaderValue::from_str(&format!("=?base64?{}?=", STANDARD.encode(value)))
-            .expect("Base64 is header safe")
-    }
+    };
+    header.map_err(|error| McpError::HeaderParseError(format!("cannot encode header: {error}")))
 }

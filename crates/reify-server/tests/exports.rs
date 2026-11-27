@@ -79,7 +79,7 @@ fn request(method: &str, mut params: Value, mount: Option<&str>, accept: &str) -
         None
     };
     if let Some(name) = name {
-        builder = builder.header("mcp-name", encode_header_value(name));
+        builder = builder.header("mcp-name", encode_header_value(name).unwrap());
     }
     builder
         .body(Body::from(

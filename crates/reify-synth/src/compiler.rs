@@ -103,7 +103,7 @@ pub fn compile(
     let mut used: BTreeSet<String> = cluster.path_parameters.keys().cloned().collect();
     used.insert("body".into());
     for (key, values) in &cluster.path_parameters {
-        properties.insert(key.clone(), schema::induce(values));
+        properties.insert(key.clone(), schema::induce(values)?);
         required.insert(key.clone());
     }
     let mut query_param_mappings = HashMap::new();
@@ -119,7 +119,7 @@ pub fn compile(
             index += 1;
         }
         used.insert(argument.clone());
-        properties.insert(argument.clone(), schema::induce(&parameter.samples));
+        properties.insert(argument.clone(), schema::induce(&parameter.samples)?);
         if parameter.required {
             required.insert(argument.clone());
         }
@@ -160,7 +160,7 @@ pub fn compile(
                         .collect();
                     schema::induce_refs(&messages)
                 })
-                .collect();
+                .collect::<Result<_, _>>()?;
             let mut schema = json!({"type":"array","minItems":min,"maxItems":max,
                 "items":false,"description":"Ordered JSON initialization messages, sent once immediately after the handshake. Supply values explicitly; observed payloads are never replayed automatically."});
             if !prefix.is_empty() {
@@ -168,7 +168,7 @@ pub fn compile(
             }
             schema
         } else {
-            schema::induce_refs(&bodies)
+            schema::induce_refs(&bodies)?
         };
         properties.insert("body".into(), body_schema);
         if bodies.len() == cluster.frames.len() {
@@ -194,10 +194,10 @@ pub fn compile(
     };
     let definition = ToolDefinition {
         name,
-        output_schema: websocket.as_ref().map(|_| {
+        output_schema: websocket.as_ref().map(|_| -> Result<Value, ReifyError> {
             let messages: Vec<_> = cluster.frames.iter().filter_map(|frame| frame.response_body.as_ref()).collect();
-            json!({"type":"object","properties":{"messages":{"type":"array","items":schema::induce_refs(&messages),"maxItems":WebSocketSpec::MAX_MESSAGES}},"required":["messages"],"additionalProperties":false})
-        }),
+            Ok(json!({"type":"object","properties":{"messages":{"type":"array","items":schema::induce_refs(&messages)?,"maxItems":WebSocketSpec::MAX_MESSAGES}},"required":["messages"],"additionalProperties":false}))
+        }).transpose()?,
         description: {
             let mut description = prune::description(cluster);
             if execution_mode.is_mutating(&cluster.method) {

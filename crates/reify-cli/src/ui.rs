@@ -89,10 +89,7 @@ pub fn configuration_for_mount(endpoint: &str, token: Option<&str>) -> String {
         opencode["mcp"]["servers"]["reify"]["headers"] = headers;
     }
     format!(
-        "Claude Code · .mcp.json\n{}\n\nCursor · .cursor/mcp.json\n{}\n\nOpenCode v2 · opencode.json\n{}\n",
-        serde_json::to_string_pretty(&claude).expect("JSON object"),
-        serde_json::to_string_pretty(&cursor).expect("JSON object"),
-        serde_json::to_string_pretty(&opencode).expect("JSON object")
+        "Claude Code · .mcp.json\n{claude:#}\n\nCursor · .cursor/mcp.json\n{cursor:#}\n\nOpenCode v2 · opencode.json\n{opencode:#}\n"
     )
 }
 /// Gateway startup banner with an immediately usable endpoint.

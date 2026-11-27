@@ -39,7 +39,7 @@ fn schema_uses_the_real_inducer_without_integer_rounding() -> TestResult {
     let samples = r#"[{"id":18446744073709551615,"text":"café"},{"id":1,"optional":true}]"#;
     let values: Vec<Value> = serde_json::from_str(samples)?;
     let schema: Value = serde_json::from_str(&api::induce_schema_json(samples)?)?;
-    assert_eq!(schema, reify_synth::schema::induce(&values));
+    assert_eq!(schema, reify_synth::schema::induce(&values)?);
     assert_eq!(schema["properties"]["id"]["type"], "integer");
     for sample in &values {
         assert!(jsonschema::is_valid(&schema, sample));

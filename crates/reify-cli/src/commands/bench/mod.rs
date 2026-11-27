@@ -203,7 +203,7 @@ impl Rpc {
             .header("MCP-Protocol-Version", PROTOCOL_VERSION)
             .header("Mcp-Method", method);
         if let Some(name) = params["name"].as_str() {
-            request = request.header("Mcp-Name", encode_header_value(name));
+            request = request.header("Mcp-Name", encode_header_value(name)?);
         }
         let mut response = request
             .json(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))

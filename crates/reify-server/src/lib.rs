@@ -1,4 +1,15 @@
 //! Scoped, stateless MCP mounts with shared compilation and passive drift recovery.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable
+    )
+)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 mod admission;

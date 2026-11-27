@@ -192,7 +192,7 @@ fn finish<T: Serialize>(id: Value, value: &T, streaming: bool, ttl: Duration) ->
     if streaming {
         let (body, _) = handler::rpc_body(id, Ok(value));
         crate::wire::sse_response(
-            stream::iter([Ok(crate::wire::sse_message(&body))]),
+            stream::iter([crate::wire::sse_message(&body)]),
             ttl,
             CacheScope::Task,
         )

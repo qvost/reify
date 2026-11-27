@@ -79,7 +79,7 @@ fn test_json_schema_induction() {
         json!({"name":"A","active":true,"score":1,"nullable":null,"items":[1,"x"],"profile":{"age":30,"nickname":"a"}}),
         json!({"name":"B","active":false,"score":1.25,"items":[],"profile":{"age":31}}),
     ];
-    let schema = schema::induce(&samples);
+    let schema = schema::induce(&samples).unwrap();
     assert_accepts(&schema, &samples);
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(schema["properties"]["score"]["type"], "number");
@@ -100,7 +100,7 @@ fn test_json_schema_induction() {
     );
     let mut reversed = samples.clone();
     reversed.reverse();
-    assert_eq!(schema, schema::induce(&reversed));
+    assert_eq!(schema, schema::induce(&reversed).unwrap());
 }
 #[test]
 fn schema_joins_accept_every_observed_type_and_are_order_independent() {
@@ -120,19 +120,22 @@ fn schema_joins_accept_every_observed_type_and_are_order_independent() {
     for a in &values {
         for b in &values {
             let samples = vec![a.clone(), b.clone()];
-            let inferred = schema::induce(&samples);
+            let inferred = schema::induce(&samples).unwrap();
             assert_accepts(&inferred, &samples);
-            assert_eq!(inferred, schema::induce(&[b.clone(), a.clone()]));
+            assert_eq!(inferred, schema::induce(&[b.clone(), a.clone()]).unwrap());
         }
     }
-    assert_eq!(schema::induce(&[]), json!({}));
+    assert_eq!(schema::induce(&[]).unwrap(), json!({}));
     assert_eq!(
-        schema::induce(&[json!([])]),
+        schema::induce(&[json!([])]).unwrap(),
         json!({"type":"array","items":{}})
     );
-    assert_eq!(schema::induce(&[json!(1), json!(2.0)])["type"], "integer");
+    assert_eq!(
+        schema::induce(&[json!(1), json!(2.0)]).unwrap()["type"],
+        "integer"
+    );
     let nullable = vec![json!(null), json!({"a":1}), json!({"b":true})];
-    assert_accepts(&schema::induce(&nullable), &nullable);
+    assert_accepts(&schema::induce(&nullable).unwrap(), &nullable);
 }
 #[test]
 fn formats_require_unanimous_evidence() {
@@ -144,17 +147,23 @@ fn formats_require_unanimous_evidence() {
         ("a.b+tag@example.com", "email"),
     ] {
         let samples = vec![json!(sample), json!(sample)];
-        let inferred = schema::induce(&samples);
+        let inferred = schema::induce(&samples).unwrap();
         assert_eq!(inferred["format"], format);
         assert_accepts(&inferred, &samples);
         assert!(
             schema::induce(&[json!(sample), json!("ordinary")])
+                .unwrap()
                 .get("format")
                 .is_none()
         );
     }
     for invalid in ["2026-02-30", "a..b@example.com", "a@-example.com"] {
-        assert!(schema::induce(&[json!(invalid)]).get("format").is_none());
+        assert!(
+            schema::induce(&[json!(invalid)])
+                .unwrap()
+                .get("format")
+                .is_none()
+        );
     }
 }
 #[test]
@@ -216,7 +225,7 @@ fn clustering_preserves_origins_methods_trailing_slashes_and_repeated_queries() 
         vec![json!("one"), json!(["one", "two"])]
     );
     assert_accepts(
-        &schema::induce(&c.query_parameters["tag"].samples),
+        &schema::induce(&c.query_parameters["tag"].samples).unwrap(),
         &c.query_parameters["tag"].samples,
     );
 }
@@ -457,7 +466,11 @@ fn graphql_identifiers_drive_relevance_without_literal_text() {
     let clusters = cluster_frames(&frames);
     for cluster in &clusters {
         if cluster.operation.contains("HotelSearch") {
-            assert!(!prune::score(cluster, Some("search flights")).relevant);
+            assert!(
+                !prune::score(cluster, Some("search flights"))
+                    .unwrap()
+                    .relevant
+            );
         }
     }
 }

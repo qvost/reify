@@ -1,7 +1,14 @@
 //! Shared, bounded adapters. The compiler ABI is UTF-8 JSON, preserving Rust's
 //! protocol and integer types without maintaining parallel language models.
 #![forbid(unsafe_code)]
-#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
 #![warn(missing_docs)]
 
 mod transport;
@@ -121,7 +128,7 @@ pub fn induce_schema_json(samples_json: &str) -> Result<String, ReifyError> {
     if samples.len() > MAX_SAMPLES {
         return Err(ReifyError::CapacityExceeded("binding schema samples"));
     }
-    encode(&reify_synth::schema::induce(&samples))
+    encode(&reify_synth::schema::induce(&samples)?)
 }
 
 /// Compile captured traffic using the real synthesis engine. No probing,

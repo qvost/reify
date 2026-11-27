@@ -26,7 +26,7 @@ fn headers(method: &str, name: Option<&str>) -> HeaderMap {
     );
     headers.insert("Mcp-Method", HeaderValue::from_str(method).unwrap());
     if let Some(name) = name {
-        headers.insert("Mcp-Name", encode_header_value(name));
+        headers.insert("Mcp-Name", encode_header_value(name).unwrap());
     }
     headers
 }
@@ -430,7 +430,7 @@ fn encoded_header_names_roundtrip_and_validate() {
         "=?base64?literal?=",
         "",
     ] {
-        let encoded = encode_header_value(name);
+        let encoded = encode_header_value(name).unwrap();
         assert_eq!(
             decode_header_value(encoded.to_str().unwrap()).unwrap(),
             name
@@ -442,7 +442,10 @@ fn encoded_header_names_roundtrip_and_validate() {
             .unwrap();
     }
     assert_eq!(
-        encode_header_value("Hello, 世界").to_str().unwrap(),
+        encode_header_value("Hello, 世界")
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "=?base64?SGVsbG8sIOS4lueVjA==?="
     );
     for value in [

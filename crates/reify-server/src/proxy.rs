@@ -242,8 +242,8 @@ impl UpstreamProxy {
                 .get("section")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            tokio::task::spawn_blocking(move || {
-                let document = Document::parse(&bytes, &url);
+            tokio::task::spawn_blocking(move || -> Result<ProxyResponse, ReifyError> {
+                let document = Document::parse(&bytes, &url)?;
                 let block = match kind {
                     ToolKind::DocumentReader => ContentBlock::Text {
                         text: document.markdown(section.as_deref()),
@@ -258,13 +258,13 @@ impl UpstreamProxy {
                     | ToolKind::Workflow
                     | ToolKind::StreamSubscription
                     | ToolKind::WebSocketSubscription => {
-                        return body_result(status, bytes.to_vec());
+                        return Ok(body_result(status, bytes.to_vec()));
                     }
                 };
-                result_with_content(status, block)
+                Ok(result_with_content(status, block))
             })
             .await
-            .map_err(|_| failure("document extraction failed"))?
+            .map_err(|_| failure("document extraction failed"))??
         } else {
             body_result(status, bytes.to_vec())
         };

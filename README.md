@@ -183,7 +183,8 @@ python scripts/test_dist.py
 ```
 
 Tests include local HTTP, TLS, QUIC, and malformed-input fixtures. Some browser
-and release benchmarks are opt-in. See [validation](VALIDATION.md),
+and release benchmarks are opt-in. See [hardening and Rust API migration](HARDENING.md),
+[validation](VALIDATION.md),
 [performance measurements](PERFORMANCE.md), and [distribution verification](DISTRIBUTION.md#verify-a-local-package).
 
 ## License

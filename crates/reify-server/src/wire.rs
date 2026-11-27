@@ -11,7 +11,7 @@ use reify_core::{
 };
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, value::RawValue};
-use std::{convert::Infallible, sync::LazyLock, time::Duration};
+use std::{sync::LazyLock, time::Duration};
 #[derive(Serialize)]
 pub(crate) struct ServerInfo {
     name: &'static str,
@@ -40,11 +40,8 @@ fn meta(ttl: Duration, scope: CacheScope) -> Meta {
         },
     }
 }
-static ROOT: LazyLock<Box<RawValue>> = LazyLock::new(|| {
-    crate::handler::meta_tool()
-        .to_mcp_json()
-        .expect("static meta tool")
-});
+static ROOT: LazyLock<Result<Box<RawValue>, ReifyError>> =
+    LazyLock::new(|| crate::handler::meta_tool().to_mcp_json());
 struct Tools<'a> {
     definitions: &'a [Box<RawValue>],
     root: bool,
@@ -53,7 +50,8 @@ impl Serialize for Tools<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut seq = s.serialize_seq(Some(self.definitions.len() + usize::from(self.root)))?;
         if self.root {
-            seq.serialize_element(&*ROOT)?;
+            let root = ROOT.as_ref().map_err(serde::ser::Error::custom)?;
+            seq.serialize_element(root)?;
         }
         for tool in self.definitions {
             seq.serialize_element(tool)?;
@@ -209,23 +207,22 @@ pub(crate) fn finish(mut response: Response, ttl: Duration, scope: CacheScope) -
     );
     headers.insert(
         "mcp-ttl-ms",
-        HeaderValue::from_str(&ttl.as_millis().min(u64::MAX as u128).to_string())
-            .expect("decimal TTL"),
+        HeaderValue::from(ttl.as_millis().min(u64::MAX as u128) as u64),
     );
     headers.insert("mcp-stream", HeaderValue::from_static("false"));
     headers.insert("cache-control", HeaderValue::from_static("no-store"));
     response
 }
 /// Format one JSON-RPC message as an SSE `message` event.
-pub(crate) fn sse_message(value: &Value) -> Event {
-    Event::default()
+pub(crate) fn sse_message(value: &Value) -> Result<Event, ReifyError> {
+    Ok(Event::default()
         .event("message")
-        .data(serde_json::to_string(value).expect("JSON values serialize"))
+        .data(serde_json::to_string(value)?))
 }
 /// Build a request-scoped SSE response with the MCP stream headers.
 pub(crate) fn sse_response<S>(stream: S, ttl: Duration, scope: CacheScope) -> Response
 where
-    S: Stream<Item = Result<Event, Infallible>> + Send + 'static,
+    S: Stream<Item = Result<Event, ReifyError>> + Send + 'static,
 {
     let mut response = Sse::new(stream).into_response();
     let headers = response.headers_mut();
@@ -250,8 +247,7 @@ where
     );
     headers.insert(
         "mcp-ttl-ms",
-        HeaderValue::from_str(&ttl.as_millis().min(u64::MAX as u128).to_string())
-            .expect("decimal TTL"),
+        HeaderValue::from(ttl.as_millis().min(u64::MAX as u128) as u64),
     );
     headers.insert("mcp-stream", HeaderValue::from_static("true"));
     response
@@ -268,6 +264,35 @@ pub(crate) fn invalid_cache(id: Value) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn maximum_ttl_is_clamped_identically_for_json_and_sse() {
+        for ttl in [
+            Duration::ZERO,
+            Duration::from_millis(u64::MAX),
+            Duration::MAX,
+        ] {
+            let expected = ttl.as_millis().min(u64::MAX as u128).to_string();
+            let json = finish(
+                Json(serde_json::json!({})).into_response(),
+                ttl,
+                CacheScope::Global,
+            );
+            let body = serde_json::json!({"id":"quote\"\n世界", "result":{"text":"\0\r\n🦀"}});
+            let sse = sse_response(stream::iter([sse_message(&body)]), ttl, CacheScope::Global);
+            for response in [&json, &sse] {
+                assert_eq!(response.headers()["mcp-ttl-ms"], expected);
+                assert_eq!(response.headers()["mcp-cache-scope"], "global");
+            }
+            let bytes = axum::body::to_bytes(sse.into_body(), 4096).await.unwrap();
+            let text = std::str::from_utf8(&bytes).unwrap();
+            assert_eq!(text.matches("event: message").count(), 1);
+            let data = text
+                .lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .unwrap();
+            assert_eq!(serde_json::from_str::<Value>(data).unwrap(), body);
+        }
+    }
     #[test]
     fn typed_envelopes_propagate_serialization_errors_on_both_paths() {
         struct Broken;

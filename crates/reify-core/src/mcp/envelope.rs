@@ -21,6 +21,14 @@ impl From<i64> for RequestId {
         Self::Number(id.into())
     }
 }
+impl From<&RequestId> for Value {
+    fn from(id: &RequestId) -> Self {
+        match id {
+            RequestId::String(value) => Self::String(value.clone()),
+            RequestId::Number(value) => Self::Number(value.clone()),
+        }
+    }
+}
 
 /// One JSON-RPC request (notifications and batches are separate transport concerns).
 #[derive(Debug, Clone, PartialEq, Deserialize)]

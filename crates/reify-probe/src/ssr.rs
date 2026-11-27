@@ -260,6 +260,7 @@ async fn from_response(
         tokio::task::spawn_blocking(move || crate::crawl::links(&bytes, &page))
             .await
             .ok()?
+            .ok()?
     } else {
         Vec::new()
     };
@@ -793,13 +794,32 @@ fn entities(text: &str) -> Cow<'_, str> {
 }
 fn whitespace_comments(mut s: &str) -> Option<&str> {
     loop {
-        s = s.trim_start();
+        // ECMAScript WhiteSpace + LineTerminator (ECMA-262 12.2/12.3).
+        // Rust's Unicode White_Space excludes BOM and includes NEL, so its
+        // trim_start is not the JavaScript lexical contract.
+        s = s.trim_start_matches(|ch| {
+            matches!(
+                ch,
+                '\t' | '\u{000b}' | '\u{000c}' | ' ' | '\u{00a0}' | '\u{1680}' | '\u{2000}'
+                    ..='\u{200a}'
+                        | '\u{202f}'
+                        | '\u{205f}'
+                        | '\u{3000}'
+                        | '\u{feff}'
+                        | '\n'
+                        | '\r'
+                        | '\u{2028}'
+                        | '\u{2029}'
+            )
+        });
         if let Some(rest) = s
             .strip_prefix("//")
             .or_else(|| s.strip_prefix("<!--"))
             .or_else(|| s.strip_prefix("-->"))
         {
-            s = rest.split_once('\n').map_or("", |(_, rest)| rest);
+            s = rest
+                .split_once(['\n', '\r', '\u{2028}', '\u{2029}'])
+                .map_or("", |(_, rest)| rest);
         } else if let Some(rest) = s.strip_prefix("/*") {
             s = rest.split_once("*/")?.1;
         } else {
@@ -906,7 +926,9 @@ fn assignments(mut script: &str, states: &mut Vec<EmbeddedState>) {
             b';' if depth == 0 => statement_start = true,
             _ => {}
         }
-        script = &script[script.chars().next().expect("nonempty script").len_utf8()..];
+        let mut chars = script.chars();
+        chars.next();
+        script = chars.as_str();
     }
 }
 
@@ -915,6 +937,80 @@ mod tests {
     use super::*;
     use reqwest::ResponseBuilderExt;
     use serde_json::json;
+
+    #[test]
+    fn unicode_and_truncated_assignment_tokens_keep_json_state_intact() {
+        for prefix in [
+            "🦀世界;",
+            "let é='🦀';",
+            "'\\🦀';",
+            "/* 世界 */",
+            "// 🦀\n",
+            "\u{feff}",
+        ] {
+            let html = format!(
+                "<script>{prefix}window.__INITIAL_STATE__={{\"text\":\"🦀世界\"}};</script>"
+            );
+            let states = extract_states(&html);
+            assert_eq!(states.len(), 1, "prefix {prefix:?}");
+            assert_eq!(states[0].value, json!({"text":"🦀世界"}));
+        }
+        for script in [
+            "'\\🦀",
+            "\"\\é",
+            "/*🦀",
+            "window.__INITIAL_STATE__=",
+            "__INITIAL_STATE__=🦀",
+            "'__INITIAL_STATE__={}'",
+            "`__INITIAL_STATE__={}`",
+        ] {
+            assert!(
+                extract_states(&format!("<script>{script}</script>")).is_empty(),
+                "{script:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn assignment_lexing_recognizes_javascript_whitespace() {
+        for whitespace in [
+            '\t', '\u{000b}', '\u{000c}', ' ', '\u{00a0}', '\u{1680}', '\u{2000}', '\u{200a}',
+            '\u{202f}', '\u{205f}', '\u{3000}', '\u{feff}', '\n', '\r', '\u{2028}', '\u{2029}',
+        ] {
+            let html = format!(
+                "<script>{whitespace}const{whitespace}__INITIAL_STATE__{whitespace}={whitespace}{{\"ok\":true}};</script>"
+            );
+            let states = extract_states(&html);
+            assert_eq!(states.len(), 1, "whitespace {whitespace:?}");
+            assert_eq!(states[0].value, json!({"ok":true}));
+        }
+    }
+
+    #[test]
+    fn javascript_line_comments_end_at_all_four_line_terminators() {
+        for terminator in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+            let html = format!(
+                "<script>// 世界{terminator}window.__INITIAL_STATE__={{\"ok\":true}};</script>"
+            );
+            assert_eq!(extract_states(&html).len(), 1, "terminator {terminator:?}");
+        }
+    }
+
+    #[test]
+    fn javascript_nel_is_not_lexical_whitespace() {
+        assert!(
+            extract_states(
+                "<script>\u{0085}window.__INITIAL_STATE__={\"invalid_js\":true};</script>"
+            )
+            .is_empty()
+        );
+        assert!(
+            extract_states(
+                "<script>//\u{0085}window.__INITIAL_STATE__={\"comment\":true};</script>"
+            )
+            .is_empty()
+        );
+    }
 
     async fn from_response(response: Response) -> Option<ProbeOutput> {
         super::from_response(response, None).await

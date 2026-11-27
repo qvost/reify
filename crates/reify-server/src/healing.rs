@@ -147,7 +147,8 @@ impl SelfHealingCoordinator {
     }
     /// Queue manual recovery of the generation current at dequeue. For a failure
     /// observed against a specific request snapshot, use `submit_observed`.
-    /// False means no runtime or a full/closed queue; a later invocation may retry.
+    /// False means no runtime, poisoned startup state, or a full/closed queue.
+    /// A later invocation may retry ordinary queue pressure.
     /// True means queued, not a guaranteed rebuild: active/cooling authorities
     /// and excess authority reservations are coalesced/dropped by the worker.
     pub fn submit(&self, event: DriftEvent) -> bool {
@@ -165,13 +166,19 @@ impl SelfHealingCoordinator {
         if tokio::runtime::Handle::try_current().is_err() {
             return false;
         }
-        if let Some(receiver) = self
-            .inner
-            .receiver
-            .lock()
-            .expect("coordinator mutex")
-            .take()
-        {
+        let Ok(mut receiver) = self.inner.receiver.lock() else {
+            return false;
+        };
+        if receiver.is_some() {
+            // Acquire the cleanup owner before consuming the only receiver.
+            // Poisoned startup state rejects admission rather than spawning
+            // an unowned worker or panicking during a request.
+            let Ok(mut owner) = self.inner.task.lock() else {
+                return false;
+            };
+            let Some(receiver) = receiver.take() else {
+                return false;
+            };
             let store = self.inner.store.clone();
             let builder = self.inner.builder.clone();
             let cooldown = self.inner.cooldown;
@@ -181,7 +188,7 @@ impl SelfHealingCoordinator {
                 builder,
                 AuthorityRegistry::new(cooldown),
             ));
-            *self.inner.task.lock().expect("coordinator task mutex") = Some(task.abort_handle());
+            *owner = Some(task.abort_handle());
         }
         self.inner.sender.try_send(pending).is_ok()
     }
@@ -235,7 +242,13 @@ fn authority(target: &reify_core::domain::Target) -> String {
 
 impl Drop for Coordinator {
     fn drop(&mut self) {
-        if let Some(task) = self.task.get_mut().expect("coordinator task mutex").take() {
+        // Even poisoned state must abort an installed worker during cleanup.
+        if let Some(task) = self
+            .task
+            .get_mut()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        {
             task.abort();
         }
     }

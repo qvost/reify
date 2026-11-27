@@ -1,4 +1,5 @@
 //! Semantic extraction from HTML without executing scripts.
+use crate::ReifyError;
 use ego_tree::{NodeRef, iter::Edge};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
@@ -11,22 +12,38 @@ const MARKDOWN_LIMIT: usize = 48_000;
 const LINK_LIMIT: usize = 512;
 const CONTACT_LIMIT: usize = 128;
 
-static ANCHORS: LazyLock<Selector> = LazyLock::new(|| selector("a[href]"));
-static BASE: LazyLock<Selector> = LazyLock::new(|| selector("base[href]"));
-static BODY: LazyLock<Selector> = LazyLock::new(|| selector("body"));
-static MAIN: LazyLock<Selector> = LazyLock::new(|| selector("main, [role='main']"));
-static ARTICLE: LazyLock<Selector> = LazyLock::new(|| selector("article"));
-static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[^\s@<>]+@[^\s@<>.]+(?:\.[^\s@<>.]+)+$").expect("literal email pattern")
-});
-static PHONE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:\+?[0-9]|\([0-9])[0-9(). \-]{5,24}[0-9]").expect("literal phone pattern")
-});
-static SPACE_BEFORE_PUNCTUATION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\s+([,.!?;:])").expect("literal punctuation pattern"));
-
-fn selector(css: &str) -> Selector {
-    Selector::parse(css).expect("literal selector")
+// Cache initialization failures as well as successes. A document is published
+// only with a complete, usable rule set; extraction never silently loses data.
+static RULES: LazyLock<Result<Rules, String>> = LazyLock::new(Rules::compile);
+struct Rules {
+    anchors: Selector,
+    base: Selector,
+    body: Selector,
+    main: Selector,
+    article: Selector,
+    email: Regex,
+    phone: Regex,
+    punctuation: Regex,
+}
+impl Rules {
+    fn compile() -> Result<Self, String> {
+        let selector = |css| {
+            Selector::parse(css).map_err(|error| format!("HTML extraction selector: {error}"))
+        };
+        let pattern = |source| {
+            Regex::new(source).map_err(|error| format!("HTML extraction pattern: {error}"))
+        };
+        Ok(Self {
+            anchors: selector("a[href]")?,
+            base: selector("base[href]")?,
+            body: selector("body")?,
+            main: selector("main, [role='main']")?,
+            article: selector("article")?,
+            email: pattern(r"^[^\s@<>]+@[^\s@<>.]+(?:\.[^\s@<>.]+)+$")?,
+            phone: pattern(r"(?:\+?[0-9]|\([0-9])[0-9(). \-]{5,24}[0-9]")?,
+            punctuation: pattern(r"\s+([,.!?;:])")?,
+        })
+    }
 }
 
 /// An HTTP(S) link resolved against the document's base URL.
@@ -53,19 +70,24 @@ pub struct ContactPoints {
 pub struct Document {
     html: Html,
     base: Url,
+    rules: &'static Rules,
 }
 
 impl Document {
     /// Parse HTML bytes and use the page URL to resolve relative links.
-    pub fn parse(bytes: &[u8], url: &Url) -> Self {
+    /// Rule initialization failures are returned before parsing the document.
+    pub fn parse(bytes: &[u8], url: &Url) -> Result<Self, ReifyError> {
+        let rules = RULES
+            .as_ref()
+            .map_err(|message| ReifyError::ExecutionError(message.clone()))?;
         let html = Html::parse_document(&String::from_utf8_lossy(bytes));
         let base = html
-            .select(&BASE)
+            .select(&rules.base)
             .next()
             .and_then(|element| url.join(element.attr("href")?).ok())
             .filter(is_http_link)
             .unwrap_or_else(|| url.clone());
-        Self { html, base }
+        Ok(Self { html, base, rules })
     }
 
     /// Render visible prose. A section matches a heading's text or ID without
@@ -73,10 +95,10 @@ impl Document {
     pub fn markdown(&self, section: Option<&str>) -> String {
         let root = self
             .html
-            .select(&MAIN)
+            .select(&self.rules.main)
             .next()
-            .or_else(|| self.html.select(&ARTICLE).next())
-            .or_else(|| self.html.select(&BODY).next());
+            .or_else(|| self.html.select(&self.rules.article).next())
+            .or_else(|| self.html.select(&self.rules.body).next());
         let Some(body) = root else {
             return String::new();
         };
@@ -155,7 +177,11 @@ impl Document {
                 {
                     return None;
                 }
-                let title = normalize_link_text(&anchor_text(anchor));
+                let title = self
+                    .rules
+                    .punctuation
+                    .replace_all(&normalize(&anchor_text(anchor)), "$1")
+                    .into_owned();
                 let title = if title.is_empty() {
                     normalize(
                         anchor
@@ -187,7 +213,12 @@ impl Document {
                         .split(',')
                     {
                         let address = address.trim();
-                        add_email(address, &mut emails, &mut contacts.emails);
+                        add_email(
+                            address,
+                            &self.rules.email,
+                            &mut emails,
+                            &mut contacts.emails,
+                        );
                     }
                 }
                 "tel" => add_phone(
@@ -208,7 +239,7 @@ impl Document {
         }
         if contacts.phones.len() < CONTACT_LIMIT {
             let text = self.contact_text();
-            for found in PHONE.find_iter(&text) {
+            for found in self.rules.phone.find_iter(&text) {
                 let before = text[..found.start()].chars().next_back();
                 let after = text[found.end()..].chars().next();
                 if ![before, after]
@@ -226,7 +257,7 @@ impl Document {
     }
 
     fn contact_text(&self) -> String {
-        let Some(body) = self.html.select(&BODY).next() else {
+        let Some(body) = self.html.select(&self.rules.body).next() else {
             return String::new();
         };
         let mut text = String::new();
@@ -255,7 +286,7 @@ impl Document {
     }
 
     fn anchors(&self) -> impl Iterator<Item = (ElementRef<'_>, Url)> {
-        self.html.select(&ANCHORS).filter_map(|anchor| {
+        self.html.select(&self.rules.anchors).filter_map(|anchor| {
             let href = anchor.attr("href")?.trim();
             if href.is_empty()
                 || hidden(anchor)
@@ -269,7 +300,7 @@ impl Document {
                 return None;
             }
             let href = self.base.join(href).ok()?;
-            let href = cloudflare_email(&href)
+            let href = cloudflare_email(&href, &self.rules.email)
                 .and_then(|email| Url::parse(&format!("mailto:{email}")).ok())
                 .unwrap_or(href);
             Some((anchor, href))
@@ -277,17 +308,17 @@ impl Document {
     }
 }
 
-fn add_email(address: &str, seen: &mut HashSet<String>, emails: &mut Vec<String>) {
+fn add_email(address: &str, pattern: &Regex, seen: &mut HashSet<String>, emails: &mut Vec<String>) {
     let address = address.trim();
     if emails.len() < CONTACT_LIMIT
-        && EMAIL.is_match(address)
+        && pattern.is_match(address)
         && seen.insert(address.to_ascii_lowercase())
     {
         emails.push(address.into());
     }
 }
 
-fn cloudflare_email(url: &Url) -> Option<String> {
+fn cloudflare_email(url: &Url, pattern: &Regex) -> Option<String> {
     if !url.path().starts_with("/cdn-cgi/l/email-protection") {
         return None;
     }
@@ -312,7 +343,7 @@ fn cloudflare_email(url: &Url) -> Option<String> {
         .map(|pair| decode(pair).map(|byte| byte ^ key))
         .collect::<Option<Vec<_>>>()?;
     let email = String::from_utf8(decoded).ok()?;
-    EMAIL.is_match(&email).then_some(email)
+    pattern.is_match(&email).then_some(email)
 }
 
 fn anchor_text(anchor: ElementRef<'_>) -> String {
@@ -399,12 +430,6 @@ fn heading_level(name: &str) -> Option<usize> {
 
 fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn normalize_link_text(text: &str) -> String {
-    SPACE_BEFORE_PUNCTUATION
-        .replace_all(&normalize(text), "$1")
-        .into_owned()
 }
 
 fn same_heading(left: &str, right: &str) -> bool {
@@ -636,7 +661,7 @@ mod tests {
               <a href="https://x.com/researcher">X</a><a href="https://github.com/owner/repo">Repository</a>
               <a href="javascript:alert(1)">Unsafe</a></footer><script>not document text</script>
         "##;
-        let document = Document::parse(html.as_bytes(), &url);
+        let document = Document::parse(html.as_bytes(), &url).unwrap();
         let markdown = document.markdown(None);
         assert!(markdown.contains("# Research & Notes"));
         assert!(markdown.contains("Useful prose with emphasis and the paper."));
@@ -684,7 +709,8 @@ mod tests {
                 &Url::parse(
                     "https://example.com/cdn-cgi/l/email-protection#5a283f293f3b2839321a3f223b372a363f7435283d"
                 )
-                .unwrap()
+                .unwrap(),
+                &RULES.as_ref().unwrap().email
             )
             .as_deref(),
             Some("research@example.org")
@@ -692,7 +718,7 @@ mod tests {
         let document = Document::parse(
             br#"<main><a href="/cdn-cgi/l/email-protection#5a283f293f3b2839321a3f223b372a363f7435283d">[email protected]</a></main>"#,
             &url,
-        );
+        ).unwrap();
         let contacts = document.contact_points();
         assert_eq!(contacts.emails, ["research@example.org"]);
         assert!(

@@ -29,7 +29,7 @@ async fn rpc(
     let name = params["name"]
         .as_str()
         .ok_or_else(|| failure("missing RPC tool name"))?;
-    let name_header = encode_header_value(name);
+    let name_header = encode_header_value(name)?;
     let message = McpRequest::new(RequestId::Number(id.into()), "tools/call", Some(params))?;
     let response = client
         .post(endpoint.clone())

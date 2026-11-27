@@ -99,6 +99,79 @@ impl Framing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn varint(value: u64, width: usize) -> Vec<u8> {
+        let mut bytes = value.to_be_bytes()[8 - width..].to_vec();
+        bytes[0] |= match width {
+            1 => 0,
+            2 => 0x40,
+            4 => 0x80,
+            8 => 0xc0,
+            _ => panic!("fixture width"),
+        };
+        bytes
+    }
+
+    #[test]
+    fn every_quic_varint_width_preserves_exact_metadata_budget_boundaries() {
+        for width in [4, 8] {
+            let mut bytes = Vec::new();
+            for _ in 0..2 {
+                bytes.extend(varint(1, 1));
+                bytes.extend(varint(65_520, width));
+                bytes.extend(vec![0; 65_520]);
+            }
+            let mut frames = Framing::new(false);
+            frames.data(&bytes).unwrap();
+            assert_eq!(frames.frames.metadata, 128 * 1024);
+            assert!(frames.data(&[0x21, 0]).is_err());
+            for length in [65_537, (1 << 62) - 1] {
+                let mut frames = Framing::new(false);
+                let mut header = varint((1 << 62) - 1, 8);
+                header.extend(varint(length, 8));
+                for byte in &header[..header.len() - 1] {
+                    frames.data(&[*byte]).unwrap();
+                }
+                assert!(frames.data(&header[header.len() - 1..]).is_err());
+            }
+        }
+        for width in [1, 2, 4, 8] {
+            let mut frames = Framing::new(false);
+            for byte in varint(1, width).into_iter().chain(varint(0, width)) {
+                frames.data(&[byte]).unwrap();
+            }
+            assert_eq!(frames.frames.metadata, 16);
+        }
+    }
+
+    #[test]
+    fn arbitrary_quic_bytes_have_fragmentation_independent_admission() {
+        for seed in 1..=256_u64 {
+            let mut state = seed;
+            let bytes: Vec<_> = (0..256)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state as u8
+                })
+                .collect();
+            for unidirectional in [false, true] {
+                let expected = Framing::new(unidirectional).data(&bytes).is_ok();
+                for chunk_size in [1, 2, 3, 7, 63] {
+                    let mut frames = Framing::new(unidirectional);
+                    let actual = bytes.chunks(chunk_size).all(|chunk| {
+                        frames.data(&[]).unwrap();
+                        frames.data(chunk).is_ok()
+                    });
+                    assert_eq!(
+                        actual, expected,
+                        "seed {seed}, chunks {chunk_size}, unidirectional {unidirectional}"
+                    );
+                }
+            }
+        }
+    }
     #[test]
     fn oversized_headers_fail_before_their_payload_arrives() {
         let mut frames = Framing::new(false);

@@ -1,4 +1,15 @@
 //! Bounded SSR state extraction, with isolated browser traffic capture as fallback.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::unreachable
+    )
+)]
 #![warn(missing_docs)]
 pub mod action;
 pub mod auth;

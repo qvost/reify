@@ -44,6 +44,8 @@ jobs:
         run: cargo test --locked --workspace
       - name: Deny all Clippy warnings
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Verify production panic guards
+        run: python scripts/test_panic_guards.py
       - name: Test distribution tooling
         run: python scripts/test_dist.py
 

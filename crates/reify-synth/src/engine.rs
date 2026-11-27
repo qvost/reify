@@ -95,7 +95,7 @@ impl SynthEngine {
             })
             .collect();
         let clusters = cluster::cluster_refs(scoped);
-        let selected = prune::select(&clusters, scope.goal.as_deref());
+        let selected = prune::select(&clusters, scope.goal.as_deref())?;
         let mut tools = Vec::new();
         let mut names = BTreeSet::new();
         for cluster in selected {
