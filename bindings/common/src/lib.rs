@@ -34,6 +34,7 @@ pub const MAX_SAMPLES: usize = 1024;
 /// Never pass compiler diagnostics, URLs, payloads, or credentials across FFI.
 pub fn public_error(error: &ReifyError) -> (&'static str, &'static str) {
     match error {
+        ReifyError::TenantAccessDenied => ("REIFY_AUTH", "tenant access denied"),
         ReifyError::InvalidTargetUrl(_) => (
             "REIFY_INVALID_TARGET",
             "expected an absolute HTTP(S) URL without credentials",

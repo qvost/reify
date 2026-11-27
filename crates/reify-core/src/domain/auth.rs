@@ -31,7 +31,9 @@ impl super::AuthContext {
                 .map_err(|_| failure("invalid credential header name"))?;
             if matches!(
                 name.as_str(),
-                "host"
+                "x-reify-tenant"
+                    | "reify-mount"
+                    | "host"
                     | "content-length"
                     | "transfer-encoding"
                     | "connection"

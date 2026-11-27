@@ -284,6 +284,17 @@ impl ServerStore {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Separate generation ownership while sharing the gateway's finite physical
+    /// preparation admission. No credential-bearing entries cross this boundary.
+    pub(crate) fn partition(&self) -> Self {
+        Self {
+            inner: Arc::new(StoreInner {
+                entries: RwLock::new(HashMap::new()),
+                capacity: self.inner.capacity,
+                preparation: self.inner.preparation.clone(),
+            }),
+        }
+    }
     /// Construct with positive generation and preparation limits. New keys at
     /// capacity fail instead of evicting live apps. Preparation includes queued
     /// blocking work and ready candidates awaiting publication; it never queues

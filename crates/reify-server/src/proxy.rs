@@ -118,6 +118,12 @@ impl UpstreamProxy {
     }
     /// Configure the pooled client with optional shared server telemetry.
     pub fn new_with_telemetry(telemetry: Option<ReifyTelemetry>) -> Result<Self, ReifyError> {
+        Self::new_for_tenant(telemetry, reify_core::tenant::TenantContext::default())
+    }
+    pub(crate) fn new_for_tenant(
+        telemetry: Option<ReifyTelemetry>,
+        tenant: reify_core::tenant::TenantContext,
+    ) -> Result<Self, ReifyError> {
         let mut builder = reify_transport::Client::builder()
             .user_agent(concat!("reify/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(5))
@@ -134,11 +140,10 @@ impl UpstreamProxy {
             resilience: crate::resilience::Resilience::new(),
             websocket_slots: crate::websocket::shared_slots(),
             workflow_slots: workflow::shared_slots(),
-            bridge: reify_bridge::BridgeClient::from_env()?,
+            bridge: reify_bridge::BridgeClient::from_env_for_tenant(&tenant)?,
             telemetry,
         })
     }
-
     fn observe_response_cache(&self, cacheable: bool, status: CacheStatus) {
         let Some(telemetry) = &self.telemetry else {
             return;

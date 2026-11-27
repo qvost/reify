@@ -4,6 +4,9 @@ use thiserror::Error;
 /// A failure at a Reify system boundary.
 #[derive(Debug, Error)]
 pub enum ReifyError {
+    /// Missing, unknown, or conflicting tenant authentication.
+    #[error("tenant access denied")]
+    TenantAccessDenied,
     /// A target could not be parsed or is not an HTTP(S) URL.
     #[error("invalid target URL: {0}")]
     InvalidTargetUrl(String),

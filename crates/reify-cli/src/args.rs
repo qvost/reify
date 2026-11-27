@@ -177,6 +177,15 @@ pub struct Cli {
         value_parser = parse_otlp_endpoint
     )]
     pub otlp_endpoint: Option<String>,
+    /// Scoped bearer identities for serve/bridge: JSON [{"tenant":...,"token":...}].
+    #[arg(
+        long,
+        global = true,
+        env = "REIFY_TENANT_TOKENS",
+        hide_env_values = true,
+        value_name = "PATH"
+    )]
+    pub tenant_tokens: Option<PathBuf>,
 }
 /// Supported developer commands.
 #[derive(Debug, Subcommand)]
@@ -305,7 +314,13 @@ impl Cli {
             let argument = args[index].to_string_lossy();
             if matches!(
                 argument.as_ref(),
-                "--timeout" | "--chromium" | "--color" | "--profile-dir" | "--profile-trust"
+                "--timeout"
+                    | "--chromium"
+                    | "--color"
+                    | "--profile-dir"
+                    | "--profile-trust"
+                    | "--otlp-endpoint"
+                    | "--tenant-tokens"
             ) {
                 index += 2;
                 continue;
@@ -319,6 +334,8 @@ impl Cli {
                 || argument.starts_with("--color=")
                 || argument.starts_with("--profile-dir=")
                 || argument.starts_with("--profile-trust=")
+                || argument.starts_with("--otlp-endpoint=")
+                || argument.starts_with("--tenant-tokens=")
             {
                 index += 1;
                 continue;

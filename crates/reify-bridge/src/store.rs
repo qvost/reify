@@ -1,4 +1,5 @@
 //! Exact-host credential storage. No browser databases or OS credential stores are read.
+use reify_core::tenant::TenantId;
 use reify_core::{ReifyError, domain::AuthContext};
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::RwLock;
@@ -30,15 +31,25 @@ struct Session {
     auth: AuthContext,
     headers: Arc<HashMap<String, String>>,
 }
+type SessionEntries = HashMap<(TenantId, String), Arc<Session>>;
 /// Thread-safe, exact-host session-header bundles. No Debug implementation exposes secrets.
 #[derive(Clone, Default)]
 pub struct SessionStore {
-    entries: Arc<RwLock<HashMap<String, Arc<Session>>>>,
+    entries: Arc<RwLock<SessionEntries>>,
+    tenant: TenantId,
 }
 impl SessionStore {
     /// Construct an empty store.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// A view of the same vault confined to one exact namespace. All reads,
+    /// writes, listing, expiry cleanup and revocations use this tenant only.
+    pub fn for_tenant(&self, tenant: TenantId) -> Self {
+        Self {
+            entries: self.entries.clone(),
+            tenant,
+        }
     }
     /// Validate and install a bundle. Host aliases/subdomains do not inherit it.
     pub async fn insert(&self, domain: &str, auth: AuthContext) -> Result<(), ReifyError> {
@@ -63,7 +74,7 @@ impl SessionStore {
             })
             .collect::<Result<_, ReifyError>>()?;
         let previous = self.entries.write().await.insert(
-            key,
+            (self.tenant.clone(), key),
             Arc::new(Session {
                 auth,
                 headers: Arc::new(headers),
@@ -84,7 +95,12 @@ impl SessionStore {
     /// Read a live browser-origin bundle without falling back to legacy host keys.
     pub async fn auth_for_origin(&self, origin: &url::Url) -> Option<AuthContext> {
         let key = origin.origin().ascii_serialization();
-        let entry = self.entries.read().await.get(&key).cloned()?;
+        let entry = self
+            .entries
+            .read()
+            .await
+            .get(&(self.tenant.clone(), key))
+            .cloned()?;
         entry
             .auth
             .expires_at
@@ -94,16 +110,17 @@ impl SessionStore {
     /// List live browser sessions, removing expired credentials from memory.
     pub async fn origins(&self) -> Vec<SessionInfo> {
         let mut entries = self.entries.write().await;
-        entries.retain(|_, session| {
-            session
-                .auth
-                .expires_at
-                .is_none_or(|expiry| expiry > chrono::Utc::now())
+        entries.retain(|(tenant, _), session| {
+            tenant != &self.tenant
+                || session
+                    .auth
+                    .expires_at
+                    .is_none_or(|expiry| expiry > chrono::Utc::now())
         });
         let mut origins: Vec<_> = entries
             .iter()
-            .filter(|(key, _)| key.contains("://"))
-            .map(|(origin, session)| SessionInfo {
+            .filter(|((tenant, key), _)| tenant == &self.tenant && key.contains("://"))
+            .map(|((_, origin), session)| SessionInfo {
                 origin: origin.clone(),
                 expires_at: session.auth.expires_at,
             })
@@ -116,12 +133,17 @@ impl SessionStore {
         self.entries
             .write()
             .await
-            .remove(&origin.origin().ascii_serialization());
+            .remove(&(self.tenant.clone(), origin.origin().ascii_serialization()));
     }
     /// Read a nonexpired bundle. Invalid names and expired bundles return None.
     pub async fn get(&self, domain: &str) -> Option<AuthContext> {
         let domain = normalize_domain(domain).ok()?;
-        let entry = self.entries.read().await.get(&domain).cloned()?;
+        let entry = self
+            .entries
+            .read()
+            .await
+            .get(&(self.tenant.clone(), domain))
+            .cloned()?;
         entry
             .auth
             .expires_at
@@ -134,8 +156,8 @@ impl SessionStore {
         let host = url.host_str()?.trim_end_matches('.');
         let entries = self.entries.read().await;
         let entry = entries
-            .get(&url.origin().ascii_serialization())
-            .or_else(|| entries.get(host))
+            .get(&(self.tenant.clone(), url.origin().ascii_serialization()))
+            .or_else(|| entries.get(&(self.tenant.clone(), host.to_owned())))
             .cloned()?;
         entry
             .auth
@@ -146,7 +168,11 @@ impl SessionStore {
     /// Remove a configured bundle.
     pub async fn remove(&self, domain: &str) -> Result<(), ReifyError> {
         let domain = normalize_domain(domain)?;
-        let previous = self.entries.write().await.remove(&domain);
+        let previous = self
+            .entries
+            .write()
+            .await
+            .remove(&(self.tenant.clone(), domain));
         drop(previous);
         Ok(())
     }

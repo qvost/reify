@@ -1,13 +1,17 @@
-use crate::server::State;
 use axum::{
     body::Body,
     extract::State as ExtractState,
-    http::{HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode},
     response::Response,
 };
-use std::sync::Arc;
-
-pub(crate) async fn handle(ExtractState(state): ExtractState<Arc<State>>) -> Response {
+pub(crate) async fn handle(
+    ExtractState(server): ExtractState<crate::ReifyServer>,
+    headers: HeaderMap,
+) -> Response {
+    if server.request_tenant(&headers).is_err() {
+        return response(StatusCode::UNAUTHORIZED, None, "tenant access denied");
+    }
+    let state = &server.state;
     let Some(telemetry) = &state.telemetry else {
         return response(StatusCode::NOT_FOUND, None, "metrics are disabled");
     };

@@ -8,24 +8,83 @@ use url::Url;
 pub struct BridgeClient {
     client: reqwest::Client,
     token: String,
+    tenant: reify_core::tenant::TenantId,
+    endpoint: Url,
 }
 impl BridgeClient {
     /// Enable companion integration when REIFY_BRIDGE_TOKEN is configured.
     pub fn from_env() -> Result<Option<Self>, ReifyError> {
+        Self::from_env_for_tenant(&reify_core::tenant::TenantContext::default())
+    }
+    /// Enable the companion using this tenant's provisioned token when bridge
+    /// integration is enabled. Named tenants without their own token fail before
+    /// connecting; the ambient default token is never sent on their behalf.
+    pub fn from_env_for_tenant(
+        context: &reify_core::tenant::TenantContext,
+    ) -> Result<Option<Self>, ReifyError> {
         std::env::var("REIFY_BRIDGE_TOKEN")
             .ok()
-            .map(Self::new)
+            .map(|ambient| {
+                let token = match context.bearer_token() {
+                    Some(token) => token.to_owned(),
+                    None if context.namespace() == &reify_core::tenant::TenantId::default() => {
+                        ambient
+                    }
+                    None => return Err(ReifyError::TenantAccessDenied),
+                };
+                let client = match std::env::var("REIFY_BRIDGE_ENDPOINT") {
+                    Ok(endpoint) => Self::with_endpoint(
+                        token,
+                        Url::parse(&endpoint).map_err(|_| {
+                            ReifyError::ExecutionError("invalid companion endpoint".into())
+                        })?,
+                    ),
+                    Err(std::env::VarError::NotPresent) => Self::new(token),
+                    Err(_) => Err(ReifyError::ExecutionError(
+                        "invalid companion endpoint".into(),
+                    )),
+                };
+                client.map(|client| client.for_tenant(context.namespace().clone()))
+            })
             .transpose()
     }
     /// Connect to the fixed IPv4 loopback companion service on port 9099.
     pub fn new(token: String) -> Result<Self, ReifyError> {
-        if token.len() < 16
+        Self::with_endpoint(
+            token,
+            Url::parse("http://127.0.0.1:9099/")
+                .map_err(|_| ReifyError::ExecutionError("invalid companion endpoint".into()))?,
+        )
+    }
+    /// Connect to an explicit HTTP loopback endpoint, including an ephemeral
+    /// test port. Remote hosts, URL secrets, paths, queries and fragments fail.
+    pub fn with_endpoint(token: String, endpoint: Url) -> Result<Self, ReifyError> {
+        if endpoint.scheme() != "http"
+            || !endpoint
+                .host_str()
+                .and_then(|host| {
+                    host.trim_matches(['[', ']'])
+                        .parse::<std::net::IpAddr>()
+                        .ok()
+                })
+                .is_some_and(|ip| ip.is_loopback())
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.path() != "/"
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+        {
+            return Err(ReifyError::ExecutionError(
+                "companion endpoint must be an HTTP loopback origin".into(),
+            ));
+        }
+        if !(16..=256).contains(&token.len())
             || !token
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-._~".contains(&byte))
         {
             return Err(ReifyError::ExecutionError(
-                "bridge token requires at least 16 safe ASCII characters".into(),
+                "bridge token requires 16–256 safe ASCII characters".into(),
             ));
         }
         let client = reqwest::Client::builder()
@@ -34,7 +93,18 @@ impl BridgeClient {
             .timeout(std::time::Duration::from_secs(3))
             .build()
             .map_err(|_| ReifyError::ExecutionError("cannot construct companion client".into()))?;
-        Ok(Self { client, token })
+        Ok(Self {
+            client,
+            token,
+            tenant: Default::default(),
+            endpoint,
+        })
+    }
+    /// Bind all lookups to this namespace; the bridge must authenticate the
+    /// token as exactly that tenant. There is no fallback to a default session.
+    pub fn for_tenant(mut self, tenant: reify_core::tenant::TenantId) -> Self {
+        self.tenant = tenant;
+        self
     }
     /// Read current credentials for exactly one origin. Revoked/expired sessions
     /// return None; unavailable or unauthorized bridges fail without stale fallback.
@@ -47,8 +117,9 @@ impl BridgeClient {
         };
         let mut response = self
             .client
-            .get("http://127.0.0.1:9099/session/auth")
+            .get(self.endpoint.join("session/auth").map_err(|_| failed())?)
             .bearer_auth(&self.token)
+            .header(reify_core::tenant::TENANT_HEADER, self.tenant.as_str())
             .query(&[("origin", url.origin().ascii_serialization())])
             .send()
             .await

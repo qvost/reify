@@ -260,10 +260,11 @@ pub(crate) fn mount_key(
     }
 }
 pub(crate) async fn handle(
-    ExtractState(state): ExtractState<Arc<State>>,
+    ExtractState(server): ExtractState<crate::ReifyServer>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let state = &server.state;
     if headers.get_all("origin").iter().count() > 1
         || headers.get("origin").is_some_and(|h| {
             h.to_str()
@@ -353,6 +354,31 @@ pub(crate) async fn handle(
     if parsed.validate_request(&request).is_err() {
         return error(StatusCode::BAD_REQUEST, id, -32020, "HeaderMismatch");
     }
+    let tenant = match server.request_tenant(&headers) {
+        Ok(tenant) => tenant,
+        Err(ReifyError::TenantAccessDenied) => {
+            return error(StatusCode::UNAUTHORIZED, id, -32001, "Tenant access denied");
+        }
+        Err(_) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                id,
+                -32600,
+                "Invalid tenant selector",
+            );
+        }
+    };
+    let state = match server.tenant_state(&tenant) {
+        Ok(state) => state,
+        Err(_) => {
+            return error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                id,
+                -32000,
+                "Tenant capacity unavailable",
+            );
+        }
+    };
     match request.method.as_str() {
         "initialize" => response(
             StatusCode::OK,
@@ -568,7 +594,10 @@ pub(crate) async fn handle(
                     }
                 };
                 if state.proxy.get().is_none() {
-                    match UpstreamProxy::new_with_telemetry(state.telemetry.clone()) {
+                    match UpstreamProxy::new_for_tenant(
+                        state.telemetry.clone(),
+                        state.tenant.clone(),
+                    ) {
                         Ok(proxy) => {
                             let _ = state.proxy.set(proxy);
                         }

@@ -204,6 +204,8 @@ fn validate(request: &ForwardRequest) -> Result<(), ReifyError> {
                 | "keep-alive"
                 | "proxy-connection"
                 | "proxy-authorization"
+                | "x-reify-tenant"
+                | "reify-mount"
         ) {
             return Err(error("forward header is managed by the transport"));
         }
@@ -215,6 +217,7 @@ pub(super) struct BridgeState {
     pub(super) store: SessionStore,
     transport: Arc<dyn ForwardTransport>,
     token: String,
+    tokens: reify_core::tenant::TenantTokens,
     slots: Semaphore,
 }
 /// One loopback bridge. The token authorizes forwarding, never read via /health.
@@ -236,20 +239,14 @@ impl BridgeServer {
         transport: Arc<dyn ForwardTransport>,
         token: String,
     ) -> Result<Self, ReifyError> {
-        if token.len() < 16
-            || !token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
-        {
-            return Err(error(
-                "bridge token requires at least 16 safe ASCII characters",
-            ));
-        }
+        let mut tokens = reify_core::tenant::TenantTokens::default();
+        tokens.insert(reify_core::tenant::TenantId::default(), token.clone())?;
         Ok(Self {
             state: Arc::new(BridgeState {
                 store: SessionStore::new(),
                 transport,
                 token,
+                tokens,
                 slots: Semaphore::new(32),
             }),
         })
@@ -257,6 +254,19 @@ impl BridgeServer {
     /// Credential-store handle for explicit developer configuration.
     pub fn store(&self) -> SessionStore {
         self.state.store.clone()
+    }
+    /// Provision additional tenant identities before sharing the server. The
+    /// original bridge token remains confined to the default namespace.
+    pub fn with_tenant_tokens(
+        mut self,
+        tokens: reify_core::tenant::TenantTokens,
+    ) -> Result<Self, ReifyError> {
+        let state = Arc::get_mut(&mut self.state)
+            .ok_or_else(|| error("configure tenant tokens before sharing the bridge"))?;
+        for (tenant, token) in tokens.into_entries() {
+            state.tokens.insert(tenant, token)?;
+        }
+        Ok(self)
     }
     /// Secret for configuring an authorized local client. Never printed by health.
     pub fn token(&self) -> &str {
@@ -332,9 +342,9 @@ async fn forward(
     if headers.contains_key("origin") {
         return api_error(StatusCode::FORBIDDEN, "browser origins are not allowed");
     }
-    if !authorized(&state, &headers) {
-        return api_error(StatusCode::UNAUTHORIZED, "bridge bearer token required");
-    }
+    let Some(store) = authorized_store(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "bridge tenant access denied");
+    };
     if validate(&request).is_err() {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -347,7 +357,7 @@ async fn forward(
             "bridge concurrency limit reached",
         );
     };
-    if let Some(stored) = state.store.headers_for(&request.target_url).await {
+    if let Some(stored) = store.headers_for(&request.target_url).await {
         let mut merged = HashMap::with_capacity(stored.len() + request.headers.len());
         for (mut name, value) in request.headers {
             name.make_ascii_lowercase();
@@ -381,13 +391,10 @@ async fn forward(
         ),
     }
 }
-pub(super) fn authorized(state: &BridgeState, headers: &HeaderMap) -> bool {
-    headers.get_all("authorization").iter().count() == 1
-        && !headers
-            .get("authorization")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|value| value.split_once(' '))
-            .is_none_or(|(scheme, token)| {
-                !scheme.eq_ignore_ascii_case("Bearer") || token != state.token
-            })
+pub(super) fn authorized_store(state: &BridgeState, headers: &HeaderMap) -> Option<SessionStore> {
+    state
+        .tokens
+        .authenticate(headers)
+        .ok()
+        .map(|tenant| state.store.for_tenant(tenant))
 }

@@ -57,8 +57,11 @@ nonzero unused bits. No mutable registry or lock participates in identity lookup
 The codec allocates the returned token string; it retains only its secret.
 
 The digest is public routing data, not encrypted credentials. Neither tokens nor
-compilation keys authenticate users; each server/store still represents one
-trusted principal. A valid historical token with no fresh installed app follows
+compilation keys authenticate users. Each tenant now owns an independent State,
+store, token secret, proxy/cache and recovery coordinator; gateway identity is
+resolved before entering that State. See [tenant isolation](TENANCY.md) for scoped
+bearers, the shared compilation/preparation admission and partition limits.
+A valid historical token with no fresh installed app follows
 the existing expired-mount error path. It does not retain or resurrect an app.
 Document-first/domain-fallback lookup, domain-key gates, fresh/live compilation,
 generation-bound schemas/auth/exports, and healing CAS are unchanged.

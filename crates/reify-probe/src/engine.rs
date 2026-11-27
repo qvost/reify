@@ -28,6 +28,8 @@ type PendingBody = ((u64, String), CapturedFrame);
 
 #[cfg(test)]
 mod metadata_tests;
+#[cfg(test)]
+mod tenant_tests;
 /// Result of one isolated navigation and network observation window.
 pub struct ProbeOutput {
     /// Candidate high-value internal links from the landing document.
@@ -62,6 +64,7 @@ pub struct ProbeEngine {
     binary: Option<PathBuf>,
     ssr: SsrProbe,
     initial_auth: Option<AuthContext>,
+    tenant: reify_core::tenant::TenantContext,
 }
 impl ProbeEngine {
     /// Use automatic Chromium discovery.
@@ -74,6 +77,16 @@ impl ProbeEngine {
             binary: Some(binary.into()),
             ssr: SsrProbe::default(),
             initial_auth: None,
+            tenant: Default::default(),
+        }
+    }
+    /// Bind companion lookup to this execution identity. Each navigation still
+    /// owns a fresh browser profile; inherited seed credentials are discarded.
+    pub fn for_tenant(&self, tenant: reify_core::tenant::TenantContext) -> Self {
+        Self {
+            tenant,
+            initial_auth: None,
+            ..self.clone()
         }
     }
     /// Interactive goals use Chromium directly. Other goals first look for SSR
@@ -86,7 +99,7 @@ impl ProbeEngine {
         target: &Target,
         timeout: Duration,
     ) -> Result<ProbeOutput, ReifyError> {
-        if let Some(bridge) = reify_bridge::BridgeClient::from_env()? {
+        if let Some(bridge) = reify_bridge::BridgeClient::from_env_for_tenant(&self.tenant)? {
             let started = Instant::now();
             let initial_auth = tokio::time::timeout(timeout, bridge.auth_for(&target.url))
                 .await

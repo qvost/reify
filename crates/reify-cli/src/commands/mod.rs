@@ -91,6 +91,30 @@ struct CliBuilder {
     community_profiles: Arc<ProfileCatalog>,
 }
 impl AppBuilder for CliBuilder {
+    fn build_for_tenant(
+        &self,
+        tenant: reify_core::tenant::TenantContext,
+        target: Target,
+        fresh: bool,
+        telemetry: Option<ReifyTelemetry>,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, reify_core::ReifyError>> + Send + '_>> {
+        Box::pin(async move {
+            let scoped = Self {
+                probe: Arc::new(self.probe.for_tenant(tenant)),
+                synth: self.synth.clone(),
+                timeout: self.timeout,
+                metrics: self.metrics.clone(),
+                slots: self.slots.clone(),
+                profiles_enabled: self.profiles_enabled,
+                community_profiles: self.community_profiles.clone(),
+            };
+            if fresh {
+                scoped.build_live_with_telemetry(target, telemetry).await
+            } else {
+                scoped.build_with_telemetry(target, telemetry).await
+            }
+        })
+    }
     fn build(
         &self,
         target: Target,
@@ -329,6 +353,26 @@ where
         Some(telemetry) => server.with_telemetry(telemetry)?,
         None => server,
     };
+    let mut tenant_tokens = if matches!(
+        &cli.command,
+        Some(Command::Serve { .. } | Command::Bridge { .. })
+    ) && let Some(path) = &cli.tenant_tokens
+    {
+        use tokio::io::AsyncReadExt;
+        let file = tokio::fs::File::open(path).await?;
+        let mut bytes = Vec::new();
+        file.take(64 * 1024 + 1).read_to_end(&mut bytes).await?;
+        Some(reify_core::tenant::TenantTokens::from_json(&bytes)?)
+    } else {
+        None
+    };
+    let server = if matches!(&cli.command, Some(Command::Serve { .. }))
+        && let Some(tokens) = tenant_tokens.take()
+    {
+        server.with_tenant_tokens(tokens)?
+    } else {
+        server
+    };
     match cli.command {
         Some(Command::Bench(options)) => {
             let report = tokio::select! {
@@ -427,6 +471,10 @@ where
                 Arc::new(reify_bridge::HttpTransport::new()?),
                 token,
             )?;
+            let bridge = match tenant_tokens {
+                Some(tokens) => bridge.with_tenant_tokens(tokens)?,
+                None => bridge,
+            };
             if let Some(path) = session_file {
                 use tokio::io::AsyncReadExt;
                 let file = tokio::fs::File::open(&path).await?;

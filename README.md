@@ -156,8 +156,11 @@ The engine has seven Rust crates and three binding crates:
 
 The gateway uses in-process mount and response caches. A restart discards cached
 generations. Mount tokens route requests within one server instance. They are
-not client authentication. Keep the gateway on loopback or place it behind an
-authenticated access boundary with an appropriate outbound network policy.
+not client authentication. For shared agents, use scoped bearer identities with
+`reify serve --tenant-tokens PATH`; credentials, cookies, mounts and response
+caches are isolated by tenant. See [tenant setup and limits](TENANCY.md).
+Keep the gateway on loopback or behind a secure access boundary with an
+appropriate outbound network policy.
 Authorized tools can send upstream mutations.
 
 The shared transport validates certificates and limits work through admission

@@ -8,15 +8,17 @@ use crate::{
     store::{CachedApp, PreparedApp, ServerStore, StoredApp},
 };
 use reify_core::profiles::registry::ProfileCatalog;
+use reify_core::tenant::{MAX_TENANTS, TenantContext, TenantId, TenantTokens};
 use reify_core::{ReifyError, cache::CacheKey, domain::Target};
 use reify_probe::ProbeEngine;
 use reify_synth::SynthEngine;
 use reify_telemetry::{CompileStage, MountCacheOutcome, ReifyTelemetry, SpanOperation};
 use std::{
+    collections::HashMap,
     future::Future,
     net::SocketAddr,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
@@ -24,6 +26,25 @@ use tokio::sync::Semaphore;
 /// Injectable asynchronous compiler boundary; production and fixture builders use
 /// the same mount and healing paths. No external mocking runtime is required.
 pub trait AppBuilder: Send + Sync + 'static {
+    /// Compile within a tenant boundary. The default accepts only the default
+    /// namespace. Override for named tenants and bind all private state and
+    /// companion/browser access to `tenant`, including forced live rebuilds.
+    fn build_for_tenant(
+        &self,
+        tenant: TenantContext,
+        target: Target,
+        fresh: bool,
+        telemetry: Option<ReifyTelemetry>,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        if tenant.namespace() != &TenantId::default() {
+            return Box::pin(async { Err(ReifyError::TenantAccessDenied) });
+        }
+        if fresh {
+            self.build_live_with_telemetry(target, telemetry)
+        } else {
+            self.build_with_telemetry(target, telemetry)
+        }
+    }
     /// Probe and synthesize an isolated application, returning no partial writes.
     fn build(
         &self,
@@ -87,6 +108,28 @@ impl BrowserAppBuilder {
     }
 }
 impl AppBuilder for BrowserAppBuilder {
+    fn build_for_tenant(
+        &self,
+        tenant: TenantContext,
+        target: Target,
+        fresh: bool,
+        telemetry: Option<ReifyTelemetry>,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        Box::pin(async move {
+            let scoped = Self {
+                probe: Arc::new(self.probe.for_tenant(tenant)),
+                synth: self.synth.clone(),
+                slots: self.slots.clone(),
+                profiles_enabled: self.profiles_enabled,
+                community_profiles: self.community_profiles.clone(),
+            };
+            if fresh {
+                scoped.build_live_with_telemetry(target, telemetry).await
+            } else {
+                scoped.build_with_telemetry(target, telemetry).await
+            }
+        })
+    }
     fn build(
         &self,
         target: Target,
@@ -216,6 +259,7 @@ pub fn community_app(target: Target, catalog: &ProfileCatalog) -> Option<(&str, 
     ))
 }
 pub(crate) struct State {
+    pub tenant: TenantContext,
     pub store: ServerStore,
     pub builder: Arc<dyn AppBuilder>,
     pub healing: SelfHealingCoordinator,
@@ -296,13 +340,10 @@ impl State {
     ) -> Result<MountedGeneration, ReifyError> {
         let requested = target.clone();
         let telemetry = self.telemetry.clone();
-        let built = if fresh {
-            self.builder
-                .build_live_with_telemetry(target, telemetry)
-                .await?
-        } else {
-            self.builder.build_with_telemetry(target, telemetry).await?
-        };
+        let built = self
+            .builder
+            .build_for_tenant(self.tenant.clone(), target, fresh, telemetry)
+            .await?;
         let key = built.key();
         if built.target != requested || !built.valid_for(key) {
             return Err(failure("compiler returned an invalid tool mount"));
@@ -390,10 +431,48 @@ pub struct MountedApp {
     /// True when this request reused a previously compiled mount.
     pub cache_hit: bool,
 }
-/// Clonable server configuration. Each instance is one trusted principal's cache.
+/// Clonable gateway with isolated tenant state and explicit request identities.
 #[derive(Clone)]
 pub struct ReifyServer {
     pub(crate) state: Arc<State>,
+    tenants: Arc<Mutex<HashMap<TenantId, Arc<State>>>>,
+    tenant_tokens: Option<Arc<TenantTokens>>,
+}
+// Recovery must use the same namespace as foreground compilation. The wrapper
+// also keeps third-party builders' tenant-aware hooks intact on live rebuilds.
+struct TenantBuilder {
+    tenant: TenantContext,
+    inner: Arc<dyn AppBuilder>,
+}
+impl AppBuilder for TenantBuilder {
+    fn build(
+        &self,
+        target: Target,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        self.inner
+            .build_for_tenant(self.tenant.clone(), target, false, None)
+    }
+    fn build_live(
+        &self,
+        target: Target,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        self.inner
+            .build_for_tenant(self.tenant.clone(), target, true, None)
+    }
+}
+fn tenant_healing(
+    store: &ServerStore,
+    builder: &Arc<dyn AppBuilder>,
+    tenant: TenantContext,
+) -> SelfHealingCoordinator {
+    SelfHealingCoordinator::new(
+        store.clone(),
+        Arc::new(TenantBuilder {
+            tenant,
+            inner: builder.clone(),
+        }),
+        Duration::from_secs(30),
+    )
 }
 impl ReifyServer {
     /// Construct the production server without starting any background tasks.
@@ -406,12 +485,13 @@ impl ReifyServer {
         Self::with_builder_and_store(builder, ServerStore::new())
     }
     /// Construct with a trusted shared store and its explicit positive limits.
-    /// The store and builder must belong to the same upstream principal.
+    /// The supplied store belongs to the default tenant. Tenant-aware builders
+    /// must keep any private state isolated via `AppBuilder::build_for_tenant`.
     pub fn with_builder_and_store(builder: Arc<dyn AppBuilder>, store: ServerStore) -> Self {
-        let healing =
-            SelfHealingCoordinator::new(store.clone(), builder.clone(), Duration::from_secs(30));
+        let healing = tenant_healing(&store, &builder, TenantContext::default());
         Self {
             state: Arc::new(State {
+                tenant: TenantContext::default(),
                 store,
                 builder,
                 healing,
@@ -421,11 +501,84 @@ impl ReifyServer {
                 origins: vec![],
                 telemetry: None,
             }),
+            tenants: Arc::new(Mutex::new(HashMap::new())),
+            tenant_tokens: None,
         }
+    }
+    fn ensure_unpartitioned(&self) -> Result<(), ReifyError> {
+        if !self
+            .tenants
+            .lock()
+            .map_err(|_| failure("tenant registry unavailable"))?
+            .is_empty()
+        {
+            return Err(failure(
+                "configure the gateway before creating tenant partitions",
+            ));
+        }
+        Ok(())
+    }
+    /// Require an explicitly provisioned bearer identity on every HTTP request.
+    /// An optional X-Reify-Tenant must match that token's fixed namespace.
+    /// Configure before cloning, mounting or constructing a router.
+    pub fn with_tenant_tokens(mut self, tokens: TenantTokens) -> Result<Self, ReifyError> {
+        self.ensure_unpartitioned()?;
+        let state = Arc::get_mut(&mut self.state)
+            .ok_or_else(|| failure("configure tenant tokens before sharing the server"))?;
+        state.tenant = tokens.context_for(&TenantId::default());
+        state.healing = tenant_healing(&state.store, &state.builder, state.tenant.clone());
+        self.tenant_tokens = Some(Arc::new(tokens));
+        Ok(self)
+    }
+    pub(crate) fn request_tenant(&self, headers: &http::HeaderMap) -> Result<TenantId, ReifyError> {
+        match &self.tenant_tokens {
+            Some(tokens) => tokens.authenticate(headers),
+            None => {
+                if headers.contains_key("authorization") {
+                    return Err(ReifyError::TenantAccessDenied);
+                }
+                TenantId::from_headers(headers)
+            }
+        }
+    }
+    pub(crate) fn tenant_state(&self, tenant: &TenantId) -> Result<Arc<State>, ReifyError> {
+        if tenant == self.state.tenant.namespace() {
+            return Ok(self.state.clone());
+        }
+        let mut tenants = self
+            .tenants
+            .lock()
+            .map_err(|_| failure("tenant registry unavailable"))?;
+        if let Some(state) = tenants.get(tenant) {
+            return Ok(state.clone());
+        }
+        if tenants.len() >= MAX_TENANTS - 1 {
+            return Err(ReifyError::CapacityExceeded("tenant partitions"));
+        }
+        let store = self.state.store.partition();
+        let context = self.tenant_tokens.as_ref().map_or_else(
+            || TenantContext::new(tenant.clone()),
+            |tokens| tokens.context_for(tenant),
+        );
+        let healing = tenant_healing(&store, &self.state.builder, context.clone());
+        let state = Arc::new(State {
+            tenant: context,
+            store,
+            builder: self.state.builder.clone(),
+            healing,
+            proxy: std::sync::OnceLock::new(),
+            admission: self.state.admission.partition(),
+            tokens: MountTokens::new(),
+            origins: self.state.origins.clone(),
+            telemetry: self.state.telemetry.clone(),
+        });
+        tenants.insert(tenant.clone(), state.clone());
+        Ok(state)
     }
     /// Permit browser Origin values. Default rejects every present Origin.
     /// Configure before cloning/constructing a router; shared state is immutable.
     pub fn with_allowed_origins(mut self, origins: Vec<String>) -> Result<Self, ReifyError> {
+        self.ensure_unpartitioned()?;
         let state = Arc::get_mut(&mut self.state)
             .ok_or_else(|| failure("configure origins before sharing the server"))?;
         for origin in &origins {
@@ -442,6 +595,7 @@ impl ReifyServer {
     /// Enable OTLP export, Prometheus scraping, and request instrumentation.
     /// Configure before cloning the server or constructing a router.
     pub fn with_telemetry(mut self, telemetry: ReifyTelemetry) -> Result<Self, ReifyError> {
+        self.ensure_unpartitioned()?;
         let state = Arc::get_mut(&mut self.state)
             .ok_or_else(|| failure("configure telemetry before sharing the server"))?;
         state.telemetry = telemetry.is_enabled().then_some(telemetry);
@@ -460,6 +614,24 @@ impl ReifyServer {
             .mount_with_policy(target, true)
             .await
             .map(MountedGeneration::into_public)
+    }
+    /// Trusted embedding API: mount only within this namespace, with optional
+    /// live recompilation. HTTP callers must pass the configured identity checks.
+    pub async fn mount_for_tenant(
+        &self,
+        tenant: &TenantId,
+        target: Target,
+        fresh: bool,
+    ) -> Result<MountedApp, ReifyError> {
+        self.tenant_state(tenant)?
+            .mount_with_policy(target, fresh)
+            .await
+            .map(MountedGeneration::into_public)
+    }
+    /// Trusted embedding API: preload or inspect this tenant's isolated store.
+    /// No lookup falls back to the default or any other tenant's applications.
+    pub fn store_for_tenant(&self, tenant: &TenantId) -> Result<ServerStore, ReifyError> {
+        Ok(self.tenant_state(tenant)?.store.clone())
     }
     /// Serve a pre-bound listener and drain requests after an explicit shutdown.
     pub async fn serve_listener<F>(
@@ -485,7 +657,7 @@ impl ReifyServer {
             .route("/mcp", axum::routing::post(handler::handle))
             .route("/metrics", axum::routing::get(crate::metrics::handle))
             .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024))
-            .with_state(self.state.clone())
+            .with_state(self.clone())
     }
     /// Bind and serve until task cancellation or listener failure.
     pub async fn serve(&self, addr: SocketAddr) -> Result<(), ReifyError> {

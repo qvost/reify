@@ -1,5 +1,5 @@
 //! Authenticated browser-session API and narrowly scoped extension CORS.
-use crate::server::{BridgeState, api_error, authorized};
+use crate::server::{BridgeState, api_error, authorized_store};
 use axum::{
     Json, Router,
     extract::{Query, Request, State},
@@ -100,7 +100,7 @@ pub(super) async fn cors(request: Request, next: Next) -> Response {
         );
         headers.insert(
             "access-control-allow-headers",
-            HeaderValue::from_static("Authorization, Content-Type"),
+            HeaderValue::from_static("Authorization, Content-Type, X-Reify-Tenant"),
         );
         if private_network {
             headers.insert(
@@ -169,9 +169,9 @@ async fn share(
     headers: HeaderMap,
     Json(request): Json<SessionRequest>,
 ) -> Response {
-    if !authorized(&state, &headers) {
-        return api_error(StatusCode::UNAUTHORIZED, "bridge bearer token required");
-    }
+    let Some(store) = authorized_store(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "bridge tenant access denied");
+    };
     let Some(auth) = session_auth(request.headers, request.ttl_seconds) else {
         return api_error(
             StatusCode::BAD_REQUEST,
@@ -179,32 +179,27 @@ async fn share(
         );
     };
     let expires_at = auth.expires_at;
-    if state
-        .store
-        .insert_origin(&request.origin.0, auth)
-        .await
-        .is_err()
-    {
+    if store.insert_origin(&request.origin.0, auth).await.is_err() {
         return api_error(StatusCode::BAD_REQUEST, "invalid session credentials");
     }
     Json(json!({"origin":request.origin.0.origin().ascii_serialization(), "expires_at":expires_at}))
         .into_response()
 }
 async fn list(State(state): State<Arc<BridgeState>>, headers: HeaderMap) -> Response {
-    if !authorized(&state, &headers) {
-        return api_error(StatusCode::UNAUTHORIZED, "bridge bearer token required");
-    }
-    Json(json!({"sessions":state.store.origins().await})).into_response()
+    let Some(store) = authorized_store(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "bridge tenant access denied");
+    };
+    Json(json!({"sessions":store.origins().await})).into_response()
 }
 async fn revoke(
     State(state): State<Arc<BridgeState>>,
     headers: HeaderMap,
     Json(request): Json<OriginRequest>,
 ) -> Response {
-    if !authorized(&state, &headers) {
-        return api_error(StatusCode::UNAUTHORIZED, "bridge bearer token required");
-    }
-    state.store.remove_origin(&request.origin.0).await;
+    let Some(store) = authorized_store(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "bridge tenant access denied");
+    };
+    store.remove_origin(&request.origin.0).await;
     StatusCode::NO_CONTENT.into_response()
 }
 async fn credentials(
@@ -212,8 +207,8 @@ async fn credentials(
     headers: HeaderMap,
     Query(request): Query<OriginRequest>,
 ) -> Response {
-    if !authorized(&state, &headers) {
-        return api_error(StatusCode::UNAUTHORIZED, "bridge bearer token required");
-    }
-    Json(json!({"auth":state.store.auth_for_origin(&request.origin.0).await})).into_response()
+    let Some(store) = authorized_store(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "bridge tenant access denied");
+    };
+    Json(json!({"auth":store.auth_for_origin(&request.origin.0).await})).into_response()
 }

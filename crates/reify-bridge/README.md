@@ -8,6 +8,14 @@ explicit token. `store()` exposes the thread-safe `SessionStore` configuration A
 `serve_with_shutdown` and `serve_listener` support graceful caller-driven shutdown.
 Non-loopback listeners are rejected, including pre-bound listeners.
 
+For multiple agents, provision named identities with `--tenant-tokens PATH` /
+`REIFY_TENANT_TOKENS` and pair each extension with its own token. Every credential
+read, session list/update/revocation and forward is confined to that identity.
+The original bridge token remains confined to `default`; `X-Reify-Tenant` cannot
+override a token's namespace. Native stores use `store().for_tenant(tenant)`.
+See [tenant isolation](../../TENANCY.md) for setup, probe/dispatch identity flow,
+the loopback `REIFY_BRIDGE_ENDPOINT` override, limits and adversarial tests.
+
 ## API
 
 GET `/health` returns public status and protocol version, without credentials:

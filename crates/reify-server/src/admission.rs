@@ -22,6 +22,12 @@ impl Default for CompilationAdmission {
     }
 }
 impl CompilationAdmission {
+    pub(crate) fn partition(&self) -> Self {
+        Self {
+            pending: self.pending.clone(),
+            gates: Mutex::new(HashMap::new()),
+        }
+    }
     fn new(limit: usize) -> Self {
         Self {
             pending: Arc::new(Semaphore::new(limit)),

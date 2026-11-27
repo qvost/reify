@@ -19,10 +19,13 @@ server.serve("127.0.0.1:8080".parse().unwrap()).await?;
 # }
 ```
 
-This server instance represents one trusted principal. A public/multiuser host
-must authenticate callers and give each principal its own instance/store. Mount
-selection tokens prevent accidental cross-target tool selection; they do not
-replace caller authentication. No target-network restrictions are imposed beyond
+One server can isolate named tenants using `X-Reify-Tenant` behind a trusted
+authenticating intermediary or scoped bearer identities provisioned with
+`with_tenant_tokens` / CLI `--tenant-tokens`. Each namespace owns its application
+credentials, cookies, mount tokens, response cache and recovery state. See
+[tenant configuration and adversarial tests](../../TENANCY.md) for the identity
+contract, companion setup and limits. Mount selection tokens do not replace
+caller authentication. No target-network restrictions are imposed beyond
 HTTP(S): this supports local development APIs as well as live public sites. Hosts
 must impose their own target-access policy for untrusted callers.
 
@@ -79,7 +82,7 @@ compiled `tools/call` requests. Each request routes independently; there is no
 implicit last-used target, connection affinity, MCP session header, or global
 listing of mounted credentials/tools. Scoped lists always include `reify`.
 Refresh a stale mount by calling `reify` again. Tokens remain stable for a cache
-key during the server's lifetime, including expiry, invalidation/remount, and
+key within a tenant during the server's lifetime, including expiry, invalidation/remount, and
 successful healing swaps. Cloned servers share a token namespace; independently
 constructed servers reject each other's tokens. Treat the returned string as
 opaque rather than parsing it as a UUID.
