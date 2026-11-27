@@ -1,8 +1,11 @@
 //! Bounded, page-session-local CDP WebSocket correlation. Only successful
 //! handshakes and complete JSON text messages become synthesis observations.
-use crate::{auth::AuthExtractor, cdp::CdpEvent, engine::headers, filter};
+use crate::{auth::AuthExtractor, cdp::CdpEvent, filter, metadata};
 use chrono::Utc;
-use reify_core::domain::{CapturedFrame, ResourceType, WebSocketSpec};
+use reify_core::{
+    ReifyError,
+    domain::{CapturedFrame, ResourceType, WebSocketSpec},
+};
 use serde_json::Value;
 use std::collections::HashMap;
 use url::Url;
@@ -31,23 +34,37 @@ impl Capture {
         auth: &mut AuthExtractor,
         completed: &mut Vec<(u64, CapturedFrame)>,
         next: &mut u64,
-    ) -> Option<()> {
+    ) -> Result<(), ReifyError> {
         let p = &mut event.params;
-        let id = p.get("requestId")?.as_str()?.to_owned();
+        let Some(id) = p
+            .get("requestId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return Ok(());
+        };
         match event.method.as_str() {
             "Network.webSocketCreated" => {
                 self.connections.remove(&id);
                 if self.admitted >= MAX_CONNECTIONS {
-                    return None;
+                    return Ok(());
                 }
-                let url = Url::parse(p.get("url")?.as_str()?).ok()?;
+                let Some(url) = p
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .and_then(|url| Url::parse(url).ok())
+                else {
+                    return Ok(());
+                };
                 let mut http_url = url.clone();
                 let scheme = match url.scheme() {
                     "ws" => "http",
                     "wss" => "https",
-                    _ => return None,
+                    _ => return Ok(()),
                 };
-                http_url.set_scheme(scheme).ok()?;
+                if http_url.set_scheme(scheme).is_err() {
+                    return Ok(());
+                }
                 if !url.username().is_empty()
                     || url.password().is_some()
                     || url.fragment().is_some()
@@ -55,7 +72,7 @@ impl Capture {
                         || filter::is_first_party(target, &http_url))
                     || filter::is_noise(&http_url, "")
                 {
-                    return None;
+                    return Ok(());
                 }
                 self.admitted += 1;
                 self.connections.insert(
@@ -81,16 +98,24 @@ impl Capture {
                 );
             }
             "Network.webSocketWillSendHandshakeRequest" => {
-                let connection = self.connections.get_mut(&id)?;
-                let mut request_headers = headers(p.get_mut("request")?.get_mut("headers")?);
+                let Some(mut connection) = self.connections.remove(&id) else {
+                    return Ok(());
+                };
+                let mut request_headers = metadata::headers(
+                    p.get_mut("request")
+                        .and_then(|request| request.get_mut("headers"))
+                        .ok_or_else(metadata::invalid)?,
+                )?;
                 // Origin is handshake context, never an arbitrary credential header.
-                let origin = request_headers.remove("origin")?;
+                let origin = request_headers
+                    .remove("origin")
+                    .ok_or_else(metadata::invalid)?;
                 WebSocketSpec {
                     origin: origin.clone(),
                     subprotocol: None,
                 }
                 .validate()
-                .ok()?;
+                .map_err(|_| metadata::invalid())?;
                 connection
                     .frame
                     .response_headers
@@ -99,32 +124,39 @@ impl Capture {
                 // Application messages always use JSON, independent of handshake headers.
                 request_headers.insert("content-type".into(), "application/json".into());
                 connection.frame.request_headers = request_headers;
+                self.connections.insert(id, connection);
             }
             "Network.webSocketHandshakeResponseReceived" => {
-                let connection = self.connections.get_mut(&id)?;
-                if p["response"]["status"].as_f64() != Some(101.0)
+                let Some(mut connection) = self.connections.remove(&id) else {
+                    return Ok(());
+                };
+                let response = p
+                    .get_mut("response")
+                    .and_then(Value::as_object_mut)
+                    .ok_or_else(metadata::invalid)?;
+                let status =
+                    metadata::status(response.get("status").ok_or_else(metadata::invalid)?)?;
+                if status != 101
                     || !connection
                         .frame
                         .response_headers
                         .contains_key("x-reify-websocket-origin")
                 {
-                    self.connections.remove(&id);
-                    return None;
+                    return Ok(());
                 }
-                let response_headers = headers(p.get_mut("response")?.get_mut("headers")?);
+                let response_headers =
+                    metadata::headers(response.get_mut("headers").ok_or_else(metadata::invalid)?)?;
                 if let Some(protocol) = response_headers.get("sec-websocket-protocol") {
                     let spec = WebSocketSpec {
                         origin: connection
                             .frame
                             .response_headers
-                            .get("x-reify-websocket-origin")?
+                            .get("x-reify-websocket-origin")
+                            .ok_or_else(metadata::invalid)?
                             .clone(),
                         subprotocol: Some(protocol.clone()),
                     };
-                    if spec.validate().is_err() {
-                        self.connections.remove(&id);
-                        return None;
-                    }
+                    spec.validate().map_err(|_| metadata::invalid())?;
                     connection
                         .frame
                         .response_headers
@@ -135,22 +167,30 @@ impl Capture {
                     .frame
                     .response_headers
                     .insert("x-reify-stream".into(), "websocket".into());
+                self.connections.insert(id, connection);
             }
             "Network.webSocketFrameSent" | "Network.webSocketFrameReceived" => {
-                let connection = self.connections.get_mut(&id)?;
+                let Some(connection) = self.connections.get_mut(&id) else {
+                    return Ok(());
+                };
                 if connection.frame.status_code != 101 {
-                    return None;
+                    return Ok(());
                 }
                 let response = &p["response"];
-                match response["opcode"].as_u64()? {
-                    8..=10 => return Some(()), // Close/ping/pong are not JSON messages.
+                let Some(opcode) = response["opcode"].as_u64() else {
+                    return Ok(());
+                };
+                match opcode {
+                    8..=10 => return Ok(()), // Close/ping/pong are not JSON messages.
                     1 => {}
                     _ => {
                         self.connections.remove(&id);
-                        return None;
+                        return Ok(());
                     }
                 }
-                let text = response["payloadData"].as_str()?;
+                let Some(text) = response["payloadData"].as_str() else {
+                    return Ok(());
+                };
                 let payload = if text.len() <= WebSocketSpec::MAX_MESSAGE_BYTES {
                     serde_json::from_str::<Value>(text).ok()
                 } else {
@@ -158,7 +198,7 @@ impl Capture {
                 };
                 let Some(payload) = payload else {
                     self.connections.remove(&id);
-                    return None;
+                    return Ok(());
                 };
                 if event.method == "Network.webSocketFrameSent" {
                     if connection.sent.len() >= WebSocketSpec::MAX_INITIAL_MESSAGES
@@ -166,7 +206,7 @@ impl Capture {
                             > WebSocketSpec::MAX_INITIAL_BYTES
                     {
                         self.connections.remove(&id);
-                        return None;
+                        return Ok(());
                     }
                     connection.sent_bytes += text.len();
                     connection.sent.push(payload);
@@ -177,7 +217,7 @@ impl Capture {
                         || connection.received_bytes.saturating_add(text.len())
                             > WebSocketSpec::MAX_RESPONSE_BYTES
                     {
-                        return None;
+                        return Ok(());
                     }
                     let mut frame = connection.frame.clone();
                     frame.id = Uuid::new_v4();
@@ -196,7 +236,7 @@ impl Capture {
             }
             _ => {}
         }
-        Some(())
+        Ok(())
     }
 }
 
@@ -223,18 +263,21 @@ mod tests {
             }
         }
         fn event(&mut self, method: &str, params: Value) {
+            self.try_event(method, params).unwrap();
+        }
+        fn try_event(&mut self, method: &str, params: Value) -> Result<(), ReifyError> {
             let mut event = CdpEvent {
                 method: format!("Network.{method}"),
                 params,
                 session_id: Some("page".into()),
             };
-            let _ = self.capture.event(
+            self.capture.event(
                 &mut event,
                 (&self.scope, &self.scope),
                 &mut self.auth,
                 &mut self.completed,
                 &mut self.next,
-            );
+            )
         }
         fn connect(&mut self, id: &str, url: &str) {
             self.event("webSocketCreated", json!({"requestId":id,"url":url}));
@@ -397,5 +440,127 @@ mod tests {
             &json!("x".repeat(WebSocketSpec::MAX_MESSAGE_BYTES)).to_string(),
         );
         assert!(fixture.completed.is_empty());
+    }
+
+    #[test]
+    fn rejected_handshake_headers_retire_connections_without_observing_credentials() {
+        let too_many = (0..128)
+            .map(|i| (format!("x-{i}"), json!("v")))
+            .chain([("Authorization".into(), json!("private-value"))])
+            .collect();
+        for headers in [
+            Value::Object(too_many),
+            json!({"Origin":"https://example.com","Authorization":"private-value","x-private":"s".repeat(65_537)}),
+            json!({"Origin":"https://example.com","Authorization":"private-value","x-private":false}),
+            json!(null),
+            json!(true),
+            json!([]),
+        ] {
+            let mut fixture = Fixture::new();
+            fixture.event(
+                "webSocketCreated",
+                json!({"requestId":"a","url":"wss://example.com/quotes"}),
+            );
+            let error = fixture
+                .try_event(
+                    "webSocketWillSendHandshakeRequest",
+                    json!({"requestId":"a","request":{"headers":headers}}),
+                )
+                .unwrap_err();
+            assert!(!format!("{error:?}").contains("private-value"));
+            assert!(!error.to_string().contains("x-private"));
+            assert!(fixture.capture.connections.is_empty());
+            fixture.message("a", false, 1, "{}");
+            assert!(fixture.completed.is_empty());
+            assert!(fixture.auth.finish().authorization_header.is_none());
+        }
+    }
+
+    #[test]
+    fn rejected_response_metadata_cannot_leave_a_replayable_handshake() {
+        let too_many = (0..129).map(|i| (format!("x-{i}"), json!("v"))).collect();
+        for response in [
+            json!(null),
+            json!(false),
+            json!(7),
+            json!([]),
+            json!("private-value"),
+            json!({"status":101.5,"headers":{}}),
+            json!({"status":101}),
+            json!({"status":101,"headers":{"x-private":"s".repeat(65_537)}}),
+            json!({"status":101,"headers":{"x-private":["private-value"]}}),
+            json!({"status":101,"headers":Value::Object(too_many)}),
+        ] {
+            let mut fixture = Fixture::new();
+            fixture.connect("a", "wss://example.com/quotes");
+            let error = fixture
+                .try_event(
+                    "webSocketHandshakeResponseReceived",
+                    json!({"requestId":"a","response":response}),
+                )
+                .unwrap_err();
+            assert!(!format!("{error:?}").contains("private-value"));
+            assert!(fixture.capture.connections.is_empty());
+            fixture.message("a", false, 1, "{}");
+            assert!(fixture.completed.is_empty());
+        }
+    }
+
+    #[test]
+    fn exact_header_budgets_still_allow_websocket_message_synthesis() {
+        let mut headers: serde_json::Map<String, Value> =
+            (0..126).map(|i| (format!("x-{i}"), json!(""))).collect();
+        headers.insert("Origin".into(), json!("https://example.com"));
+        let used: usize = headers
+            .iter()
+            .map(|(k, v)| k.len() + v.as_str().unwrap().len())
+            .sum();
+        headers.insert("X-Pad".into(), json!("s".repeat(65_536 - used - 5)));
+        let mut fixture = Fixture::new();
+        fixture.event(
+            "webSocketCreated",
+            json!({"requestId":"a","url":"wss://example.com/quotes"}),
+        );
+        fixture.event(
+            "webSocketWillSendHandshakeRequest",
+            json!({"requestId":"a","request":{"headers":headers}}),
+        );
+        fixture.event(
+            "webSocketHandshakeResponseReceived",
+            json!({"requestId":"a","response":{"status":101.0,"headers":headers}}),
+        );
+        fixture.message("a", true, 1, r#"{"subscribe":"quotes"}"#);
+        fixture.message("a", false, 1, r#"{"price":7}"#);
+        assert_eq!(fixture.completed.len(), 1);
+        assert_eq!(
+            fixture.completed[0].1.response_body,
+            Some(json!({"price":7}))
+        );
+        assert_eq!(
+            fixture.completed[0].1.request_body,
+            Some(json!([{"subscribe":"quotes"}]))
+        );
+        let frames: Vec<_> = fixture
+            .completed
+            .into_iter()
+            .map(|(_, frame)| frame)
+            .collect();
+        let tools = reify_synth::SynthEngine::new()
+            .synthesize(
+                &reify_core::domain::Target::new("https://example.com", None).unwrap(),
+                &frames,
+                &fixture.auth.finish(),
+            )
+            .unwrap()
+            .tools;
+        assert_eq!(tools.len(), 1);
+        assert_eq!(
+            tools[0].execution_mode,
+            reify_core::domain::ToolKind::WebSocketSubscription
+        );
+        reify_synth::compiler::PreparedTool::new(&tools[0])
+            .unwrap()
+            .validate_websocket_message(&json!({"price":7}))
+            .unwrap();
     }
 }

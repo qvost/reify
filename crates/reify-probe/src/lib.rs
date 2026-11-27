@@ -17,6 +17,7 @@ pub mod cdp;
 mod crawl;
 pub mod engine;
 pub mod filter;
+mod metadata;
 mod mutation;
 pub mod process;
 pub mod ssr;

@@ -18,6 +18,8 @@ cargo test --release -p reify-bindings --test transport header_budget
 cargo test --release -p reify-core --test hardening
 cargo test --release -p reify-synth --test hardening
 cargo test --release -p reify-probe --lib ssr::tests
+cargo test --release -p reify-probe --lib metadata
+cargo test --release -p reify-probe --lib websocket::tests
 cargo test --release -p reify-server --lib healing::tests::poison
 cargo test --release -p reify-server --lib wire::tests
 cargo test --release -p reify-transport --lib framing::tests

@@ -132,6 +132,69 @@ counts. Discovery traffic is excluded from those counts. The unit/private proxy
 tests cover seeded dependency-capacity state, and the integration suite also
 covers incremental wire SSE; the CLI smoke uses document tools.
 
+## Browser capture metadata
+
+HTTP request/response headers and successful WebSocket handshake headers use the
+same **128-field / 65,536 name/value-byte** admission policy before allocating
+the retained header map, normalizing names, or extracting credentials. The input
+must be an object of strings. Entries with case variants count independently
+before normalization can collapse them; byte counts use decoded UTF-8. Exact
+limits are accepted. Accepted string values move into the frame rather than
+being cloned. Failed admission leaves the input header object unchanged.
+
+Malformed candidate request/response objects or required URL/method/status/header
+fields return a redacted `ReifyError::ProtocolViolation`; excessive headers return
+`ReifyError::CapacityExceeded`. Numeric HTTP statuses must be integral and in
+100–599; values such as 200.5 cannot become successful captures by truncation.
+The probe propagates these errors instead of publishing partial output. They do
+not trigger a browser retry. The ordinary process owner still reaps the child
+and removes its isolated profile when observation fails.
+
+HTTP response validation temporarily owns its correlation. Invalid metadata
+retires that request, including a previously valid response with the same ID,
+without changing other correlations or publishing new CSRF headers. WebSocket
+handshake validation follows the same ownership rule. Rejected request headers
+do not install Authorization, API keys, or CSRF values. Previously completed
+internal frames and accepted auth are not rewritten, but a failed probe returns
+no `ProbeOutput`. First-party/noise filtering still precedes request-header
+admission; unknown response IDs and other flattened page sessions stay ignored.
+An unavailable mutation body still prevents a replayable frame while otherwise
+valid, scoped metadata can contribute auth, preserving the existing policy.
+
+This policy covers each decoded upstream header object, not raw duplicate JSON
+keys already collapsed by the decoder, all CDP metadata, or a total probe/RSS
+bound. Reify's small synthetic content-type/provenance fields are outside this
+input budget. Existing CDP message/queue, capture-count, body and WebSocket
+message limits remain independent. Browser-owned buffers, parsed CDP input,
+URLs, command replies, and the cookie-extraction bundle are outside this slice.
+General-purpose `CdpClient` parsing retains its existing public API and behavior;
+the new policy applies when the probe consumes correlated capture events.
+
+```sh
+cargo test -p reify-probe --lib metadata
+cargo test -p reify-probe --lib websocket::tests
+cargo build --release -p reify-cli
+python3 scripts/smoke_capture_metadata.py --binary target/release/reify
+```
+
+The normal tests cover exact count/byte limits, Unicode, source case aliases,
+malformed object/status/header variants, immutable rejection, ownership-preserving
+success, stale-correlation retirement, credential isolation and recovery. A
+512-case generated wire corpus is checked against an independent admission
+model. Real loopback CDP tests verify propagated errors, zero response-body
+commands on rejection, valid body capture and flattened-session isolation.
+An exact-limit WebSocket observation also produces a validated subscription
+schema. These are bounded regression/property checks, not exhaustive fuzzing.
+
+The POSIX standard-library smoke uses a fake CDP peer and a child executable
+launched by the actual CLI. It checks HTTP/WebSocket controls, exact limits,
+eight metadata rejection cases, body-command counts, redacted errors, absence
+of partial diagnostic output, synthesis, and profile cleanup. No external
+service or installed Chromium is needed. The pre-fix optimized panic-abort CLI
+reproduces SIGABRT on the malformed HTTP response control; normal observations
+work on both revisions. Existing real Chromium integration tests separately
+cover ordinary HTTP discovery and live WebSocket/SSE capture.
+
 ## Fallible Rust APIs
 
 The following helpers now return `Result<_, ReifyError>` instead of asserting

@@ -3,7 +3,7 @@ use crate::{
     action,
     auth::{AuthExtractor, BrowserCookie},
     cdp::{CdpClient, CdpEvent},
-    failure, filter,
+    failure, filter, metadata,
     process::ChromiumProcess,
     ssr::SsrProbe,
 };
@@ -25,6 +25,10 @@ use uuid::Uuid;
 
 const MAX_FRAMES: usize = 512;
 const MAX_BODY: usize = 1024 * 1024;
+type PendingBody = ((u64, String), CapturedFrame);
+
+#[cfg(test)]
+mod metadata_tests;
 /// Result of one isolated navigation and network observation window.
 pub struct ProbeOutput {
     /// Candidate high-value internal links from the landing document.
@@ -326,19 +330,6 @@ impl ProbeEngine {
         })
     }
 }
-pub(crate) fn headers(value: &mut Value) -> HashMap<String, String> {
-    let Value::Object(map) = value.take() else {
-        return HashMap::new();
-    };
-    let mut result = HashMap::with_capacity(map.len());
-    for (mut name, value) in map {
-        if let Value::String(value) = value {
-            name.make_ascii_lowercase();
-            result.insert(name, value);
-        }
-    }
-    result
-}
 fn decode_body(response: &Value) -> Option<Value> {
     let body = response["body"].as_str()?;
     if body.len() > MAX_BODY * 4 / 3 + 4 {
@@ -444,7 +435,7 @@ impl Capture {
                     if event.session_id.as_deref() != Some(session) { continue; }
                     if event.method == "Page.loadEventFired" { loaded = true; last_activity = tokio::time::Instant::now(); }
                     let was_pending=self.has_pending_requests();
-                    if let Some((sequence, frame)) = self.event(&mut event, target) {
+                    if let Some((sequence, frame)) = self.event(&mut event, target)? {
                         if bodies.len() >= 16 { return Err(failure("capture", "response concurrency limit exceeded")); }
                         bodies.push(async move {
                             let response = cdp.command("Network.getResponseBody", json!({"requestId":sequence.1}), Some(session)).await;
@@ -462,33 +453,36 @@ impl Capture {
         &mut self,
         event: &mut CdpEvent,
         target: &Url,
-    ) -> Option<((u64, String), CapturedFrame)> {
+    ) -> Result<Option<PendingBody>, ReifyError> {
         if event.method.starts_with("Network.webSocket") {
-            let _ = self.websockets.event(
+            self.websockets.event(
                 event,
                 (self.discovery_scope.as_ref().unwrap_or(target), target),
                 &mut self.auth,
                 &mut self.completed,
                 &mut self.next,
-            );
-            return None;
+            )?;
+            return Ok(None);
         }
         let p = &mut event.params;
-        let id = match p.get_mut("requestId")?.take() {
-            Value::String(id) => id,
-            _ => return None,
+        let Some(Value::String(id)) = p.get_mut("requestId").map(Value::take) else {
+            return Ok(None);
         };
         if event.method == "Network.eventSourceMessageReceived" {
+            let Some(data) = p.get("data").and_then(Value::as_str) else {
+                return Ok(None);
+            };
             if self.completed.len() >= MAX_FRAMES
                 || self.next >= MAX_FRAMES as u64
-                || p.get("data").and_then(Value::as_str)?.len() > MAX_BODY
+                || data.len() > MAX_BODY
             {
-                return None;
+                return Ok(None);
             }
-            let (_, mut frame) = self.pending.get(&id)?.clone();
-            let data = p.get("data").cloned().unwrap_or(Value::Null);
-            let payload = serde_json::from_str::<Value>(data.as_str().unwrap_or_default())
-                .unwrap_or_else(|_| Value::String(data.as_str().unwrap_or_default().to_owned()));
+            let Some((_, mut frame)) = self.pending.get(&id).cloned() else {
+                return Ok(None);
+            };
+            let payload = serde_json::from_str::<Value>(data)
+                .unwrap_or_else(|_| Value::String(data.to_owned()));
             frame.response_body = Some(payload);
             frame.id = Uuid::new_v4();
             frame.timestamp = Utc::now();
@@ -500,7 +494,7 @@ impl Capture {
                 .insert("content-type".into(), "text/event-stream".into());
             self.completed.push((self.next, frame));
             self.next += 1;
-            return None;
+            return Ok(None);
         }
         match event.method.as_str() {
             "Network.requestWillBeSent" => {
@@ -508,18 +502,26 @@ impl Capture {
                 // header with a new URL. The final hop becomes the captured exchange.
                 self.pending.remove(&id);
                 if self.next >= MAX_FRAMES as u64 {
-                    return None;
+                    return Ok(None);
                 }
                 if filter::is_static_type(p["type"].as_str().unwrap_or("")) {
-                    return None;
+                    return Ok(None);
                 }
                 let resource_type = match p["type"].as_str() {
                     Some("XHR") => ResourceType::Xhr,
                     Some("Fetch") => ResourceType::Fetch,
                     _ => ResourceType::Other,
                 };
-                let r = &mut p["request"];
-                let url = Url::parse(r["url"].as_str()?).ok()?;
+                let r = p
+                    .get_mut("request")
+                    .and_then(Value::as_object_mut)
+                    .ok_or_else(metadata::invalid)?;
+                let url = Url::parse(
+                    r.get("url")
+                        .and_then(Value::as_str)
+                        .ok_or_else(metadata::invalid)?,
+                )
+                .map_err(|_| metadata::invalid())?;
                 if !(filter::is_first_party(target, &url)
                     || self
                         .discovery_scope
@@ -527,12 +529,12 @@ impl Capture {
                         .is_some_and(|scope| filter::is_first_party(scope, &url)))
                     || filter::is_noise(&url, "")
                 {
-                    return None;
+                    return Ok(None);
                 }
-                let request_headers = headers(&mut r["headers"]);
-                self.auth.observe_headers(&request_headers, true);
-                let had_body =
-                    r.get("postData").is_some() || r["hasPostData"].as_bool() == Some(true);
+                let request_headers =
+                    metadata::headers(r.get_mut("headers").ok_or_else(metadata::invalid)?)?;
+                let had_body = r.get("postData").is_some()
+                    || r.get("hasPostData").and_then(Value::as_bool) == Some(true);
                 let post = match r.get_mut("postData").map(Value::take) {
                     Some(Value::String(post)) if post.len() <= MAX_BODY => Some(post),
                     _ => None,
@@ -564,15 +566,16 @@ impl Capture {
                             None
                         }
                     });
-                let method = match r.get_mut("method")?.take() {
-                    Value::String(method) => method,
-                    _ => return None,
+                let method = match r.get_mut("method").map(Value::take) {
+                    Some(Value::String(method)) => method,
+                    _ => return Err(metadata::invalid()),
                 };
+                self.auth.observe_headers(&request_headers, true);
                 if reify_core::domain::is_mutating_method(&method)
                     && had_body
                     && request_body.is_none()
                 {
-                    return None;
+                    return Ok(None);
                 }
                 let frame = CapturedFrame {
                     id: Uuid::new_v4(),
@@ -591,18 +594,26 @@ impl Capture {
                 self.pending.insert(id, (sequence, frame));
             }
             "Network.responseReceived" => {
-                let (_, frame) = self.pending.get_mut(&id)?;
-                let response = &mut p["response"];
-                frame.response_headers = headers(&mut response["headers"]);
-                let status = response["status"].as_f64()?;
-                if !(100.0..=599.0).contains(&status) {
-                    self.pending.remove(&id);
-                    return None;
-                }
-                frame.status_code = status as u16;
-                if response["mimeType"]
-                    .as_str()
-                    .is_some_and(|mime| mime.eq_ignore_ascii_case("text/event-stream"))
+                // Own the correlation while validating. An invalid replacement
+                // cannot leave earlier successful metadata available for replay.
+                let Some((sequence, mut frame)) = self.pending.remove(&id) else {
+                    return Ok(None);
+                };
+                let response = p
+                    .get_mut("response")
+                    .and_then(Value::as_object_mut)
+                    .ok_or_else(metadata::invalid)?;
+                let status =
+                    metadata::status(response.get("status").ok_or_else(metadata::invalid)?)?;
+                let response_headers =
+                    metadata::headers(response.get_mut("headers").ok_or_else(metadata::invalid)?)?;
+                frame.status_code = status;
+                frame.response_headers = response_headers;
+                let mime = response
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if mime.eq_ignore_ascii_case("text/event-stream")
                     || frame
                         .response_headers
                         .get("content-type")
@@ -617,30 +628,32 @@ impl Capture {
                         .insert("x-reify-stream".into(), "sse".into());
                 }
                 self.auth.observe_headers(&frame.response_headers, false);
-                if !filter::is_api(frame, response["mimeType"].as_str().unwrap_or("")) {
-                    self.pending.remove(&id);
+                if filter::is_api(&frame, mime) {
+                    self.pending.insert(id, (sequence, frame));
                 }
             }
             "Network.loadingFailed" => {
                 self.pending.remove(&id);
             }
             "Network.loadingFinished" => {
-                let (sequence, frame) = self.pending.remove(&id)?;
+                let Some((sequence, frame)) = self.pending.remove(&id) else {
+                    return Ok(None);
+                };
                 if frame.status_code == 0 {
-                    return None;
+                    return Ok(None);
                 }
                 if p["encodedDataLength"]
                     .as_u64()
                     .is_some_and(|n| n > MAX_BODY as u64)
                 {
                     self.completed.push((sequence, frame));
-                    return None;
+                    return Ok(None);
                 }
-                return Some(((sequence, id), frame));
+                return Ok(Some(((sequence, id), frame)));
             }
             _ => {}
         }
-        None
+        Ok(None)
     }
 }
 
@@ -664,9 +677,11 @@ mod tests {
                 json!({"requestId":"1","type":"Fetch","request":{"url":url,"method":"POST","headers":{"Authorization":"Bearer test"},"postData":"{\"query\":\"{x}\"}"}}),
             )
         };
-        capture.event(&mut request("https://example.com/graphql"), &target);
+        capture
+            .event(&mut request("https://example.com/graphql"), &target)
+            .unwrap();
         assert_eq!(capture.pending.len(), 1);
-        capture.event(&mut event("Network.responseReceived",json!({"requestId":"1","response":{"status":200,"headers":{"Content-Type":"application/json"},"mimeType":"application/json"}})),&target);
+        capture.event(&mut event("Network.responseReceived",json!({"requestId":"1","response":{"status":200,"headers":{"Content-Type":"application/json"},"mimeType":"application/json"}})),&target).unwrap();
         let (_, frame) = capture
             .event(
                 &mut event(
@@ -675,6 +690,7 @@ mod tests {
                 ),
                 &target,
             )
+            .unwrap()
             .unwrap();
         assert_eq!(frame.status_code, 200);
         assert!(frame.is_graphql());
@@ -683,14 +699,22 @@ mod tests {
             Some("Bearer test")
         );
         let mut capture = Capture::default();
-        capture.event(&mut request("https://example.com/graphql"), &target);
-        capture.event(&mut request("https://evil.org/graphql"), &target);
+        capture
+            .event(&mut request("https://example.com/graphql"), &target)
+            .unwrap();
+        capture
+            .event(&mut request("https://evil.org/graphql"), &target)
+            .unwrap();
         assert!(capture.pending.is_empty());
-        capture.event(&mut request("https://example.com/api"), &target);
-        capture.event(
-            &mut event("Network.loadingFailed", json!({"requestId":"1"})),
-            &target,
-        );
+        capture
+            .event(&mut request("https://example.com/api"), &target)
+            .unwrap();
+        capture
+            .event(
+                &mut event("Network.loadingFailed", json!({"requestId":"1"})),
+                &target,
+            )
+            .unwrap();
         assert!(capture.pending.is_empty());
     }
     #[test]
@@ -712,17 +736,19 @@ mod tests {
     fn goal_matching_checks_endpoint_and_json_field_names() {
         let target = Url::parse("https://example.com").unwrap();
         let mut capture = Capture::default();
-        capture.event(
-            &mut event(
-                "Network.requestWillBeSent",
-                json!({
-                    "requestId":"r", "type":"Fetch", "request":{
-                        "url":"https://example.com/api/items", "method":"GET", "headers":{}
-                    }
-                }),
-            ),
-            &target,
-        );
+        capture
+            .event(
+                &mut event(
+                    "Network.requestWillBeSent",
+                    json!({
+                        "requestId":"r", "type":"Fetch", "request":{
+                            "url":"https://example.com/api/items", "method":"GET", "headers":{}
+                        }
+                    }),
+                ),
+                &target,
+            )
+            .unwrap();
         let (sequence, mut frame) = capture.pending.remove("r").unwrap();
         frame.response_body = Some(json!({"data":[{"stories":[], "title":"catalog"}]}));
         capture.completed.push((sequence, frame));
@@ -745,21 +771,27 @@ mod tests {
                 }),
             )
         };
-        capture.event(
-            &mut request("https://search.example.org/api/search"),
-            &target,
-        );
+        capture
+            .event(
+                &mut request("https://search.example.org/api/search"),
+                &target,
+            )
+            .unwrap();
         assert!(capture.pending.is_empty());
         capture.discovery_scope = Some(Url::parse("https://search.example.org").unwrap());
-        capture.event(
-            &mut request("https://search.example.org/api/search"),
-            &target,
-        );
+        capture
+            .event(
+                &mut request("https://search.example.org/api/search"),
+                &target,
+            )
+            .unwrap();
         assert_eq!(capture.pending.len(), 1);
-        capture.event(
-            &mut request("https://search.example.org.evil.com/api/search"),
-            &target,
-        );
+        capture
+            .event(
+                &mut request("https://search.example.org.evil.com/api/search"),
+                &target,
+            )
+            .unwrap();
         assert!(capture.pending.is_empty());
     }
 }
@@ -785,7 +817,7 @@ mod ownership_tests {
             .as_ptr();
         let method = event.params["request"]["method"].as_str().unwrap().as_ptr();
         let mut capture = Capture::default();
-        capture.event(&mut event, &target);
+        capture.event(&mut event, &target).unwrap();
         let frame = &capture.pending["r"].1;
         assert_eq!(frame.request_headers["authorization"], "Bearer fixture");
         assert!(frame.is_graphql());
@@ -893,8 +925,8 @@ mod ssr_tests {
         };
         let target = Url::parse("https://example.com").unwrap();
         let mut capture = Capture::default();
-        capture.event(&mut event("Network.requestWillBeSent", json!({"requestId":"form", "type":"Document", "request":{"url":"https://example.com/contact", "method":"POST", "headers":{"Content-Type":"application/x-www-form-urlencoded"}, "postData":"name=Ada&tag=rust&tag=systems"}})), &target);
-        capture.event(&mut event("Network.responseReceived",json!({"requestId":"form","response":{"status":200,"headers":{"Content-Type":"text/html"},"mimeType":"text/html"}})),&target);
+        capture.event(&mut event("Network.requestWillBeSent", json!({"requestId":"form", "type":"Document", "request":{"url":"https://example.com/contact", "method":"POST", "headers":{"Content-Type":"application/x-www-form-urlencoded"}, "postData":"name=Ada&tag=rust&tag=systems"}})), &target).unwrap();
+        capture.event(&mut event("Network.responseReceived",json!({"requestId":"form","response":{"status":200,"headers":{"Content-Type":"text/html"},"mimeType":"text/html"}})),&target).unwrap();
         let (_, frame) = capture
             .event(
                 &mut event(
@@ -903,6 +935,7 @@ mod ssr_tests {
                 ),
                 &target,
             )
+            .unwrap()
             .unwrap();
         assert_eq!(
             frame.request_body.unwrap(),
@@ -926,14 +959,14 @@ mod ssr_tests {
                 json!({"requestId":"stream","type":"Other","request":{"url":"https://example.com/events","method":"GET","headers":{}}}),
             ),
             &target,
-        );
+        ).unwrap();
         capture.event(
             &mut event(
                 "Network.responseReceived",
                 json!({"requestId":"stream","response":{"status":200,"headers":{"Content-Type":"text/event-stream"},"mimeType":"text/event-stream"}}),
             ),
             &target,
-        );
+        ).unwrap();
         assert!(
             capture
                 .event(
@@ -943,15 +976,18 @@ mod ssr_tests {
                     ),
                     &target,
                 )
+                .unwrap()
                 .is_none()
         );
-        capture.event(
-            &mut event(
-                "Network.eventSourceMessageReceived",
-                json!({"requestId":"stream","data":"plain message"}),
-            ),
-            &target,
-        );
+        capture
+            .event(
+                &mut event(
+                    "Network.eventSourceMessageReceived",
+                    json!({"requestId":"stream","data":"plain message"}),
+                ),
+                &target,
+            )
+            .unwrap();
         assert_eq!(capture.pending.len(), 1);
         assert_eq!(capture.completed.len(), 2);
         let frame = &capture.completed[0].1;
@@ -972,23 +1008,25 @@ mod ssr_tests {
         let target = Url::parse("https://example.com").unwrap();
         let mut capture = Capture::default();
         for id in ["sse", "http"] {
-            capture.event(&mut event("Network.requestWillBeSent",json!({"requestId":id,"type":"Other","request":{"url":format!("https://example.com/{id}"),"method":"GET","headers":{}}})),&target);
+            capture.event(&mut event("Network.requestWillBeSent",json!({"requestId":id,"type":"Other","request":{"url":format!("https://example.com/{id}"),"method":"GET","headers":{}}})),&target).unwrap();
             let mime = if id == "sse" {
                 "text/event-stream"
             } else {
                 "application/json"
             };
-            capture.event(&mut event("Network.responseReceived",json!({"requestId":id,"response":{"status":200,"headers":{"content-type":mime},"mimeType":mime}})),&target);
+            capture.event(&mut event("Network.responseReceived",json!({"requestId":id,"response":{"status":200,"headers":{"content-type":mime},"mimeType":mime}})),&target).unwrap();
         }
         assert!(capture.has_pending_requests());
         for _ in 0..MAX_FRAMES + 10 {
-            capture.event(
-                &mut event(
-                    "Network.eventSourceMessageReceived",
-                    json!({"requestId":"sse","data":"{\"id\":1}"}),
-                ),
-                &target,
-            );
+            capture
+                .event(
+                    &mut event(
+                        "Network.eventSourceMessageReceived",
+                        json!({"requestId":"sse","data":"{\"id\":1}"}),
+                    ),
+                    &target,
+                )
+                .unwrap();
         }
         assert_eq!(capture.next, MAX_FRAMES as u64);
         assert_eq!(capture.completed.len(), MAX_FRAMES - 2);
@@ -997,6 +1035,7 @@ mod ssr_tests {
                 &mut event("Network.loadingFinished", json!({"requestId":"http"})),
                 &target,
             )
+            .unwrap()
             .unwrap();
         capture.completed.push((sequence, frame));
         assert!(!capture.has_pending_requests());
@@ -1005,6 +1044,7 @@ mod ssr_tests {
                 &mut event("Network.loadingFinished", json!({"requestId":"sse"})),
                 &target,
             )
+            .unwrap()
             .unwrap();
         capture.completed.push((sequence, frame));
         assert_eq!(capture.completed.len(), MAX_FRAMES);
@@ -1031,7 +1071,7 @@ mod ssr_tests {
                 params: json!({"requestId":"bad", "type":"Fetch", "request":request}),
                 session_id: Some("page".into()),
             };
-            capture.event(&mut event, &target);
+            capture.event(&mut event, &target).unwrap();
             assert!(capture.pending.is_empty());
         }
     }

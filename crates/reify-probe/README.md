@@ -148,6 +148,24 @@ Base64 bodies are decoded before parsing. Non-JSON payloads remain absent. Binar
 and raw text are deliberately not coerced into JSON. Frames retain request-start
 order; timestamps record local receipt time in UTC.
 
+Captured HTTP request/response and successful WebSocket handshake header objects
+admit at most 128 original fields and 65,536 combined name/value UTF-8 bytes.
+Admission borrows the original object before allocating its retained map,
+normalizing names, or extracting credentials; case aliases count separately.
+Exact limits are accepted, and accepted string values move into retained frames.
+These limits exclude the small synthetic provenance/content-type fields.
+
+Malformed candidate metadata, non-string header fields and fractional/out-of-range
+HTTP statuses return a redacted `ReifyError::ProtocolViolation`; excessive headers
+return `ReifyError::CapacityExceeded`. Failed response/handshake validation retires
+its correlation rather than leaving older metadata replayable. The error ends
+the probe without publishing partial output or retrying navigation; child/profile
+cleanup follows the normal owner lifecycle. Foreign/noise requests, unknown
+response IDs and other flattened sessions remain ignored. This is a retained
+header policy, not a bound on raw CDP input, URLs, cookies, all queued event bytes,
+browser buffers or process memory. See [HARDENING.md](../../HARDENING.md#browser-capture-metadata)
+for the exact boundary and reproducible adversarial/CLI checks.
+
 Credentials are extracted only after first-party/noise checks: Authorization,
 `x-api-key`, `api-key`, `apikey`, `x-auth-token`, `x-access-token`, and CSRF headers.
 `Network.getCookies` queries the target URL plus captured URLs so API paths and
