@@ -250,6 +250,65 @@ child/profile cleanup. Three discarded-method events still allow normal operatio
 Both the stalled-socket regression and the CLI overflow check fail against the
 preceding revision, which retains the whole burst and returns success.
 
+## DevTools HTTP discovery
+
+Both public and probe-filtered `CdpClient` discovery admit at most **65,536
+response-body bytes** from the loopback `/json/version` endpoint before JSON
+decoding. Exact limits pass. An excessive known Content-Length returns
+`ReifyError::CapacityExceeded` without waiting for the body. Chunked and
+close-delimited bodies use the same cumulative budget: each received chunk is
+checked before it is appended, so the first excess ends the request even if the
+peer keeps the connection open. Whitespace, ignored fields, UTF-8 bytes and JSON
+escape spellings all count. HTTP chunk framing and headers do not count.
+
+Discovery disables proxies, refuses HTTP redirects, and requires a successful
+HTTP status before reading the body. It never requests a redirect destination.
+The existing five-second request deadline covers headers and body together;
+cancellation drops the in-flight HTTP request. Rejected discovery never starts a
+CDP WebSocket or page setup. The probe propagates the error without retrying or
+publishing partial output, and its ordinary process owner reaps the browser and
+removes the isolated profile.
+
+A typed decoder reads one required string `webSocketDebuggerUrl`, rejecting
+missing, duplicate or non-string endpoint fields. Unrelated metadata is skipped
+without constructing a generic JSON tree. The existing loopback WebSocket URL
+validation still runs before connection. Network, status and JSON errors use
+fixed descriptions rather than echoing body data, headers or redirect locations.
+Normal Chrome metadata, escaped endpoint keys, arbitrary MIME types and other
+successful HTTP statuses retain their previous behavior.
+
+This bounds the admitted HTTP body, not browser memory, HTTP headers/trailers,
+dependency receive buffers or the current incoming chunk, decoded endpoint
+allocations, command replies, cookies, or process/RSS memory. No dependencies or
+public signatures change. The new body, duplicate-field and redirect rejection
+conditions intentionally tighten discovery admission. No speedup or ranking is
+inferred from this work.
+
+```sh
+cargo test -p reify-probe --lib cdp::discovery_tests
+cargo test --release -p reify-probe --lib cdp::discovery_tests
+cargo build --release -p reify-cli
+python3 scripts/smoke_capture_metadata.py --binary target/release/reify
+```
+
+The 14 regressions cover both parser modes, exact and excessive fixed/chunked/
+close-delimited bodies, early rejection with no remaining EOF, the largest
+dependency-supported Content-Length, malformed HTTP/UTF-8/JSON, redacted errors,
+duplicate endpoints, Unicode and escaped source spelling, redirect destination
+isolation, normal command dispatch, cancellation and the request deadline. A
+128-case generated corpus checks byte edges against an independent admission
+model. These are bounded adversarial checks, not exhaustive fuzzing.
+
+The POSIX standard-library CLI fixture now has 24 cases, including ten discovery
+cases. Three exact-limit framing controls still capture and synthesize a tool;
+excessive bodies, an excessive header-only length, malformed/duplicate JSON and
+redirects fail before any WebSocket, page setup, navigation, body or cookie
+commands. Each case checks the single discovery request, no redirect request,
+redacted errors, absent partial output, and child/profile cleanup. The preceding
+optimized CLI accepts the over-limit document and passes its exact-limit control;
+the new oversized-document regression fails against that baseline. No installed
+Chromium or external service is needed for this fixture.
+
 ## Fallible Rust APIs
 
 The following helpers now return `Result<_, ReifyError>` instead of asserting

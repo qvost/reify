@@ -71,7 +71,16 @@ is a workload target, not a guaranteed or measured network latency here.
 
 The browser announces a debugging port on stderr. A dedicated thread continuously
 drains that pipe, with bounded line buffering. Startup has a ten-second limit.
-HTTP `/json/version` discovery disables proxies and locates the browser WebSocket.
+HTTP `/json/version` discovery disables proxies, refuses redirects, and requires
+a successful status. Its five-second request deadline covers headers and body.
+It admits at most 64 KiB of response-body bytes, including whitespace, ignored
+metadata and JSON escapes. Excessive Content-Length is rejected immediately;
+chunked and lengthless responses are checked before appending each chunk. A
+typed decoder requires one string `webSocketDebuggerUrl`; missing, duplicate or
+non-string endpoints fail with a redacted error. Admission failure stops setup
+and follows normal child/profile cleanup. See the
+[discovery contract](../../HARDENING.md#devtools-http-discovery) for boundaries and
+reproducible checks.
 The client creates a page, attaches a flattened session, and enables Page, Network,
 and Runtime before navigating. See the canonical
 [Target](https://chromedevtools.github.io/devtools-protocol/tot/Target/) and

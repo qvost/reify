@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise browser metadata and CDP backlog admission through the real CLI.
+"""Exercise browser metadata, CDP backlog and HTTP discovery through the CLI.
 
 Uses only the Python standard library on POSIX. No Chromium or external service
 is used. The fake browser is still launched, owned and reaped by Reify itself.
@@ -26,6 +26,16 @@ CASES = (
     "http_status", "http_header_type", "ws_control", "ws_request_fields",
     "ws_response_bytes", "ws_shape",
     "cdp_backlog", "cdp_backlog_control", "cdp_filtered_control",
+    "discovery_exact", "discovery_chunked_exact", "discovery_close_exact",
+    "discovery_bytes", "discovery_chunked_bytes", "discovery_close_bytes",
+    "discovery_header_only", "discovery_json", "discovery_duplicate",
+    "discovery_redirect",
+)
+
+CONTROLS = (
+    "http_control", "http_exact", "ws_control", "cdp_backlog_control",
+    "cdp_filtered_control", "discovery_exact", "discovery_chunked_exact",
+    "discovery_close_exact",
 )
 
 
@@ -131,13 +141,39 @@ def peer(case):
 
         def do_GET(self):
             try:
-                if self.path == "/json/version":
+                calls.append(f"HTTP {self.path}")
+                if self.path in ("/json/version", "/redirected-private-value"):
                     body = json.dumps({"webSocketDebuggerUrl": f"ws://127.0.0.1:{self.server.server_port}/devtools/browser/test"}).encode()
+                    if case == "discovery_redirect" and self.path == "/json/version":
+                        self.send_response(302)
+                        self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/redirected-private-value")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    if case in ("discovery_json", "discovery_duplicate"):
+                        body = b'{"webSocketDebuggerUrl":["private-value"]}' if case == "discovery_json" else b"{" + body[1:-1] + b"," + body[1:]
+                    if case.startswith("discovery_") and (case.endswith("exact") or case.endswith("bytes")):
+                        body += b" " * ((65_536 if case.endswith("exact") else 65_537) - len(body))
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body)))
+                    if "chunked" in case:
+                        self.send_header("Transfer-Encoding", "chunked")
+                    elif "close" in case:
+                        self.send_header("Connection", "close")
+                        self.close_connection = True
+                    else:
+                        self.send_header("Content-Length", str(2**64 - 3 if case == "discovery_header_only" else len(body)))
                     self.end_headers()
-                    self.wfile.write(body)
+                    if case == "discovery_header_only":
+                        return
+                    if "chunked" in case:
+                        for start in range(0, len(body), 4093):
+                            chunk = body[start:start + 4093]
+                            self.wfile.write(f"{len(chunk):x}\r\n".encode() + chunk + b"\r\n")
+                            self.wfile.flush()
+                        self.wfile.write(b"0\r\n\r\n")
+                    else:
+                        self.wfile.write(body)
                     return
                 require(self.path == "/devtools/browser/test", "unexpected discovery path")
                 key = self.headers["Sec-WebSocket-Key"].encode()
@@ -244,10 +280,15 @@ def exercise(binary, case):
             timeout=20,
         )
         finish()
-        control = case in ("http_control", "http_exact", "ws_control", "cdp_backlog_control", "cdp_filtered_control")
+        control = case in CONTROLS
+        discovery_rejected = case.startswith("discovery_") and not control
         require(result.returncode == (0 if control else 1), f"{case}: unexpected CLI exit {result.returncode}")
-        require(calls.count("Target.createTarget") == 1, f"{case}: probe unexpectedly retried browser setup")
-        require(calls.count("Page.navigate") == (0 if case == "cdp_backlog" else 1), f"{case}: unexpected navigation count")
+        require(calls.count("HTTP /json/version") == 1, f"{case}: unexpected discovery request count")
+        require("HTTP /redirected-private-value" not in calls, f"{case}: discovery followed a redirect")
+        require(calls.count("Target.createTarget") == (0 if discovery_rejected else 1), f"{case}: unexpected browser setup count")
+        require(calls.count("Page.navigate") == (0 if case == "cdp_backlog" or discovery_rejected else 1), f"{case}: unexpected navigation count")
+        if discovery_rejected:
+            require(calls == ["HTTP /json/version"], f"{case}: rejected discovery continued setup")
         body_calls = calls.count("Network.getResponseBody")
         if control:
             report = json.loads(result.stdout)
@@ -259,7 +300,12 @@ def exercise(binary, case):
             require(body_calls == int(case != "ws_control"), f"{case}: incorrect body command count")
         else:
             require(not result.stdout.strip(), f"{case}: rejected probe published output")
-            expected = "event queue overflowed" if case == "cdp_backlog" else "browser capture"
+            if case.startswith("discovery_"):
+                expected = "DevTools discovery JSON" if case in ("discovery_json", "discovery_duplicate") else (
+                    "unsuccessful HTTP status" if case == "discovery_redirect" else "DevTools discovery body bytes"
+                )
+            else:
+                expected = "event queue overflowed" if case == "cdp_backlog" else "browser capture"
             require(expected in result.stderr, f"{case}: expected admission error")
             require("private-value" not in result.stderr and "x-private" not in result.stderr, f"{case}: metadata error leaked a field")
             require(body_calls == 0 and "Network.getCookies" not in calls, f"{case}: rejected metadata continued extraction")
@@ -272,7 +318,7 @@ def exercise(binary, case):
             raise ValueError(f"{case}: browser child was not reaped")
         require(Path(info["profile"]).parent == browser_temp, f"{case}: invalid fixture profile path")
         require(not Path(info["profile"]).exists(), f"{case}: browser profile was not reaped")
-        return {"case": case, "exit": result.returncode, "body_commands": body_calls, "child_reaped": True, "profile_removed": True}
+        return {"case": case, "exit": result.returncode, "discovery_requests": calls.count("HTTP /json/version"), "setup_commands": calls.count("Target.createTarget"), "navigation_commands": calls.count("Page.navigate"), "body_commands": body_calls, "child_reaped": True, "profile_removed": True}
 
 
 

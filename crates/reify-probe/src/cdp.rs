@@ -23,6 +23,8 @@ use url::Url;
 const MAX_EVENT_COUNT: usize = 1024;
 const MAX_EVENT_BYTES: usize = 16 * 1024 * 1024;
 
+mod discovery;
+
 // The sender is private and never cloned or reserved. Its capacity therefore
 // identifies the consumed prefix without changing the public receiver or event.
 // A receive racing this snapshot can only make admission more conservative.
@@ -196,6 +198,8 @@ pub struct CdpClient {
 }
 impl CdpClient {
     /// Resolve the browser WebSocket through loopback HTTP with proxies disabled.
+    /// Discovery requires a successful status, forbids redirects, and admits at
+    /// most 64 KiB of response-body bytes before decoding its endpoint.
     pub async fn discover(port: u16) -> Result<Self, ReifyError> {
         Self::discover_with_filter(port, None).await
     }
@@ -221,26 +225,8 @@ impl CdpClient {
         port: u16,
         filter: Option<&'static [&'static str]>,
     ) -> Result<Self, ReifyError> {
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .map_err(|e| failure("DevTools HTTP client", e))?;
-        let response: Value = client
-            .get(format!("http://127.0.0.1:{port}/json/version"))
-            .send()
-            .await
-            .map_err(|e| failure("DevTools discovery", e))?
-            .error_for_status()
-            .map_err(|e| failure("DevTools status", e))?
-            .json()
-            .await
-            .map_err(|e| failure("DevTools discovery JSON", e))?;
-        let url = response
-            .get("webSocketDebuggerUrl")
-            .and_then(Value::as_str)
-            .ok_or_else(|| failure("DevTools discovery", "missing webSocketDebuggerUrl"))?;
-        Self::connect_with_filter(url, filter).await
+        let url = discovery::endpoint(port).await?;
+        Self::connect_with_filter(&url, filter).await
     }
     /// Open a loopback CDP socket with bounded message and command queues.
     /// Events retain at most 1,024 messages and 16 MiB of source JSON UTF-8 bytes.
@@ -411,3 +397,6 @@ mod filter_tests {
 
 #[cfg(test)]
 mod backlog_tests;
+
+#[cfg(test)]
+mod discovery_tests;
