@@ -6,10 +6,15 @@ submission, and emits JSON evidence or Markdown tables. It requires Chromium;
 there is no simulated browser or estimated latency fallback.
 
 ```sh
-cargo build --locked --release -p reify-cli
+cargo build --release -p reify-cli --offline
 ./target/release/reify bench --output-dir /tmp/reify-bench-run
 cat /tmp/reify-bench-run/report.md
 ```
+
+The workspace release profile enables Fat LTO, optimization level 3, one codegen
+unit, abort-on-panic, and symbol stripping. Offline builds require the locked
+dependencies in Cargo's cache; use `cargo fetch --locked` while online to prepare
+a new checkout. The benchmark itself uses only local fixtures.
 
 The output directory must be new and its parent must exist. Both `report.json`
 and `report.md` describe the **same run**. Without `--output-dir`, the command
@@ -152,20 +157,37 @@ and inspect their ranges before claiming a difference. Profile a separate run
 before attributing any difference to a subsystem; the benchmark itself does not
 prove a latency bottleneck or a causal performance gain.
 
-## Recorded release example
+## Sprint #2 verified release run
 
-On November 27, 2026, one Linux x86-64 host with 16 logical CPUs and the powersave
-governor ran the command above against HeadlessChrome/156.0.8078.4. Rust and Cargo
-were 1.99.1. The workspace release build completed before measurement. Five
-alternating trials used twenty timed calls per side per trial and 100ms pacing.
+On November 27, 2026 at 16:15:49 UTC, a Linux x86-64 host with 16 logical CPUs
+(Intel Core i7-13620H), kernel 7.3.4-arch1-1, and the powersave governor ran the
+command above against HeadlessChrome/156.0.8078.4. Rust and Cargo were 1.99.1.
+`cargo build --release -p reify-cli --offline` succeeded, and the actual binary
+compiler invocation confirmed `opt-level=3`, `lto=fat`, `codegen-units=1`,
+`panic=abort`, and `strip=symbols`. The resulting executable was 22,376,032 bytes.
+Engine sources were at `8bc7a26`; this verification iteration changes tests and
+documentation. Builds and test gates finished before measurement.
+
+The measured command was:
+
+```sh
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --iterations 5 --warm-calls 20 --pace-ms 100 \
+  --format json --output-dir /tmp/reify-sprint2-iteration5-bench
+```
+
+Five alternating trials used twenty timed calls per side per trial, 100 ms
+pacing, and the CLI's default 30-second per-operation timeout. Telemetry was
+disabled. The JSON and Markdown reports describe the same run.
 
 | Metric | Reify HTTP MCP | Scripted Chromium / DOM constraints |
 | --- | ---: | ---: |
-| Cold p50 (ms) | 1589.981 | 79.290 |
-| Cold min–max (ms) | 1586.172–1594.816 | 77.353–82.061 |
-| Warm p50 / p95 (ms), 100 calls per side | 0.574 / 0.739 | 2.306 / 2.640 |
-| Per-trial warm p50 range (ms) | 0.554–0.597 | 2.136–2.365 |
-| Discovery context tokens, every trial | 246 | 536 |
+| Cold p50 (ms) | 1602.764 | 93.640 |
+| Cold min–max (ms) | 1598.173–1607.091 | 88.875–97.948 |
+| Warm p50 / p95 (ms), 100 calls per side | 0.804 / 0.959 | 3.331 / 3.877 |
+| Warm min–max (ms) | 0.513–1.132 | 2.430–6.200 |
+| Per-trial warm p50 range (ms) | 0.761–0.843 | 3.122–3.409 |
+| Discovery context tokens, every trial | 866 | 536 |
 | Input classification, each 20-case evaluation | 18/20 (90%) | 20/20 (100%) |
 
 These are descriptive observations of the distinct tasks and representations
@@ -174,27 +196,41 @@ readiness does not compile an MCP server. The five repeated schema evaluations
 cover twenty unique labelled cases, not one hundred independent cases. Reify
 false accepts the empty query and the unsupported category; it has no false
 rejects here. The DOM baseline reads those two constraints from the form.
+The MCP context includes both the current bootstrap tool and the synthesized
+search tool. Its measured 866 tokens exceed the DOM context's 536 tokens in
+this run. Context counts describe the retained representations, not complete
+agent token usage.
 
 The run completed **200 timed calls, 10 warmups, 25 discovery API calls, and ten
 HTML navigations**, with zero errors. All timed results were checked in full and
 had exactly one upstream call. Both sides returned matching query/result hashes.
-Independent Python `tiktoken` and BLAKE3 checks reproduced context counts and
-hashes, raw lockfile identity, sample statistics, schema scores and work totals.
-Fixture/harness source digests and the executable SHA-256 matched before/after;
-no source or executable changed during measurement. All 438 workspace tests,
-warning-denied all-target Clippy, and the opt-in real-browser command test passed
-before this final release measurement.
+Independent Python `tiktoken` 0.14.0, `blake3` 1.0.11, and `jsonschema` 4.26.0
+checks reproduced context counts and hashes, raw lockfile identity, nearest-rank
+statistics, each input classification, confusion counts, exact expected result
+hashes/byte lengths, and work totals. Fixture/harness digests matched the checked
+source. The SHA-256 of the executable and a framed digest of all tracked source
+files matched before/after measurement. The JSON report also matched stdout
+byte-for-byte. All 710 workspace tests passed (18 existing opt-in tests ignored),
+along with warning-denied all-target Clippy, formatting, production panic guards,
+and the opt-in real-browser command test, before this release measurement.
 
-One-minute load averages were 2.10 at start and 1.69 at end amid normal desktop
+One-minute load averages were 2.70 at start and 2.74 at end amid normal desktop
 activity. There was no per-stage CPU or allocation profile. This observation
 does not establish a causal speedup, a general browser-agent cost reduction, or
 a global ranking. The exact command, evidence format and boundaries above are
 the reproducible interface; expect host/browser/load variation.
 
 The measured executable SHA-256 was
-`12ea86322c7f3dbf19cd5fea81d77b4561d0c76f6a18f40f0ee75531a4b6291b`.
+`e14af496454bc1f7ed4b672285a04b803f078d67434790f0fb1a200f71ba8302`.
 The fixture BLAKE3 was
 `8893bcc490c84271c09013efb6cb35b1a3473e78eee0b3f9e38f9c00120d6924`.
+The harness BLAKE3 was
+`d66ef90d18cabfb3d9227f1f8f5946a1afc86705cceaa8373ce015acbdae3d34`;
+the raw `Cargo.lock` BLAKE3 was
+`d9608f46ad69f41980c65fdee7cb1bc12d20551d5b444ff93236fd05c6c6a69d`.
+Local raw evidence is in `/tmp/reify-sprint2-iteration5-bench/`, with independent
+audit output in `/tmp/reify-sprint2-iteration5-benchmark-verification.json`.
+These are local verification artifacts; rerun the command to generate your own.
 
 ## Verification
 
@@ -211,6 +247,19 @@ cargo test -p reify-cli --test bench \
   real_chromium_benchmark_checks_both_sides_and_same_run_reports \
   -- --ignored --exact --nocapture
 ```
+
+Sprint #2's November 27, 2026 verification also exercised the actual native
+packages with `scripts/verify-bindings.sh`: 14 shared Rust binding tests, 11
+Python tests against the installed abi3 wheel, the same 11 tests after rebuilding
+and reinstalling its source archive with Cargo offline, generated declaration
+stability, strict TypeScript checking, and 10 tests against a packed and
+installed Node addon. The Python and Node builds used the development profile;
+the CLI benchmark used the optimized release profile above. CPython 3.14.10 and
+Node 24.12.0 passed on Linux x86-64, as did all 10 addon tests on Node 20.20.2.
+The worker lifecycle test now registers message and exit listeners together;
+an observed same-turn exit previously left the test waiting indefinitely. Both
+worker tests have deadlines, and the repaired worker test passed 30 consecutive
+isolated runs before the complete packaging verification passed.
 
 Digest conventions are explicit. Context and `cargo_lock_blake3` hashes cover
 raw bytes. `fixture_blake3` covers HTML, labelled-case JSON, and fixture Rust

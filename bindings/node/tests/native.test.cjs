@@ -173,7 +173,7 @@ test('HTTP yields to the event loop and close preserves accepted work', async t 
   } finally { clearTimeout(tick); client.close() }
 })
 
-test('addon can be loaded and unloaded in independent Node worker environments', async t => {
+test('addon can be loaded and unloaded in independent Node worker environments', { timeout: 10_000 }, async t => {
   const { url } = await fixture(t)
   const modulePath = require.resolve(packagePath)
   const workers = Array.from({ length: 3 }, () => new Worker(`
@@ -187,8 +187,8 @@ test('addon can be loaded and unloaded in independent Node worker environments',
   `, { eval: true, workerData: { modulePath, url } }))
   t.after(async () => { await Promise.all(workers.map(worker => worker.terminate())) })
   const results = await Promise.all(workers.map(async worker => {
-    const [message] = await once(worker, 'message')
-    const [code] = await once(worker, 'exit')
+    // A worker can emit exit before the message promise resumes this function.
+    const [[message], [code]] = await Promise.all([once(worker, 'message'), once(worker, 'exit')])
     assert.equal(code, 0)
     return message
   }))
@@ -198,7 +198,7 @@ test('addon can be loaded and unloaded in independent Node worker environments',
   try { assert.equal((await client.request('GET', url)).status, 200) } finally { client.close() }
 })
 
-test('a process with only worker addon environments can tear down and restart the native runtime', async () => {
+test('a process with only worker addon environments can tear down and restart the native runtime', { timeout: 20_000 }, async () => {
   // This child deliberately never imports the addon on its main thread. Each
   // worker is the last registered Node-API environment when it exits.
   const script = `

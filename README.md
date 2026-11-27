@@ -92,26 +92,30 @@ submission against a versioned local fixture. It writes raw samples, work
 checks, JSON evidence, and Markdown tables from the same run:
 
 ```sh
-cargo build --locked --release -p reify-cli
+cargo build --release -p reify-cli --offline
 ./target/release/reify bench --iterations 5 --warm-calls 20 --pace-ms 100 \
 	--output-dir /tmp/reify-bench-run
 ```
 
-Use a new output directory. Chromium is required, and a failed sample stops the
-run. The [benchmark guide](BENCHMARKS.md) defines the timing boundaries, baseline,
-tokenizer, held-out schema cases, and evidence format.
+Use a new output directory. The offline build needs cached dependencies; run
+`cargo fetch --locked` while online to prepare a new checkout. Chromium is
+required, and a failed sample stops the run. The [benchmark guide](BENCHMARKS.md)
+defines the timing boundaries, baseline, tokenizer, held-out schema cases, and
+evidence format.
 
-The following recorded example comes from that guide. Five alternating trials
-ran on November 27, 2026, on Linux x86-64 with 16 logical CPUs, Rust 1.99.1,
-and HeadlessChrome 156.0.8078.4:
+The following Sprint #2 release verification comes from that guide. Five
+alternating trials ran on November 27, 2026, on Linux x86-64 with 16 logical CPUs,
+Rust 1.99.1, and HeadlessChrome 156.0.8078.4. The Fat-LTO binary completed 200
+timed calls with zero errors; an independent audit checked samples, complete
+result hashes, work totals, token counts, and the unchanged executable:
 
 | Metric | Reify HTTP MCP | Scripted Chromium and DOM constraints |
 | --- | ---: | ---: |
-| Cold readiness p50 | 1589.981 ms | 79.290 ms |
-| Cold readiness min to max | 1586.172 to 1594.816 ms | 77.353 to 82.061 ms |
-| Warm dispatch p50, 100 calls per side | 0.574 ms | 2.306 ms |
-| Warm dispatch p95 | 0.739 ms | 2.640 ms |
-| Discovery context, `cl100k_base` tokens | 246 | 536 |
+| Cold readiness p50 | 1602.764 ms | 93.640 ms |
+| Cold readiness min to max | 1598.173 to 1607.091 ms | 88.875 to 97.948 ms |
+| Warm dispatch p50, 100 calls per side | 0.804 ms | 3.331 ms |
+| Warm dispatch p95 | 0.959 ms | 3.877 ms |
+| Discovery context, `cl100k_base` tokens | 866 | 536 |
 | Input classification, 20 unique labelled cases | 18/20, 90% | 20/20, 100% |
 
 Cold Reify readiness includes discovery, compilation, and mounting. Browser
@@ -139,7 +143,7 @@ configuration. No hosted public registry or production signing key is assumed.
 
 ## Architecture and operating limits
 
-The engine has seven Rust crates and three binding crates:
+The engine has eight Rust crates and three binding crates:
 
 | Crate | Responsibility |
 | --- | --- |
@@ -149,6 +153,7 @@ The engine has seven Rust crates and three binding crates:
 | [`reify-synth`](crates/reify-synth) | Endpoint clustering, schema induction, task selection, and workflow compilation |
 | [`reify-server`](crates/reify-server) | MCP routing, mounts, validation, caching, execution, and background drift recovery |
 | [`reify-bridge`](crates/reify-bridge) | Loopback credential bridge and explicitly shared browser sessions |
+| [`reify-telemetry`](crates/reify-telemetry) | Opt-in OTLP traces and metrics, plus Prometheus exposition |
 | [`reify-cli`](crates/reify-cli) | Developer commands, gateway lifecycle, benchmark, installer, and profile downloads |
 | [`reify-bindings`](bindings/common) | Shared native binding validation and runtime boundary |
 | [`reify-python`](bindings/python) | PyO3 and maturin package |
@@ -189,6 +194,22 @@ Tests include local HTTP, TLS, QUIC, and malformed-input fixtures. Some browser
 and release benchmarks are opt-in. See [hardening and Rust API migration](HARDENING.md),
 [validation](VALIDATION.md),
 [performance measurements](PERFORMANCE.md), and [distribution verification](DISTRIBUTION.md#verify-a-local-package).
+
+Rust workspace tests do not build and exercise the installed Python and Node
+packages. With Python 3.10+, Node 24.12+, npm, and Rust available, run:
+
+```sh
+scripts/verify-bindings.sh
+```
+
+On November 27, 2026, this verifier passed 14 shared Rust binding tests, all 11
+Python tests against both the installed wheel and an offline source-archive
+rebuild, and all 10 Node tests against the packed and installed native addon.
+Generated TypeScript declarations matched and strict TypeScript checks passed.
+The host used CPython 3.14.10 and Node 24.12.0; the same native addon also passed
+all 10 tests on Node 20.20.2. These package checks used development builds on
+Linux x86-64. See the [binding contract](bindings/README.md) for supported APIs
+and the [benchmark guide](BENCHMARKS.md) for the separately verified release CLI.
 
 ## License
 
