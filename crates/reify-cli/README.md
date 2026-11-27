@@ -74,7 +74,8 @@ reify --chromium /path/to/chromium --timeout 30 https://example.com search fligh
 
 The default mode reserves `127.0.0.1:8080`, resolves the canonical BLAKE3 domain/goal
 key through the server's shared `ServerStore`. A cache miss first checks the
-embedded profile catalog, then falls back to live capture/synthesis. It stays in
+embedded profile catalog, then verified installed community profiles, then falls
+back to live capture/synthesis. It stays in
 the foreground serving `/mcp` until Ctrl+C or SIGTERM.
 It does not fork an unmanaged server process or silently edit client config files.
 Chromium is discovered through `REIFY_CHROMIUM_PATH`, Playwright's cache, or PATH.
@@ -89,8 +90,8 @@ reify --fresh https://news.ycombinator.com 'search stories'
 reify serve --no-profile
 ```
 
-Eight embedded profiles provide 16 typed tools for Hacker News, GitHub, Linear,
-DummyJSON, Wikipedia, Open-Meteo, Reddit, and Stripe. Matching goals select the
+The 25 embedded profiles provide 39 typed tools, including Hacker News, GitHub,
+Linear, DummyJSON, Wikipedia, Open-Meteo, Reddit, and Stripe. Matching goals select the
 relevant tools. Profile mounts require no browser or network discovery; private
 API calls still require credentials for the actual API origin. `reify probe`
 always captures live traffic. Remote `reify call --fresh --gateway …` sends
@@ -99,6 +100,16 @@ always captures live traffic. Remote `reify call --fresh --gateway …` sends
 The profile-match timing is measured separately from one-time process/catalog
 initialization and socket binding. The [profile guide](../reify-core/src/profiles/README.md)
 documents endpoint sources, matching, credentials, and a reproducible benchmark.
+
+Install additional authenticated plans with `reify pull <domain> --registry
+<HTTPS-directory-URL>`. Configure a local domain/origin-scoped Ed25519 trust file
+through `--profile-trust` / `REIFY_PROFILE_TRUST`; `--profile-dir` /
+`REIFY_PROFILE_DIR` selects persistent storage. Profiles are verified offline on
+startup and listed with their revision, signing key and expiry. Restart a gateway
+or watch process after an installation or policy change. See the
+[community profile guide](../../COMMUNITY_PROFILES.md) for the complete trust,
+publisher, rollback and refresh contract. No public registry or production key
+is assumed. `--fresh` bypasses both profile sources and their local storage.
 
 The summary displays measured profile-match or capture/synthesis times, retained API-frame counts,
 tool names/descriptions and input types, the endpoint, cache key, and mount token.

@@ -29,3 +29,4 @@ http = "1.2"
 base64 = "0.22"
 uuid = { version = "1.11", features = ["v4", "serde"] }
 jsonschema = { version = "0.61", default-features = false }
+ed25519-dalek = "3.0.0"

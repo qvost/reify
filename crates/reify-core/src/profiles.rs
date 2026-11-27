@@ -64,6 +64,8 @@ pub struct PrewarmedProfile {
 }
 
 mod catalog;
+/// Signed, bounded community profile verification without network or disk I/O.
+pub mod registry;
 pub use catalog::PROFILES;
 
 /// Match a built-in profile by domain family at DNS label boundaries.

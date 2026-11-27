@@ -4,11 +4,12 @@ use chrono::{SecondsFormat, Utc};
 use reify_core::{
     ReifyError,
     domain::{CapturedFrame, CompiledTool, Target},
+    profiles::registry::ProfileCatalog,
 };
 use reify_probe::ProbeEngine;
 use reify_synth::SynthEngine;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, future::Future, time::Duration};
+use std::{collections::BTreeSet, future::Future, sync::Arc, time::Duration};
 use tokio::task::JoinSet;
 use url::Url;
 
@@ -98,6 +99,39 @@ pub async fn run_watch_with_probe<F>(
 where
     F: Future<Output = ()>,
 {
+    run_watch_with_catalog(
+        url,
+        goal,
+        interval,
+        once,
+        webhook,
+        fresh,
+        color,
+        probe,
+        Arc::default(),
+        shutdown,
+    )
+    .await
+}
+
+/// Run a canary with an explicit immutable verified catalog. Expiry is rechecked
+/// on every generation refresh; the fresh option bypasses both profile sources.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_watch_with_catalog<F>(
+    url: Url,
+    goal: Option<String>,
+    interval: u64,
+    once: bool,
+    webhook: Option<Url>,
+    fresh: bool,
+    color: Color,
+    probe: ProbeEngine,
+    community_profiles: Arc<ProfileCatalog>,
+    shutdown: F,
+) -> Result<(), ReifyError>
+where
+    F: Future<Output = ()>,
+{
     let color = ui::use_color(color);
     if !(5..=86_400).contains(&interval) {
         return Err(ReifyError::ExecutionError(
@@ -110,7 +144,7 @@ where
     tokio::pin!(shutdown);
 
     let initial = tokio::select! {
-        result = compile_generation(&target, fresh, &probe, &synth) => result?,
+        result = compile_generation(&target, fresh, &probe, &synth, &community_profiles) => result?,
         _ = &mut shutdown => {
             ui::write_watch(&ui::watch_line("[STOPPED]", "Shutdown requested.", color))?;
             return Ok(());
@@ -136,7 +170,7 @@ where
         }
 
         let refreshed = tokio::select! {
-            result = compile_generation(&target, fresh, &probe, &synth) => result,
+            result = compile_generation(&target, fresh, &probe, &synth, &community_profiles) => result,
             _ = &mut shutdown => {
                 ui::write_watch(&ui::watch_line("[STOPPED]", "Shutdown requested.", color))?;
                 return Ok(());
@@ -235,9 +269,15 @@ async fn compile_generation(
     fresh: bool,
     probe: &ProbeEngine,
     synth: &SynthEngine,
+    community_profiles: &ProfileCatalog,
 ) -> Result<Generation, ReifyError> {
     if !fresh && let Some((profile, app)) = reify_server::prewarmed_app(target.clone())? {
         return generation(app.tools, Vec::new(), None, &target.url, Some(profile));
+    }
+    if !fresh
+        && let Some((_, app)) = reify_server::community_app(target.clone(), community_profiles)
+    {
+        return generation(app.tools, Vec::new(), None, &target.url, Some("community"));
     }
 
     let output = probe.probe(target, PROBE_TIMEOUT).await?;
@@ -544,6 +584,10 @@ fn short_hash(hash: &str) -> &str {
 }
 
 #[cfg(test)]
+#[path = "../../../../test-support/profile_registry.rs"]
+mod registry_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use chrono::Utc;
@@ -551,6 +595,46 @@ mod tests {
     use serde_json::json;
     use std::collections::HashMap;
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn community_generations_recheck_expiry_and_fresh_bypasses_the_catalog() {
+        use reify_core::profiles::registry::TrustStore;
+        let now = Utc::now();
+        let domain = "catalog.example";
+        let origin = "https://api.catalog.example";
+        let payload = registry_fixture::payload(domain, origin, now);
+        let trust = TrustStore::from_json(
+            &serde_json::to_vec(&registry_fixture::trust_json(&[domain], &[origin])).unwrap(),
+        )
+        .unwrap();
+        let profile = trust
+            .verify(&registry_fixture::sign(&payload), domain, now)
+            .unwrap();
+        let catalog = ProfileCatalog::new([profile]).unwrap();
+        let probe = ProbeEngine::with_chromium("/missing/community-watch-chromium");
+        let target = Target::new("https://catalog.example", Some("search".into())).unwrap();
+        let generation = compile_generation(&target, false, &probe, &SynthEngine::new(), &catalog)
+            .await
+            .unwrap();
+        assert!(generation.profile.is_some());
+        assert_eq!(generation.tools[0].definition.name, "search_items");
+        assert!(
+            compile_generation(&target, true, &probe, &SynthEngine::new(), &catalog)
+                .await
+                .is_err()
+        );
+        let past = now - chrono::Duration::hours(2);
+        let payload = registry_fixture::payload(domain, origin, past);
+        let expired = trust
+            .verify(&registry_fixture::sign(&payload), domain, past)
+            .unwrap();
+        let expired = ProfileCatalog::new([expired]).unwrap();
+        assert!(
+            compile_generation(&target, false, &probe, &SynthEngine::new(), &expired)
+                .await
+                .is_err()
+        );
+    }
 
     fn captured_state(target: &Url, endpoint: &str) -> CapturedFrame {
         CapturedFrame {

@@ -115,9 +115,9 @@ pub fn mount_summary(
     if mounted.cache_hit {
         output.push_str("Cache hit · browser capture skipped\n");
     } else if let Some(metrics) = metrics {
-        if let Some(profile) = metrics.profile {
+        if let Some(profile) = &metrics.profile {
             output.push_str(&format!(
-                "✓ Pre-warmed wire profile matched [{}] in {:.3}ms (browser capture bypassed)\n",
+                "✓ Wire profile matched [{}] in {:.3}ms (browser capture bypassed)\n",
                 safe_terminal(profile),
                 metrics.profile_match_ms
             ));

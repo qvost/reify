@@ -55,6 +55,32 @@ pub struct BenchArgs {
     #[arg(long, value_name = "DIR")]
     pub output_dir: Option<PathBuf>,
 }
+/// Fetch and verify one explicitly trusted community profile.
+#[derive(Debug, clap::Args)]
+pub struct PullArgs {
+    /// Exact DNS domain (not a URL, IP address or wildcard).
+    #[arg(value_parser = parse_profile_domain)]
+    pub domain: String,
+    /// Registry directory URL; fetches <registry>/<domain>.json. No trust is downloaded.
+    #[arg(long, env = "REIFY_PROFILE_REGISTRY", value_parser = parse_registry)]
+    pub registry: Url,
+}
+fn parse_profile_domain(value: &str) -> Result<String, String> {
+    reify_core::profiles::registry::normalize_domain(value).map_err(|error| error.to_string())
+}
+fn parse_registry(value: &str) -> Result<Url, String> {
+    let mut url = Url::parse(value).map_err(|_| "expected an absolute registry URL".to_owned())?;
+    reify_core::profiles::registry::validate_transport_url(&url)
+        .map_err(|error| error.to_string())?;
+    if value.len() > 4096 || url.query().is_some() {
+        return Err("registry directory URLs cannot contain a query".into());
+    }
+    if !url.path().ends_with('/') {
+        let path = format!("{}/", url.path());
+        url.set_path(&path);
+    }
+    Ok(url)
+}
 /// Configure an agent to connect to the Reify gateway.
 #[derive(Debug, clap::Args)]
 pub struct InstallArgs {
@@ -129,15 +155,23 @@ pub struct Cli {
     /// Terminal styling mode.
     #[arg(long,global=true,value_enum,default_value_t=Color::Auto)]
     pub color: Color,
-    /// Bypass embedded profiles and perform live discovery.
+    /// Bypass embedded and installed community profiles and perform live discovery.
     #[arg(long, alias = "no-profile", global = true)]
     pub fresh: bool,
+    /// Community profile directory (default: the user's Reify data directory).
+    #[arg(long, global = true, env = "REIFY_PROFILE_DIR", value_name = "DIR")]
+    pub profile_dir: Option<PathBuf>,
+    /// Local scoped public-key policy (default: <profile-dir>/trust.json).
+    #[arg(long, global = true, env = "REIFY_PROFILE_TRUST", value_name = "PATH")]
+    pub profile_trust: Option<PathBuf>,
 }
 /// Supported developer commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Compare production MCP execution with a real Chromium form baseline locally.
     Bench(BenchArgs),
+    /// Download, verify and atomically install a signed community HTTP profile.
+    Pull(PullArgs),
     /// Connect installed AI agents to the Reify MCP gateway.
     Install(InstallArgs),
     /// Start the long-running stateless MCP gateway.
@@ -205,7 +239,7 @@ pub enum Command {
         #[arg(long, value_name = "PATH")]
         session_file: Option<PathBuf>,
     },
-    /// List embedded profiles and their typed tool signatures.
+    /// List embedded and currently trusted installed profiles and tool signatures.
     Profiles,
 }
 /// Validate HTTP(S), canonicalize a target, and disallow embedded credentials.
@@ -256,7 +290,10 @@ impl Cli {
         // Global options precede the URL; subcommand options retain normal Clap parsing.
         while index < args.len() {
             let argument = args[index].to_string_lossy();
-            if matches!(argument.as_ref(), "--timeout" | "--chromium" | "--color") {
+            if matches!(
+                argument.as_ref(),
+                "--timeout" | "--chromium" | "--color" | "--profile-dir" | "--profile-trust"
+            ) {
                 index += 2;
                 continue;
             }
@@ -267,6 +304,8 @@ impl Cli {
             if argument.starts_with("--timeout=")
                 || argument.starts_with("--chromium=")
                 || argument.starts_with("--color=")
+                || argument.starts_with("--profile-dir=")
+                || argument.starts_with("--profile-trust=")
             {
                 index += 1;
                 continue;
@@ -276,6 +315,7 @@ impl Cli {
                     argument.as_ref(),
                     "serve"
                         | "bench"
+                        | "pull"
                         | "probe"
                         | "watch"
                         | "call"

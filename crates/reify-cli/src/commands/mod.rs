@@ -3,9 +3,11 @@ mod bench;
 pub mod gateway;
 pub mod install;
 pub mod probe;
+pub mod profiles;
 pub mod watch;
 use crate::{Cli, CliError, Command, failure, ui};
 use reify_core::domain::Target;
+use reify_core::profiles::registry::ProfileCatalog;
 use reify_probe::ProbeEngine;
 use reify_server::{AppBuilder, ReifyServer, store::CachedApp};
 use reify_synth::SynthEngine;
@@ -28,11 +30,11 @@ pub struct CompileMetrics {
     /// Elapsed schema compilation time.
     pub synthesis_ms: u64,
     /// Name of the matching in-process catalog entry, if used.
-    pub profile: Option<&'static str>,
+    pub profile: Option<String>,
     /// Time spent resolving and preparing the profile.
     pub profile_match_ms: f64,
 }
-fn profile_listing() -> String {
+fn profile_listing(catalog: &ProfileCatalog) -> String {
     let mut output = String::new();
     for profile in reify_core::profiles::PROFILES {
         output.push_str(&format!("{} — {}", profile.name, profile.domain));
@@ -44,6 +46,38 @@ fn profile_listing() -> String {
             output.push_str(&format!("  {}\n", reify_core::profiles::signature(tool)));
         }
     }
+    let mut installed: Vec<_> = catalog.profiles().collect();
+    installed.sort_by(|left, right| left.domain().cmp(right.domain()));
+    for profile in installed {
+        output.push_str(&format!(
+            "{} — {} [community revision {}, key {}, expires {}]\n",
+            ui::safe_terminal(profile.name()),
+            profile.domain(),
+            profile.revision(),
+            profile.key_id(),
+            profile.expires_at()
+        ));
+        for tool in profile.tools() {
+            let schema = &tool.definition.input_schema;
+            let parameters = schema["properties"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(name, parameter)| {
+                    let required = schema["required"]
+                        .as_array()
+                        .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(name)));
+                    format!(
+                        "{name}{}: {}",
+                        if required { "" } else { "?" },
+                        ui::parameter_type(parameter)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            output.push_str(&format!("  {}({parameters})\n", tool.definition.name));
+        }
+    }
     output
 }
 struct CliBuilder {
@@ -53,6 +87,7 @@ struct CliBuilder {
     metrics: Arc<Mutex<Option<CompileMetrics>>>,
     slots: Arc<tokio::sync::Semaphore>,
     profiles_enabled: bool,
+    community_profiles: Arc<ProfileCatalog>,
 }
 impl AppBuilder for CliBuilder {
     fn build(
@@ -62,7 +97,10 @@ impl AppBuilder for CliBuilder {
         Box::pin(async move {
             if self.profiles_enabled {
                 let started = Instant::now();
-                if let Some((profile, app)) = reify_server::prewarmed_app(target.clone())? {
+                let matched = reify_server::prewarmed_app(target.clone())?.or_else(|| {
+                    reify_server::community_app(target.clone(), &self.community_profiles)
+                });
+                if let Some((profile, app)) = matched {
                     *self.metrics.lock().map_err(|_| {
                         reify_core::ReifyError::ExecutionError(
                             "compiler metrics unavailable".into(),
@@ -71,7 +109,7 @@ impl AppBuilder for CliBuilder {
                         frames: 0,
                         capture_ms: 0,
                         synthesis_ms: 0,
-                        profile: Some(profile),
+                        profile: Some(profile.into()),
                         profile_match_ms: started.elapsed().as_secs_f64() * 1000.0,
                     });
                     return Ok(app);
@@ -166,6 +204,43 @@ where
         let _ = signal.send(true);
     }));
     let probe = Arc::new(configured_probe(&cli));
+    let profiles_used = !cli.fresh
+        && matches!(
+            &cli.command,
+            None | Some(
+                Command::Serve { .. }
+                    | Command::Call { gateway: None, .. }
+                    | Command::Watch { .. }
+                    | Command::Profiles
+            )
+        );
+    let paths = if profiles_used || matches!(&cli.command, Some(Command::Pull(_))) {
+        match profiles::ProfilePaths::discover(cli.profile_dir.clone(), cli.profile_trust.clone()) {
+            Ok(paths) => Some(paths),
+            Err(_)
+                if cli.profile_dir.is_none()
+                    && cli.profile_trust.is_none()
+                    && !matches!(&cli.command, Some(Command::Pull(_))) =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    let community_profiles = if profiles_used && let Some(paths) = paths.clone() {
+        let loaded =
+            tokio::task::spawn_blocking(move || profiles::load(&paths, chrono::Utc::now()))
+                .await
+                .map_err(|_| failure("profile loading worker failed"))??;
+        for (domain, reason) in loaded.disabled {
+            tracing::warn!(domain, reason, "installed community profile disabled");
+        }
+        Arc::new(loaded.catalog)
+    } else {
+        Arc::default()
+    };
     if !cli.fresh
         && matches!(
             &cli.command,
@@ -184,6 +259,7 @@ where
         metrics: metrics.clone(),
         slots: Arc::new(tokio::sync::Semaphore::new(2)),
         profiles_enabled: !cli.fresh,
+        community_profiles: community_profiles.clone(),
     }));
     match cli.command {
         Some(Command::Bench(options)) => {
@@ -194,7 +270,12 @@ where
             ui::write_stdout(&report)
         }
         Some(Command::Install(options)) => install::run(&options, color),
-        Some(Command::Profiles) => ui::write_stdout(&profile_listing()),
+        Some(Command::Pull(options)) => {
+            let paths = paths.ok_or_else(|| failure("profile paths were not resolved"))?;
+            let outcome = profiles::pull(options, paths, timeout, stop).await?;
+            ui::write_serializable(&outcome)
+        }
+        Some(Command::Profiles) => ui::write_stdout(&profile_listing(&community_profiles)),
         Some(Command::Serve { host, port }) => {
             let listener = TcpListener::bind((host.as_str(), port))
                 .await
@@ -229,7 +310,7 @@ where
             once,
             webhook,
         }) => {
-            watch::run_watch_with_probe(
+            watch::run_watch_with_catalog(
                 url,
                 goal,
                 interval,
@@ -238,6 +319,7 @@ where
                 cli.fresh,
                 cli.color,
                 (*probe).clone(),
+                community_profiles,
                 wait_for_shutdown(stop),
             )
             .await?;

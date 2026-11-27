@@ -15,7 +15,9 @@ pub mod store;
 mod websocket;
 mod wire;
 use reify_core::ReifyError;
-pub use server::{AppBuilder, BrowserAppBuilder, MountedApp, ReifyServer, prewarmed_app};
+pub use server::{
+    AppBuilder, BrowserAppBuilder, MountedApp, ReifyServer, community_app, prewarmed_app,
+};
 pub use store::warm_profiles;
 fn failure(message: impl Into<String>) -> ReifyError {
     ReifyError::ExecutionError(message.into())

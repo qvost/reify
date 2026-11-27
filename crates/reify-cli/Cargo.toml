@@ -2,6 +2,7 @@
 name = "reify-cli"
 version.workspace = true
 edition.workspace = true
+rust-version = "1.89"
 license.workspace = true
 description = "Developer CLI for compiling live sites into stateless MCP tools"
 
@@ -11,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 reify-core = { path = "../reify-core" }
+reify-transport = { path = "../reify-transport" }
 reify-probe = { path = "../reify-probe" }
 reify-synth = { path = "../reify-synth" }
 reify-server = { path = "../reify-server" }
@@ -33,3 +35,6 @@ tiktoken-rs = "=0.12.1"
 
 [dev-dependencies]
 uuid.workspace = true
+base64.workspace = true
+ed25519-dalek.workspace = true
+futures-util = "0.3"

@@ -127,7 +127,7 @@ adapters and a shared binding boundary under [`bindings`](bindings/README.md):
 | [`reify-synth`](crates/reify-synth) | Algorithmic path clustering (`/items/{id}`), deterministic JSON Schema Draft 2020-12 type induction, optionality inference, and goal-directed tool pruning (strictly 3–5 tools to prevent context bloat). |
 | [`reify-server`](crates/reify-server) | High-performance `POST /mcp` handler with `Mcp-Method` / `Mcp-Name` routing, streaming support, and in-memory Blake3 store. Proxies tool calls upstream and passively monitors status codes (`401/403` auth drift, `404/400` schema drift) to trigger background re-synthesis before agents fail. |
 | [`reify-bridge`](crates/reify-bridge) | Loopback session bridge (`127.0.0.1:9099`) for explicit credentials and user-shared Chrome sessions. |
-| [`reify-cli`](crates/reify-cli) | Production CLI providing `reify`, `reify install`, `reify profiles`, `reify serve`, `reify probe`, `reify call`, and `reify bridge`. |
+| [`reify-cli`](crates/reify-cli) | Production CLI providing `reify`, `reify bench`, `reify install`, `reify pull`, `reify profiles`, `reify serve`, `reify probe`, `reify call`, and `reify bridge`. |
 
 ---
 
@@ -211,6 +211,16 @@ Python or Node. The source scaffolds include a PyO3/maturin `abi3` wheel package
 a NAPI-RS addon with generated TypeScript declarations, and tests against installed
 artifacts and local HTTP servers. See the [binding contract and build guides](bindings/README.md)
 for exact APIs, runtime ownership, limits, and supported scope.
+
+### Signed community profiles
+
+Use `reify pull <domain> --registry <HTTPS-directory-URL>` to install signed JSON
+HTTP plans beyond the 25 embedded profiles. A local trust file scopes each
+Ed25519 key to exact website domains and approved API origins. Installed plans
+work offline at mount time, with expiry, revision rollback checks, atomic storage,
+and ordinary MCP validation/execution. Registries and production keys are
+explicitly configured. See [COMMUNITY_PROFILES.md](COMMUNITY_PROFILES.md) for
+trust setup, publisher tooling, supported plans and reproducible verification.
 
 ### Amortized Zero-Latency (<10ms)
 The first agent to access a site pays a ~1–2s probe and compilation cost. Every subsequent agent request hits Reify's content-addressed Blake3 cache in `<10ms`.

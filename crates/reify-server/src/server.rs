@@ -7,6 +7,7 @@ use crate::{
     proxy::UpstreamProxy,
     store::{CachedApp, PreparedApp, ServerStore, StoredApp},
 };
+use reify_core::profiles::registry::ProfileCatalog;
 use reify_core::{ReifyError, cache::CacheKey, domain::Target};
 use reify_probe::ProbeEngine;
 use reify_synth::SynthEngine;
@@ -41,6 +42,7 @@ pub struct BrowserAppBuilder {
     synth: Arc<SynthEngine>,
     slots: Arc<Semaphore>,
     profiles_enabled: bool,
+    community_profiles: Arc<ProfileCatalog>,
 }
 impl BrowserAppBuilder {
     /// Limit live build pipelines to two across bootstrap and recovery.
@@ -52,11 +54,18 @@ impl BrowserAppBuilder {
             synth,
             slots: Arc::new(Semaphore::new(2)),
             profiles_enabled: true,
+            community_profiles: Arc::default(),
         }
     }
-    /// Enable or bypass the embedded catalog for every cache miss.
+    /// Enable or bypass all profile catalogs for every cache miss.
     pub fn with_profiles(mut self, enabled: bool) -> Self {
         self.profiles_enabled = enabled;
+        self
+    }
+    /// Supply an explicitly verified offline community catalog. Embedded plans
+    /// retain precedence; fresh mounts and live recovery bypass both catalogs.
+    pub fn with_community_profiles(mut self, catalog: Arc<ProfileCatalog>) -> Self {
+        self.community_profiles = catalog;
         self
     }
 }
@@ -66,10 +75,13 @@ impl AppBuilder for BrowserAppBuilder {
         target: Target,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         Box::pin(async move {
-            if self.profiles_enabled
-                && let Some((_, app)) = prewarmed_app(target.clone())?
-            {
-                return Ok(app);
+            if self.profiles_enabled {
+                if let Some((_, app)) = prewarmed_app(target.clone())? {
+                    return Ok(app);
+                }
+                if let Some((_, app)) = community_app(target.clone(), &self.community_profiles) {
+                    return Ok(app);
+                }
             }
             self.build_live(target).await
         })
@@ -124,6 +136,29 @@ pub fn prewarmed_app(target: Target) -> Result<Option<(&'static str, CachedApp)>
             ttl: Duration::from_secs(300),
         },
     )))
+}
+/// Resolve an authenticated community plan without network or filesystem work.
+/// Exact-domain selection rechecks expiry and caps the ordinary mount TTL.
+pub fn community_app(target: Target, catalog: &ProfileCatalog) -> Option<(&str, CachedApp)> {
+    let started = Instant::now();
+    let now = chrono::Utc::now();
+    let (profile, tools) = catalog.for_target(&target, now)?;
+    let ttl = profile
+        .expires_at()
+        .signed_duration_since(now)
+        .to_std()
+        .ok()?
+        .min(Duration::from_secs(300));
+    Some((
+        profile.name(),
+        CachedApp {
+            target,
+            tools,
+            auth: Default::default(),
+            created_at: started,
+            ttl,
+        },
+    ))
 }
 pub(crate) struct State {
     pub store: ServerStore,

@@ -3,7 +3,13 @@
 The library is independent of Tokio and has no network or filesystem side effects.
 All public types and operations have Rustdoc. Extra dependencies beyond the
 requested shared set provide UUID v4 identifiers, MCP Base64 encoding, and offline
-JSON Schema meta-validation. The schema validator disables remote resolution.
+JSON Schema meta-validation, and strict Ed25519 community-profile verification.
+The schema validator disables remote resolution.
+
+`profiles::registry` authenticates bounded JSON HTTP plans against locally supplied
+domain/origin-scoped keys and an explicit clock. It has no registry or disk side
+effects. See [the community profile contract](../../COMMUNITY_PROFILES.md) for
+wire format, trust, expiry, limits and embedding APIs.
 
 ## Ownership and validation
 

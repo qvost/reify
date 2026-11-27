@@ -103,12 +103,23 @@ synth schemas currently do not emit these annotations.
 `ServerStore` uses a short Tokio read/write lock around immutable stored
 generations. `get` returns an owned `CachedApp`; `snapshot` shares its Arc, while
 `prepared` shares generation-bound validators, ordered execution plans, mirror
-annotations, encoded credentials, and compact tool-definition JSON. Non-profile
+annotations, encoded credentials, and compact tool-definition JSON. General
 preparation runs on a blocking worker before acquiring the write lock; embedded
 profiles reuse their prepared parts. Retired schema and
 validator graphs are dropped after unlocking. Repeated list/bootstrap requests
 serialize borrowed wire views; tool execution borrows request bodies. This is not
 a lock-free algorithm. No cache lock spans probing, synthesis, or upstream I/O.
+
+`BrowserAppBuilder::with_community_profiles` accepts an explicit verified
+`Arc<reify_core::profiles::registry::ProfileCatalog>`. Embedded profiles retain
+precedence, community matching is exact-domain and expiry-aware, and the mount
+TTL is capped by signed validity. Community tools use general preparation;
+provenance cannot select the embedded fast path. Fresh requests and live healing
+bypass both catalogs. Library construction reads no implicit profile files or
+registry URLs. The CLI loads a verified offline snapshot at startup; restart
+after installing profiles or changing trust. See the
+[community profile contract](../../COMMUNITY_PROFILES.md) for the signed wire
+format, configuration, rollback policy, bounds and publisher verification.
 
 By default each store retains at most **1,024 installed generations** and admits
 **four preparation candidates**, including queued/running workers and completed

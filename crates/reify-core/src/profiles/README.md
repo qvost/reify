@@ -19,11 +19,18 @@ matching keywords; an unrelated goal falls through to live discovery. Without a
 goal, all tools for the service are mounted.
 
 The normal order is the process cache, then a matching embedded profile, then
-SSR/Chromium discovery. `--fresh` and its `--no-profile` alias bypass profiles.
+a verified installed community profile, then SSR/Chromium discovery. Embedded
+plans retain precedence. `--fresh` and its `--no-profile` alias bypass profiles.
 The MCP bootstrap tool also accepts `fresh: true` to replace a cached generation
 with live discovery; `reify call --fresh --gateway …` sends that option remotely.
 Drift recovery always uses live discovery rather than reinstalling a stale plan.
 `reify probe` remains a live wire diagnostic regardless of profiles.
+
+`reify pull <domain>` extends the catalog with signed JSON plans from an explicitly
+configured registry and local scoped public-key policy. These match exact domains
+and have independent expiry and revision checks. See
+[COMMUNITY_PROFILES.md](../../../../COMMUNITY_PROFILES.md) for installation,
+publisher tooling, trust and refresh policy.
 
 Tools enter `CachedApp` with the usual five-minute TTL. On process startup,
 `warm_profiles()` validates the catalog and prepares request validators and MCP
