@@ -591,6 +591,67 @@ fn captured_html_get_search_forms_compile_as_parameterized_markdown_readers() {
 }
 
 #[test]
+fn verified_hidden_search_defaults_render_once_and_allow_safe_overrides() {
+    let mut observed = form_frame(
+        "https://arxiv.org/search/?query=papers&searchtype=all&source=header",
+        "query",
+    );
+    observed.response_headers.insert(
+        "x-reify-form-controls".into(),
+        json!([
+            {"name":"query","kind":"string","required":true,"minLength":1,"maxLength":256},
+            {"name":"searchtype","kind":"hidden","required":false,"values":["all"]},
+            {"name":"source","kind":"hidden","required":false,"values":["header"]}
+        ])
+        .to_string(),
+    );
+    let target = Target::new(
+        "https://arxiv.org/",
+        Some("search arxiv research papers".into()),
+    )
+    .unwrap();
+    let output = SynthEngine
+        .synthesize(&target, &[observed], &AuthContext::default())
+        .unwrap();
+    let tool = &output.tools[0];
+    assert_eq!(tool.execution_mode, ToolKind::DocumentReader);
+    assert_eq!(tool.definition.input_schema["required"], json!(["query"]));
+    assert_eq!(
+        tool.definition.input_schema["properties"]["searchtype"]["default"],
+        "all"
+    );
+    assert_eq!(
+        tool.definition.input_schema["properties"]["source"]["default"],
+        "header"
+    );
+
+    let omitted = render(tool, &json!({"query":"transformer"})).unwrap();
+    let omitted_pairs: Vec<_> = omitted.url.query_pairs().into_owned().collect();
+    assert_eq!(
+        omitted_pairs,
+        [
+            ("query".into(), "transformer".into()),
+            ("searchtype".into(), "all".into()),
+            ("source".into(), "header".into()),
+        ]
+    );
+    let overridden = render(
+        tool,
+        &json!({"query":"transformer","searchtype":"title","source":"tool"}),
+    )
+    .unwrap();
+    let overridden_pairs: Vec<_> = overridden.url.query_pairs().into_owned().collect();
+    assert_eq!(
+        overridden_pairs,
+        [
+            ("query".into(), "transformer".into()),
+            ("searchtype".into(), "title".into()),
+            ("source".into(), "tool".into()),
+        ]
+    );
+}
+
+#[test]
 fn html_form_admission_still_requires_get_provenance_and_target_scope() {
     let target = Target::new("https://openlibrary.org", Some("search".into())).unwrap();
     let mut unmarked = form_frame("https://openlibrary.org/search?q=rust", "q");

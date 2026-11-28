@@ -41,6 +41,194 @@ struct FormControlHint {
     values: Option<Vec<String>>,
 }
 
+fn html_response(frame: &reify_core::domain::CapturedFrame) -> bool {
+    if frame.response_body.is_some() {
+        return false;
+    }
+    let mut content_types = frame
+        .response_headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+    let Some((_, value)) = content_types.next() else {
+        return false;
+    };
+    content_types.next().is_none()
+        && matches!(
+            value
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "text/html" | "application/xhtml+xml"
+        )
+}
+
+fn hidden_name_is_private(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "password",
+        "passwd",
+        "signature",
+        "email",
+        "tel",
+        "phone",
+        "address",
+        "account",
+        "user",
+        "customer",
+        "token",
+        "secret",
+        "csrf",
+        "xsrf",
+        "session",
+        "credential",
+        "cookie",
+        "payment",
+        "card",
+        "delete",
+        "checkout",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+        || name.replace(['_', '-'], "").contains("apikey")
+        || name
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| {
+                matches!(
+                    word,
+                    "auth"
+                        | "authorization"
+                        | "key"
+                        | "keys"
+                        | "sid"
+                        | "jwt"
+                        | "nonce"
+                        | "otp"
+                        | "pwd"
+                )
+            })
+}
+
+fn unsafe_hidden_text(value: &str) -> bool {
+    let mut separated = String::with_capacity(value.len());
+    let mut previous_lower = false;
+    for character in value.chars() {
+        if previous_lower && character.is_ascii_uppercase() {
+            separated.push(' ');
+        }
+        previous_lower = character.is_ascii_lowercase();
+        separated.push(character.to_ascii_lowercase());
+    }
+    let words: Vec<_> = separated
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .collect();
+    words.iter().any(|word| {
+        [
+            "delete",
+            "remove",
+            "create",
+            "update",
+            "send",
+            "checkout",
+            "pay",
+            "buy",
+            "logout",
+            "signout",
+            "purchase",
+            "reset",
+            "destroy",
+            "unsubscribe",
+        ]
+        .contains(word)
+    }) || words
+        .windows(2)
+        .any(|pair| pair == ["log", "out"] || pair == ["sign", "out"])
+}
+
+fn secret_like_hidden_value(value: &str) -> bool {
+    let lowercase = value.to_ascii_lowercase();
+    let parts: Vec<_> = lowercase
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect();
+    let segments: Vec<_> = value.split('-').collect();
+    let uuid_like = segments.len() == 5
+        && [8, 4, 4, 4, 12]
+            .iter()
+            .zip(segments)
+            .all(|(length, segment)| {
+                segment.len() == *length && segment.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
+    let segments: Vec<_> = value.split('.').collect();
+    let jwt_like = segments.len() == 3
+        && segments.iter().all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+        });
+    let credential_prefix = [
+        "bearer",
+        "basic",
+        "token",
+        "secret",
+        "csrf",
+        "xsrf",
+        "session",
+        "auth",
+        "sk-",
+        "sk_",
+        "ghp_",
+        "github_pat_",
+        "glpat-",
+        "xox",
+        "akia",
+        "eyj",
+    ]
+    .iter()
+    .any(|prefix| lowercase.starts_with(prefix));
+
+    uuid_like
+        || jwt_like
+        || credential_prefix
+        || value.len() >= 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || parts.iter().any(|part| {
+            matches!(
+                *part,
+                "secret" | "token" | "password" | "passwd" | "credential"
+            ) || part.len() >= 24
+                || part.len() >= 16 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
+fn safe_hidden_control(name: &str, value: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:[]-".contains(&byte))
+        && !hidden_name_is_private(name)
+        && !unsafe_hidden_text(name)
+        && !value.trim().is_empty()
+        && value.len() <= 64
+        && value.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphanumeric() || index > 0 && b"_.:-".contains(&byte)
+        })
+        && !hidden_name_is_private(value)
+        && !unsafe_hidden_text(value)
+        && !secret_like_hidden_value(value)
+}
+
+fn submitted_value_is_unique(url: &Url, name: &str, value: &str) -> bool {
+    let mut pairs = url.query_pairs().filter(|(key, _)| key.as_ref() == name);
+    pairs
+        .next()
+        .is_some_and(|(_, observed)| observed.as_ref() == value)
+        && pairs.next().is_none()
+}
+
 fn frame_form_hints(
     frame: &reify_core::domain::CapturedFrame,
 ) -> Option<BTreeMap<String, FormControlHint>> {
@@ -86,6 +274,16 @@ fn frame_form_hints(
                         && values.iter().all(|value| value.len() <= 256)
                         && values.iter().collect::<BTreeSet<_>>().len() == values.len()
                 }) => {}
+            "hidden"
+                if !control.required
+                    && control.min_length.is_none()
+                    && control.max_length.is_none()
+                    && html_response(frame)
+                    && control.values.as_ref().is_some_and(|values| {
+                        values.len() == 1
+                            && safe_hidden_control(&control.name, &values[0])
+                            && submitted_value_is_unique(&frame.url, &control.name, &values[0])
+                    }) => {}
             _ => return None,
         }
         if current.insert(control.name.clone(), control).is_some() {
@@ -141,6 +339,36 @@ fn form_control_hints(cluster: &EndpointCluster<'_>) -> Option<BTreeMap<String, 
         selected = Some(current);
     }
     selected
+}
+
+fn form_url_template(
+    cluster: &EndpointCluster<'_>,
+    controls: &BTreeMap<String, FormControlHint>,
+    apply_hidden_defaults: bool,
+) -> String {
+    let base = format!("{}{}", cluster.origin, cluster.path_template);
+    if !apply_hidden_defaults {
+        return base;
+    }
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    for (name, control) in controls
+        .iter()
+        .filter(|(_, control)| control.kind == "hidden")
+    {
+        let Some(value) = control.values.as_ref().and_then(|values| values.first()) else {
+            return base;
+        };
+        query.append_pair(name, value);
+    }
+    let query = query.finish();
+    if query.is_empty() {
+        base
+    } else {
+        format!(
+            "{base}{}{query}",
+            if base.contains('?') { "&" } else { "?" }
+        )
+    }
 }
 
 fn schema_matches_form(schema: &Value, hint: &FormControlHint, samples: &[Value]) -> bool {
@@ -368,6 +596,11 @@ pub(crate) fn compile_with_graphql_schema(
         required.insert(key.clone());
     }
     let form_hints = form_control_hints(cluster).unwrap_or_default();
+    let verified_search_form = cluster.method.eq_ignore_ascii_case("GET")
+        && cluster
+            .frames
+            .iter()
+            .all(|frame| !frame.is_json_response() && is_verified_search(frame));
     let repeated_observations = cluster
         .frames
         .iter()
@@ -411,27 +644,38 @@ pub(crate) fn compile_with_graphql_schema(
         }
         let mut argument_schema = if let Some(hint) = hint {
             let mut schema = json!({"type":"string"});
-            if let Some(minimum) = hint.min_length.filter(|minimum| *minimum > 0) {
-                schema["minLength"] = json!(minimum.max(u64::from(hint.required)));
-            } else if hint.required {
-                schema["minLength"] = json!(1);
-            }
-            if let Some(maximum) = hint.max_length {
-                schema["maxLength"] = json!(maximum);
-            }
-            if let Some(values) = &hint.values {
-                let values: Vec<_> = values
-                    .iter()
-                    .filter(|value| !hint.required || !value.is_empty())
-                    .collect();
-                if values.is_empty() {
-                    inferred
+            if hint.kind == "hidden" {
+                schema["maxLength"] = json!(64);
+                schema["pattern"] = json!("^[A-Za-z0-9][A-Za-z0-9_.:-]*$");
+                if verified_search_form
+                    && let Some(value) = hint.values.as_ref().and_then(|values| values.first())
+                {
+                    schema["default"] = json!(value);
+                }
+                schema
+            } else {
+                if let Some(minimum) = hint.min_length.filter(|minimum| *minimum > 0) {
+                    schema["minLength"] = json!(minimum.max(u64::from(hint.required)));
+                } else if hint.required {
+                    schema["minLength"] = json!(1);
+                }
+                if let Some(maximum) = hint.max_length {
+                    schema["maxLength"] = json!(maximum);
+                }
+                if let Some(values) = &hint.values {
+                    let values: Vec<_> = values
+                        .iter()
+                        .filter(|value| !hint.required || !value.is_empty())
+                        .collect();
+                    if values.is_empty() {
+                        inferred
+                    } else {
+                        schema["enum"] = json!(values);
+                        schema
+                    }
                 } else {
-                    schema["enum"] = json!(values);
                     schema
                 }
-            } else {
-                schema
             }
         } else {
             inferred
@@ -616,7 +860,7 @@ pub(crate) fn compile_with_graphql_schema(
             pipeline: None,
             websocket,
             body_encoding: encoding,
-            upstream_url_template: format!("{}{}", cluster.origin, cluster.path_template),
+            upstream_url_template: form_url_template(cluster, &form_hints, verified_search_form),
             http_method: cluster.method.clone(),
             query_param_mappings,
             path_parameter_defaults: HashMap::new(),
@@ -979,7 +1223,7 @@ impl PreparedTool {
         if !allowed || url.host_str().is_none() {
             return Err(invalid("rendered URL scheme or authority is invalid"));
         }
-        let mut pairs = self
+        let mut pairs: Vec<_> = self
             .queries
             .iter()
             .filter_map(|(input, upstream)| args.get(input).map(|value| (input, upstream, value)))
@@ -991,21 +1235,46 @@ impl PreparedTool {
                     .iter()
                     .map(move |value| (input, upstream, value))
             })
-            .peekable();
-        if pairs.peek().is_some() {
+            .collect();
+        if self.execution_mode == ToolKind::DocumentReader {
+            pairs.sort_by(|left, right| left.1.cmp(right.1));
+        }
+        let mut rendered_pairs = Vec::with_capacity(pairs.len());
+        for (input, upstream, value) in pairs {
+            let value = match value {
+                Value::String(value) => value.clone(),
+                Value::Number(value) => value.to_string(),
+                Value::Bool(value) => value.to_string(),
+                _ => {
+                    return Err(invalid(format!(
+                        "query argument {input} must contain primitive values"
+                    )));
+                }
+            };
+            rendered_pairs.push((upstream.clone(), value));
+        }
+        if !rendered_pairs.is_empty() && self.execution_mode == ToolKind::DocumentReader {
+            let replaced: BTreeSet<_> = rendered_pairs
+                .iter()
+                .map(|(upstream, _)| upstream.as_str())
+                .collect();
+            let retained: Vec<_> = url
+                .query_pairs()
+                .filter(|(name, _)| !replaced.contains(name.as_ref()))
+                .map(|(name, value)| (name.into_owned(), value.into_owned()))
+                .collect();
+            url.set_query(None);
             let mut query = url.query_pairs_mut();
-            for (input, upstream, value) in pairs {
-                let value = match value {
-                    Value::String(value) => value.clone(),
-                    Value::Number(value) => value.to_string(),
-                    Value::Bool(value) => value.to_string(),
-                    _ => {
-                        return Err(invalid(format!(
-                            "query argument {input} must contain primitive values"
-                        )));
-                    }
-                };
-                query.append_pair(upstream, &value);
+            for (upstream, value) in &rendered_pairs {
+                query.append_pair(upstream, value);
+            }
+            for (name, value) in retained {
+                query.append_pair(&name, &value);
+            }
+        } else if !rendered_pairs.is_empty() {
+            let mut query = url.query_pairs_mut();
+            for (upstream, value) in rendered_pairs {
+                query.append_pair(&upstream, &value);
             }
         }
         let body = match &self.body {
@@ -1112,7 +1381,7 @@ mod tests {
             request_body: None,
             status_code: 200,
             response_headers: HashMap::from([
-                ("content-type".into(), "application/json".into()),
+                ("content-type".into(), "text/html; charset=utf-8".into()),
                 ("x-reify-form-controls".into(), form_controls.into()),
             ]),
             response_body: Some(json!({"items":[]})),
@@ -1213,5 +1482,55 @@ mod tests {
                 .get("enum")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn hidden_form_hints_require_safe_values_and_one_matching_submitted_pair() {
+        let hidden_controls = r#"[
+            {"name":"query","kind":"string","required":false},
+            {"name":"searchtype","kind":"hidden","required":false,"values":["all"]}
+        ]"#;
+        let mut valid = captured_frame(hidden_controls);
+        valid.url = Url::parse("https://example.test/search?query=initial&searchtype=all").unwrap();
+        valid.response_body = None;
+        assert!(frame_form_hints(&valid).is_some());
+
+        for (url, marker, mime) in [
+            (
+                "https://example.test/search?query=initial",
+                hidden_controls,
+                "text/html",
+            ),
+            (
+                "https://example.test/search?query=initial&searchtype=all&searchtype=all",
+                hidden_controls,
+                "text/html",
+            ),
+            (
+                "https://example.test/search?query=initial&searchtype=Bearer+secret",
+                r#"[{"name":"query","kind":"string","required":false},{"name":"searchtype","kind":"hidden","required":false,"values":["Bearer secret"]}]"#,
+                "text/html",
+            ),
+            (
+                "https://example.test/search?query=initial&searchtype=all",
+                hidden_controls,
+                "application/json",
+            ),
+        ] {
+            let mut forged = captured_frame(marker);
+            forged.url = Url::parse(url).unwrap();
+            if mime == "text/html" {
+                forged.response_body = None;
+            }
+            forged
+                .response_headers
+                .insert("content-type".into(), mime.into());
+            assert!(frame_form_hints(&forged).is_none(), "{url} {mime}");
+        }
+
+        let mut mislabeled_json = captured_frame(hidden_controls);
+        mislabeled_json.url =
+            Url::parse("https://example.test/search?query=initial&searchtype=all").unwrap();
+        assert!(frame_form_hints(&mislabeled_json).is_none());
     }
 }
