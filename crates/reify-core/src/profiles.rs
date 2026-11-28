@@ -64,6 +64,8 @@ pub struct PrewarmedProfile {
 }
 
 mod catalog;
+/// Bounded persistence of verified, credential-free local execution plans.
+pub mod local;
 /// Signed, bounded community profile verification without network or disk I/O.
 pub mod registry;
 pub use catalog::PROFILES;
