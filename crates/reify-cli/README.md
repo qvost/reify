@@ -137,6 +137,7 @@ for host authentication or a persistent credential store.
 
 ```sh
 reify serve
+reify serve --warm-browser
 reify serve --host 127.0.0.1 --port 8081
 reify --color never probe https://example.com > capture.json
 reify call https://example.com search_flights '{"q":"KTM"}'
@@ -145,8 +146,11 @@ reify call https://example.com search_flights '{"q":"KTM"}' --goal 'search fligh
 ```
 
 `serve` binds the requested hostname/IP and port, prints the actual endpoint
-(including ephemeral port 0), and exposes the root meta-tool. `probe` runs the
-real headless capture and writes one pretty JSON document containing frames,
+(including ephemeral port 0), and exposes the root meta-tool. `--warm-browser`
+keeps one Chromium process available between probes, recycling it after 100
+browser-backed probes or 60 seconds idle. Each probe still receives a fresh
+incognito context. The pool runs browser-backed probes one at a time. `probe`
+runs the real headless capture and writes one pretty JSON document containing frames,
 final URL, title, and duration. The standalone `AuthContext` is omitted; raw frame
 headers and bodies remain visible for diagnostics and may contain credentials.
 No server starts for `probe`.

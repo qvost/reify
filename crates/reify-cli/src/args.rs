@@ -215,6 +215,9 @@ pub enum Command {
         /// Bind port (0 selects an ephemeral port).
         #[arg(long, default_value_t = 8080)]
         port: u16,
+        /// Keep one bounded headless Chromium process warm between serialized probes.
+        #[arg(long)]
+        warm_browser: bool,
     },
     /// Print captured API traffic and synthesized tool schemas as JSON.
     Probe {

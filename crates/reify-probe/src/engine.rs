@@ -4,7 +4,7 @@ use crate::{
     auth::{AuthExtractor, browser_cookies},
     cdp::{CdpClient, CdpEvent},
     failure, filter, metadata,
-    process::ChromiumProcess,
+    process::{BrowserLease, BrowserPool, ChromiumProcess},
     ssr::SsrProbe,
 };
 use chrono::Utc;
@@ -16,6 +16,7 @@ use reify_core::{
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
+    num::NonZeroUsize,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -58,10 +59,12 @@ impl ProbeOutput {
     }
 }
 /// Cloneable configuration with a cookie-free HTTP pool. Browser fallback owns
-/// separate process/profile resources for each call.
+/// separate process/profile resources by default, or can share a bounded process
+/// while each probe uses a fresh browser context.
 #[derive(Default, Clone)]
 pub struct ProbeEngine {
     binary: Option<PathBuf>,
+    pool: Option<BrowserPool>,
     ssr: SsrProbe,
     initial_auth: Option<AuthContext>,
     tenant: reify_core::tenant::TenantContext,
@@ -75,10 +78,23 @@ impl ProbeEngine {
     pub fn with_chromium(binary: impl Into<PathBuf>) -> Self {
         Self {
             binary: Some(binary.into()),
+            pool: None,
             ssr: SsrProbe::default(),
             initial_auth: None,
             tenant: Default::default(),
         }
+    }
+    /// Reuse one serialized Chromium process, recycling it after the given
+    /// number of probes or the idle timeout. Every probe still gets a new
+    /// incognito browser context. A zero idle timeout disables reuse between
+    /// probes.
+    pub fn with_pool(mut self, max_probes_per_browser: NonZeroUsize, idle_ttl: Duration) -> Self {
+        self.pool = Some(BrowserPool::new(
+            self.binary.clone(),
+            max_probes_per_browser,
+            idle_ttl,
+        ));
+        self
     }
     /// Bind companion lookup to this execution identity. Each navigation still
     /// owns a fresh browser profile; inherited seed credentials are discarded.
@@ -160,26 +176,112 @@ impl ProbeEngine {
     }
     async fn run(&self, target: &Target) -> Result<ProbeOutput, ReifyError> {
         let started = Instant::now();
-        let process = match &self.binary {
-            Some(binary) => ChromiumProcess::launch(binary).await?,
-            None => ChromiumProcess::discover_and_launch().await?,
+        let mut lease = match &self.pool {
+            Some(pool) => Some(pool.acquire().await?),
+            None => None,
         };
-        let mut cdp = CdpClient::discover_for_probe(
-            process
-                .endpoint()
+        let process = if lease.is_none() {
+            Some(match &self.binary {
+                Some(binary) => ChromiumProcess::launch(binary).await?,
+                None => ChromiumProcess::discover_and_launch().await?,
+            })
+        } else {
+            None
+        };
+        let port = lease
+            .as_ref()
+            .map(BrowserLease::endpoint)
+            .transpose()?
+            .or_else(|| process.as_ref().map(ChromiumProcess::endpoint))
+            .and_then(url::Url::port)
+            .ok_or_else(|| failure("DevTools", "missing port"))?;
+        let mut connected = CdpClient::discover_for_probe(port).await;
+        if connected.is_err()
+            && let Some(failed_lease) = lease.take()
+        {
+            let mut failed_lease = failed_lease;
+            failed_lease.invalidate();
+            drop(failed_lease);
+            let pool = self
+                .pool
+                .as_ref()
+                .ok_or_else(|| failure("browser pool", "missing pool during recovery"))?;
+            let replacement = pool.acquire().await?;
+            let replacement_port = replacement
+                .endpoint()?
                 .port()
-                .ok_or_else(|| failure("DevTools", "missing port"))?,
-        )
-        .await?;
+                .ok_or_else(|| failure("DevTools", "missing port"))?;
+            connected = CdpClient::discover_for_probe(replacement_port).await;
+            lease = Some(replacement);
+        }
+        if connected.is_err()
+            && let Some(lease) = &mut lease
+        {
+            lease.invalidate();
+        }
+        let mut cdp = connected?;
         let mut events = cdp
             .take_events()
             .ok_or_else(|| failure("CDP events", "already consumed"))?;
+        if let Some(lease) = &mut lease {
+            lease.context_opening();
+        }
+        let context = cdp
+            .command("Target.createBrowserContext", json!({}), None)
+            .await?;
+        let context_id = context["browserContextId"]
+            .as_str()
+            .ok_or_else(|| failure("create browser context", "missing browserContextId"))?
+            .to_owned();
+        let result = self
+            .run_in_context(target, &cdp, &mut events, &context_id)
+            .await;
+        let disposed = cdp
+            .command(
+                "Target.disposeBrowserContext",
+                json!({"browserContextId":context_id}),
+                None,
+            )
+            .await;
+        match disposed {
+            Ok(_) => {
+                if let Some(lease) = &mut lease {
+                    lease.context_disposed();
+                }
+            }
+            Err(error) => {
+                if let Some(lease) = &mut lease {
+                    lease.invalidate();
+                }
+                if result.is_ok() {
+                    return Err(error);
+                }
+            }
+        }
+        result.map(|mut output| {
+            output.duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+            output
+        })
+    }
+
+    async fn run_in_context(
+        &self,
+        target: &Target,
+        cdp: &CdpClient,
+        events: &mut tokio::sync::mpsc::Receiver<CdpEvent>,
+        context_id: &str,
+    ) -> Result<ProbeOutput, ReifyError> {
         let created = cdp
-            .command("Target.createTarget", json!({"url":"about:blank"}), None)
+            .command(
+                "Target.createTarget",
+                json!({"url":"about:blank","browserContextId":context_id}),
+                None,
+            )
             .await?;
         let target_id = created["targetId"]
             .as_str()
-            .ok_or_else(|| failure("create page", "missing targetId"))?;
+            .ok_or_else(|| failure("create page", "missing targetId"))?
+            .to_owned();
         let attached = cdp
             .command(
                 "Target.attachToTarget",
@@ -189,11 +291,12 @@ impl ProbeEngine {
             .await?;
         let session = attached["sessionId"]
             .as_str()
-            .ok_or_else(|| failure("attach page", "missing sessionId"))?;
+            .ok_or_else(|| failure("attach page", "missing sessionId"))?
+            .to_owned();
         tokio::try_join!(
-            cdp.command("Page.enable",json!({}),Some(session)),
-            cdp.command("Runtime.enable",json!({}),Some(session)),
-            cdp.command("Network.enable",json!({"maxPostDataSize":MAX_BODY,"maxResourceBufferSize":MAX_BODY,"maxTotalBufferSize":16*MAX_BODY}),Some(session))
+            cdp.command("Page.enable",json!({}),Some(&session)),
+            cdp.command("Runtime.enable",json!({}),Some(&session)),
+            cdp.command("Network.enable",json!({"maxPostDataSize":MAX_BODY,"maxResourceBufferSize":MAX_BODY,"maxTotalBufferSize":16*MAX_BODY}),Some(&session))
         )?;
         if let Some(auth) = &self.initial_auth {
             let headers = auth.to_headers()?;
@@ -218,7 +321,7 @@ impl ProbeEngine {
                 cdp.command(
                     "Network.setCookies",
                     json!({"cookies":cookies}),
-                    Some(session),
+                    Some(&session),
                 )
                 .await?;
             }
@@ -229,7 +332,7 @@ impl ProbeEngine {
                 cdp.command(
                     "Network.setUserAgentOverride",
                     json!({"userAgent":agent}),
-                    Some(session),
+                    Some(&session),
                 )
                 .await?;
             }
@@ -238,7 +341,7 @@ impl ProbeEngine {
             .command(
                 "Page.navigate",
                 json!({"url":target.url.as_str()}),
-                Some(session),
+                Some(&session),
             )
             .await?;
         if navigation.get("errorText").is_some() {
@@ -249,10 +352,10 @@ impl ProbeEngine {
         }
         let mut capture = Capture::default();
         capture
-            .observe(&cdp, session, &target.url, &mut events, None)
+            .observe(cdp, &session, &target.url, events, None)
             .await?;
         if crate::mutation::requested(target.goal.as_deref()) {
-            for frame in crate::mutation::inspect(&cdp, session, &target.url).await? {
+            for frame in crate::mutation::inspect(cdp, &session, &target.url).await? {
                 if capture.next >= MAX_FRAMES as u64 {
                     break;
                 }
@@ -267,7 +370,7 @@ impl ProbeEngine {
                 .as_deref()
                 .is_some_and(|goal| !capture.matches_goal(goal));
         if needs_action
-            && let Some(action) = action::excite(&cdp, session, target.goal.as_deref()).await?
+            && let Some(action) = action::excite(cdp, &session, target.goal.as_deref()).await?
         {
             capture.discovery_scope = action.destination;
             capture.discovery_form = action.form.filter(|form| {
@@ -276,10 +379,10 @@ impl ProbeEngine {
             let previous = capture.completed.len();
             capture
                 .observe(
-                    &cdp,
-                    session,
+                    cdp,
+                    &session,
                     &target.url,
-                    &mut events,
+                    events,
                     Some(tokio::time::Instant::now() + Duration::from_millis(750)),
                 )
                 .await?;
@@ -287,7 +390,7 @@ impl ProbeEngine {
                 tracing::debug!("search excitation produced no additional API frames");
             }
         }
-        let page = cdp.command("Runtime.evaluate", json!({"expression":"({url:location.href,title:document.title,links:Array.from(document.querySelectorAll('a[href]')).slice(0,512).map(a=>a.href)})","returnByValue":true}), Some(session)).await?;
+        let page = cdp.command("Runtime.evaluate", json!({"expression":"({url:location.href,title:document.title,links:Array.from(document.querySelectorAll('a[href]')).slice(0,512).map(a=>a.href)})","returnByValue":true}), Some(&session)).await?;
         if page.get("exceptionDetails").is_some() {
             return Err(failure("page inspection", "script evaluation failed"));
         }
@@ -323,7 +426,7 @@ impl ProbeEngine {
             .command(
                 "Network.getCookies",
                 json!({"urls":cookie_urls}),
-                Some(session),
+                Some(&session),
             )
             .await?;
         let cookies = browser_cookies(&mut cookies)?;
@@ -336,7 +439,7 @@ impl ProbeEngine {
             auth: capture.auth.finish(),
             final_url,
             page_title,
-            duration_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            duration_ms: 0,
         })
     }
 }

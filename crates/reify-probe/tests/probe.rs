@@ -377,3 +377,95 @@ async fn loopback_http_discovers_websocket() {
     };
     server.await.unwrap();
 }
+
+#[derive(Clone, Default)]
+struct CookieIsolationState {
+    requests: std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+}
+
+async fn cookie_probe_page(
+    axum::extract::State(state): axum::extract::State<CookieIsolationState>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::http::header::{COOKIE, SET_COOKIE};
+    use axum::response::IntoResponse;
+
+    state.requests.lock().unwrap().push(
+        headers
+            .get(COOKIE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned),
+    );
+    let mut response = axum::response::Html(
+        "<!doctype html><html><head><title>Probe</title></head><body>ready</body></html>",
+    )
+    .into_response();
+    response.headers_mut().insert(
+        SET_COOKIE,
+        axum::http::HeaderValue::from_static("probe_marker=first; Path=/; HttpOnly; SameSite=Lax"),
+    );
+    response
+}
+
+#[tokio::test]
+async fn warm_pool_isolates_cookies_and_reports_cold_and_reused_probe_latency() {
+    use std::num::NonZeroUsize;
+
+    let binary = match process::discover() {
+        Ok(binary) => binary,
+        Err(error) => {
+            eprintln!("skipping warm-browser integration test without Chromium: {error}");
+            return;
+        }
+    };
+    let Some(listener) = environment::loopback_listener().await else {
+        return;
+    };
+    let address = listener.local_addr().unwrap();
+    let state = CookieIsolationState::default();
+    let router = axum::Router::new()
+        .route("/probe", axum::routing::get(cookie_probe_page))
+        .with_state(state.clone());
+    let (shutdown, stop) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(async {
+                let _ = stop.await;
+            })
+            .await
+            .unwrap();
+    });
+    let target =
+        reify_core::domain::Target::new(&format!("http://{address}/probe"), Some("search".into()))
+            .unwrap();
+    let timeout = Duration::from_secs(15);
+    let cold = reify_probe::ProbeEngine::with_chromium(binary.clone())
+        .probe(&target, timeout)
+        .await
+        .unwrap();
+    let pooled = reify_probe::ProbeEngine::with_chromium(binary)
+        .with_pool(NonZeroUsize::new(100).unwrap(), Duration::from_secs(60));
+    let first_pooled = pooled.probe(&target, timeout).await.unwrap();
+    let reused = pooled.probe(&target, timeout).await.unwrap();
+    eprintln!(
+        "browser probe latency ms: cold process={}, pooled first={}, pooled reused={}",
+        cold.duration_ms, first_pooled.duration_ms, reused.duration_ms
+    );
+
+    {
+        let requests = state.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(
+            requests[2]
+                .as_deref()
+                .is_none_or(|cookie| !cookie.contains("probe_marker=first"))
+        );
+    }
+    drop(pooled);
+    tokio::task::spawn_blocking(|| process::wait_for_cleanup(Duration::from_secs(3)))
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = shutdown.send(());
+    server.await.unwrap();
+}

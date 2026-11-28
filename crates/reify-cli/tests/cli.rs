@@ -60,7 +60,15 @@ fn test_cli_argument_parsing() {
     assert_eq!(parsed.url.unwrap().as_str(), "https://example.com/");
     assert_eq!(parsed.goal, vec!["search", "flights"]);
     let parsed = Cli::parse_checked_from(["reify", "serve"]).unwrap();
-    assert!(matches!(parsed.command,Some(Command::Serve{host,port:8080}) if host=="127.0.0.1"));
+    assert!(matches!(parsed.command,Some(Command::Serve{host,port:8080,..}) if host=="127.0.0.1"));
+    let parsed = Cli::parse_checked_from(["reify", "serve", "--warm-browser"]).unwrap();
+    assert!(matches!(
+        parsed.command,
+        Some(Command::Serve {
+            warm_browser: true,
+            ..
+        })
+    ));
     let parsed = Cli::parse_checked_from([
         "reify",
         "serve",

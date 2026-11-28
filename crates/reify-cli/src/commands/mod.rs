@@ -236,9 +236,24 @@ impl AppBuilder for CliBuilder {
 }
 /// Build a production probe respecting the explicit executable override.
 pub fn configured_probe(cli: &Cli) -> ProbeEngine {
-    cli.chromium
+    let probe = cli
+        .chromium
         .as_ref()
-        .map_or_else(ProbeEngine::new, ProbeEngine::with_chromium)
+        .map_or_else(ProbeEngine::new, ProbeEngine::with_chromium);
+    if matches!(
+        &cli.command,
+        Some(Command::Serve {
+            warm_browser: true,
+            ..
+        })
+    ) {
+        probe.with_pool(
+            std::num::NonZeroUsize::new(100).unwrap_or(std::num::NonZeroUsize::MIN),
+            Duration::from_secs(60),
+        )
+    } else {
+        probe
+    }
 }
 /// Wait until a shared shutdown signal is set or its sender exits.
 pub async fn wait_for_shutdown(mut stop: shutdown_watch::Receiver<bool>) {
@@ -388,7 +403,7 @@ where
             ui::write_serializable(&outcome)
         }
         Some(Command::Profiles) => ui::write_stdout(&profile_listing(&community_profiles)),
-        Some(Command::Serve { host, port }) => {
+        Some(Command::Serve { host, port, .. }) => {
             let listener = TcpListener::bind((host.as_str(), port))
                 .await
                 .map_err(|e| failure(format!("cannot listen on {host}:{port}: {e}")))?;

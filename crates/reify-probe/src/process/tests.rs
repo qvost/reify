@@ -103,3 +103,139 @@ fn runtime_shutdown_does_not_hide_a_reserved_detached_launch() {
     release.send(()).unwrap();
     owners.wait(Duration::from_secs(5)).unwrap();
 }
+
+#[cfg(unix)]
+mod pool_tests {
+    use super::*;
+    use std::{num::NonZeroUsize, os::unix::fs::PermissionsExt};
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("reify-pool-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn browser(&self) -> PathBuf {
+            let binary = self.0.join("chromium");
+            std::fs::write(
+                &binary,
+                "#!/bin/sh\necho 'DevTools listening on ws://127.0.0.1:12345/devtools/browser/test' >&2\ntrap '' TERM\nwhile :; do sleep 1; done\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+            binary
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn pool(binary: PathBuf, max_probes: usize, idle_ttl: Duration) -> BrowserPool {
+        BrowserPool::new(
+            Some(binary),
+            NonZeroUsize::new(max_probes).unwrap(),
+            idle_ttl,
+        )
+    }
+
+    fn process_exists(pid: u32) -> bool {
+        // SAFETY: signal zero only checks whether the owned child PID still exists.
+        (unsafe { libc::kill(pid as i32, 0) == 0 })
+            || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+
+    async fn wait_until_reaped(pid: u32) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while process_exists(pid) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn reuses_then_recycles_at_the_probe_limit_and_reaps_on_drop() {
+        let temp = Temp::new();
+        let pool = pool(temp.browser(), 2, Duration::from_secs(60));
+        let first = pool.acquire().await.unwrap();
+        let first_pid = first.process_id().unwrap();
+        drop(first);
+        let second = pool.acquire().await.unwrap();
+        assert_eq!(second.process_id(), Some(first_pid));
+        drop(second);
+        let third = pool.acquire().await.unwrap();
+        let third_pid = third.process_id().unwrap();
+        assert_ne!(third_pid, first_pid);
+        drop(third);
+        drop(pool);
+        tokio::task::spawn_blocking(|| wait_for_cleanup(Duration::from_secs(3)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!process_exists(third_pid));
+    }
+
+    #[tokio::test]
+    async fn idle_timeout_and_unfinished_context_both_force_recycling() {
+        let temp = Temp::new();
+        let pool = pool(temp.browser(), 10, Duration::from_millis(30));
+        let first = pool.acquire().await.unwrap();
+        let first_pid = first.process_id().unwrap();
+        drop(first);
+        wait_until_reaped(first_pid).await;
+        let second = pool.acquire().await.unwrap();
+        let second_pid = second.process_id().unwrap();
+        assert_ne!(second_pid, first_pid);
+        let mut second = second;
+        second.context_opening();
+        drop(second);
+        let third = pool.acquire().await.unwrap();
+        assert_ne!(third.process_id(), Some(second_pid));
+        drop(third);
+        drop(pool);
+        tokio::task::spawn_blocking(|| wait_for_cleanup(Duration::from_secs(3)))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_crashed_browser_is_replaced_before_the_next_lease() {
+        let temp = Temp::new();
+        let pool = pool(temp.browser(), 100, Duration::from_secs(60));
+        let first = pool.acquire().await.unwrap();
+        let first_pid = first.process_id().unwrap();
+        drop(first);
+        // SAFETY: the child pid remains owned by the ChromiumProcess until its
+        // process group is signaled and waited by the reaper.
+        assert_eq!(unsafe { libc::kill(first_pid as i32, libc::SIGKILL) }, 0);
+        let replacement = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let lease = pool.acquire().await.unwrap();
+                if lease.process_id() != Some(first_pid) {
+                    break lease;
+                }
+                drop(lease);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let replacement_pid = replacement.process_id().unwrap();
+        drop(replacement);
+        drop(pool);
+        tokio::task::spawn_blocking(|| wait_for_cleanup(Duration::from_secs(3)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!process_exists(first_pid));
+        assert!(!process_exists(replacement_pid));
+    }
+}
