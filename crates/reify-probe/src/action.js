@@ -239,13 +239,16 @@
     }
     if (inputOnly) return { acted: false };
     const button = controls
-        .find(element => ["button", "submit"].includes(element.type) &&
+        .find(element => (["button", "submit"].includes(element.type) || element.matches('[role="button"]')) &&
             discovery.test(metadata(element)) && element.getAttribute("aria-expanded") !== "true" && safe(element) &&
-            (!element.form || !element.getAttribute("formaction")));
+            !(element.matches('[role="button"]') && !element.matches("button, input") &&
+                element.getAttribute("type")?.toLowerCase() === "submit") &&
+            (!formOf(element) || !element.hasAttribute("formaction")));
     if (button) {
-        const destination = button.form ? formProperty(button.form, "action") : null;
+        const form = formOf(button);
+        const destination = form ? formProperty(form, "action") : null;
         setTimeout(() => { if (safe(button)) button.click(); }, 0);
-        return { acted: true, page, reveal: !button.form, destination, form: formShape(button.form) };
+        return { acted: true, page, reveal: !form, destination, form: formShape(form) };
     }
     if (tabs.length) return activate(tabs.slice(0, 3), element => tab(element) && inactive(element));
     if (pages.length) return activate([pages[0]], pagination);
