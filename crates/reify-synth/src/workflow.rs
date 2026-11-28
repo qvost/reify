@@ -178,7 +178,11 @@ pub(crate) fn synthesize_captured(
             continue;
         };
         if !chain.is_empty() {
-            if let Some(dependencies) = dependencies(&chain, &step)? {
+            if !chain
+                .iter()
+                .any(|existing| existing.tool.definition.name == step.tool.definition.name)
+                && let Some(dependencies) = dependencies(&chain, &step)?
+            {
                 edges.push(dependencies);
                 chain.push(step);
                 if chain.len() == WorkflowSpec::MAX_STEPS {

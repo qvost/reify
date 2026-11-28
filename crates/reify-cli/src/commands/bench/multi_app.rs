@@ -71,7 +71,7 @@ impl App {
                 "/api/flights/731/select",
                 "/api/bookings",
             ],
-            Self::DocsV1 => &["/", "/", "/"],
+            Self::DocsV1 => &["/"],
         }
     }
     fn warm_endpoints(self) -> &'static [&'static str] {
@@ -87,7 +87,7 @@ impl App {
                 "/api/flights/731/select",
                 "/api/bookings",
             ],
-            Self::DocsV1 => &["/", "/", "/"],
+            Self::DocsV1 => &["/"],
         }
     }
 }
@@ -526,16 +526,24 @@ fn task_tools(app: App, all_tools: &[Value]) -> Result<Vec<(String, Value)>, Cli
             .collect::<Result<_, CliError>>()?)
         }
         App::TrackerV1 => {
-            if all_tools.len() != 2
-                || all_tools.iter().any(|tool| {
+            let discovered: Vec<_> = all_tools
+                .iter()
+                .filter(|tool| tool["name"].as_str() != Some("reify"))
+                .collect();
+            if discovered.len() != 2
+                || discovered.iter().any(|tool| {
                     tool["name"]
                         .as_str()
                         .is_some_and(|name| name.starts_with("reify_"))
                 })
             {
-                return Err(failure(
-                    "tracker GraphQL discovery contains duplicate tools",
-                ));
+                let names: Vec<_> = all_tools
+                    .iter()
+                    .filter_map(|tool| tool["name"].as_str())
+                    .collect();
+                return Err(failure(format!(
+                    "tracker GraphQL discovery contains duplicate tools: {names:?}"
+                )));
             }
             let query = find_tool(all_tools, |tool| {
                 tool["name"]
