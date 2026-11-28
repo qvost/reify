@@ -28,6 +28,7 @@ pub struct FormConstraints {
 
 /// One safe string input or single-select control from a form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FormControl {
     /// Upstream field name.
     pub name: String,

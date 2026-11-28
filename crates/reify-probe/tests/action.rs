@@ -223,6 +223,95 @@ async fn safe_search_button_is_clicked_once() {
 }
 
 #[tokio::test]
+async fn safe_search_form_enum_excludes_disabled_optgroups() {
+    let Some(fixture) = Fixture::new(
+        r#"<form action="/api/search"><input type="search" name="q">
+        <select name="category"><option value="all">All</option>
+        <option disabled value="hidden">Hidden</option>
+        <optgroup disabled label="Archived"><option value="archived">Archived</option></optgroup>
+        <optgroup label="Current"><option value="current">Current</option></optgroup>
+        </select></form>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("search")).await else {
+        return;
+    };
+    let frame = output
+        .frames
+        .iter()
+        .find(|frame| frame.url.path() == "/api/search")
+        .expect("the GET form must navigate to the search result");
+    let controls: serde_json::Value =
+        serde_json::from_str(&frame.response_headers["x-reify-form-controls"]).unwrap();
+    let category = controls
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|control| control["name"] == "category")
+        .unwrap();
+    assert_eq!(category["values"], json!(["all", "current"]));
+    let target = Target::new(&fixture.url, Some("search".into())).unwrap();
+    let compiled = reify_synth::SynthEngine::new()
+        .synthesize(&target, &output.frames, &output.auth)
+        .unwrap();
+    assert_eq!(
+        compiled.tools[0].definition.input_schema["properties"]["category"]["enum"],
+        json!(["all", "current"])
+    );
+}
+
+#[tokio::test]
+async fn safe_search_form_length_bounds_survive_synthesis() {
+    let Some(fixture) = Fixture::new(
+        r#"<form action="/api/search"><input type="search" name="q" minlength="2" maxlength="80"></form>"#
+            .into(),
+    ).await else { return; };
+    let Some(output) = fixture.probe(Some("search")).await else {
+        return;
+    };
+    let target = Target::new(&fixture.url, Some("search".into())).unwrap();
+    let compiled = reify_synth::SynthEngine::new()
+        .synthesize(&target, &output.frames, &output.auth)
+        .unwrap();
+    let query = &compiled.tools[0].definition.input_schema["properties"]["q"];
+    assert_eq!(query["minLength"], 2);
+    assert_eq!(query["maxLength"], 80);
+}
+
+#[tokio::test]
+async fn safe_search_form_handles_controls_named_after_form_properties() {
+    let Some(fixture) = Fixture::new(
+        r#"<form action="/api/search"><input type="search" name="q" minlength="2">
+        <input name="action" type="hidden" value="lookup">
+        <input name="method" type="hidden" value="preview">
+        <input name="elements" type="hidden" value="summary">
+        <input name="target" type="hidden" value="current"></form>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("search")).await else {
+        return;
+    };
+    let frame = output
+        .frames
+        .iter()
+        .find(|frame| frame.url.path() == "/api/search")
+        .expect("named form controls must not break safe GET discovery");
+    assert!(frame.response_body.is_some());
+    let controls: serde_json::Value =
+        serde_json::from_str(&frame.response_headers["x-reify-form-controls"]).unwrap();
+    assert_eq!(controls[0]["name"], "q");
+    assert_eq!(controls[0]["minLength"], 2);
+}
+
+#[tokio::test]
 async fn unsafe_forms_external_controls_and_unrelated_inputs_are_never_touched() {
     let mut html = String::from("<title>Safety fixture</title>");
     for (index, marker) in [

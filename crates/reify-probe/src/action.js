@@ -19,6 +19,8 @@
         !element.closest("[hidden], [inert], [aria-hidden=true], [aria-disabled=true]") &&
         getComputedStyle(element).visibility !== "hidden" && element.getClientRects().length > 0;
     const formOf = element => element.form || element.closest("form");
+    // Named controls can shadow native form properties such as action/method.
+    const formProperty = (form, name) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name).get.call(form);
     const safeUrl = href => {
         try {
             const url = new URL(href, location.href);
@@ -37,13 +39,13 @@
         if (!form) return !/(?:^|\W)submit(?:$|\W)/i.test(metadata(element));
         if (forbidden.test(metadata(form) + " " + form.textContent) ||
             unsafeText(metadata(form) + " " + form.textContent)) return false;
-        if (Array.from(form.elements).some(control => forbidden.test(metadata(control)) || unsafeText(metadata(control)))) return false;
+        if (Array.from(formProperty(form, "elements")).some(control => forbidden.test(metadata(control)) || unsafeText(metadata(control)))) return false;
         if (element.hasAttribute("formaction") && !safeUrl(element.formAction)) return false;
-        const destination = new URL(form.action, location.href);
+        const destination = new URL(formProperty(form, "action"), location.href);
         return ["http:", "https:"].includes(destination.protocol) &&
             !destination.username && !destination.password && !unsafeText(destination.href) &&
-            form.method.toLowerCase() === "get" &&
-            (!form.target || form.target === "_self");
+            formProperty(form, "method").toLowerCase() === "get" &&
+            (!formProperty(form, "target") || formProperty(form, "target") === "_self");
     };
     const controls = Array.from(document.querySelectorAll(
         'button, a[href], input[type=button], input[type=submit], [role=tab], [role=button], [data-tab], [aria-controls]'
@@ -79,14 +81,14 @@
     const activate = (elements, predicate) => {
         const page = location.origin + location.pathname + location.search;
         const pending = elements.map(element => ({element, form: formOf(element),
-            action: formOf(element)?.action, href: element.getAttribute("href")}));
+            action: formOf(element) ? formProperty(formOf(element), "action") : null, href: element.getAttribute("href")}));
         const next = () => {
             if (location.origin + location.pathname + location.search !== page) return;
             const item = pending.shift();
             if (!item) return;
             const {element, form, action, href} = item;
             if (safe(element) && predicate(element) && formOf(element) === form &&
-                form?.action === action && element.getAttribute("href") === href) element.click();
+                (form ? formProperty(form, "action") : null) === action && element.getAttribute("href") === href) element.click();
             // Dispatch the bounded queue within the caller's 200ms quiet window,
             // including when earlier tabs only reveal local content.
             if (pending.length) setTimeout(next, 50);
@@ -102,7 +104,7 @@
         return activate([pages.find(matches) || pages[0]], pagination);
     const formShape = form => {
         if (!form) return null;
-        const controls = Array.from(form.elements).filter(control =>
+        const controls = Array.from(formProperty(form, "elements")).filter(control =>
             control.name && visible(control) && !forbidden.test(metadata(control))
         ).map(control => {
             if (control.tagName === "INPUT" && ["search", "text"].includes(control.type)) {
@@ -115,7 +117,8 @@
             if (control.tagName === "SELECT" && control.type === "select-one") {
                 if (!publicChoice.test(metadata(control))) return null;
                 const values = Array.from(control.options)
-                    .filter(option => !option.disabled).map(option => option.value);
+                    .filter(option => !option.disabled && !option.closest("optgroup[disabled]"))
+                    .map(option => option.value);
                 if (values.length > 64 || values.some(value =>
                     value.length > 64 || (value !== "" && !/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value)))) return null;
                 return { name: control.name, kind: "enum", required: control.required, values };
@@ -124,7 +127,7 @@
         }).filter(Boolean);
         if (controls.length === 0 || controls.length > 64 ||
             new Set(controls.map(control => control.name)).size !== controls.length) return null;
-        return { destination: form.action, method: form.method.toUpperCase(), controls };
+        return { destination: formProperty(form, "action"), method: formProperty(form, "method").toUpperCase(), controls };
     };
     const inputs = Array.from(document.querySelectorAll("input"));
     const input = inputs.find(element =>
@@ -132,9 +135,9 @@
         safe(element));
     if (input) {
         const form = input.form;
-        const destination = form ? form.action : null;
+        const destination = form ? formProperty(form, "action") : null;
         const stillSafe = () => input.form === form && safe(input) &&
-            (!form || form.action === destination);
+            (!form || formProperty(form, "action") === destination);
         const result = { acted: true, destination, form: formShape(form) };
         input.focus();
         if (!stillSafe()) return result;
@@ -162,7 +165,7 @@
             discovery.test(metadata(element)) && safe(element) &&
             (!element.form || !element.getAttribute("formaction")));
     if (button) {
-        const destination = button.form ? button.form.action : null;
+        const destination = button.form ? formProperty(button.form, "action") : null;
         setTimeout(() => { if (safe(button)) button.click(); }, 0);
         return { acted: true, destination, form: formShape(button.form) };
     }
