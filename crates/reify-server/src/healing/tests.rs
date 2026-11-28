@@ -89,6 +89,34 @@ async fn no_start(receiver: &mut mpsc::UnboundedReceiver<Started>) {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn superseded_recovery_jobs_do_not_start_the_live_builder() {
+    let store = ServerStore::new();
+    let original = app(target(0, 0));
+    let key = original.key();
+    store.insert(key, original.clone()).await.unwrap();
+    let (entered, mut observed) = mpsc::unbounded_channel();
+    let (sender, receiver) = mpsc::channel(64);
+    let recovery = worker(
+        receiver,
+        store.clone(),
+        Arc::new(ControlledBuilder { entered }),
+        AuthorityRegistry::new(Duration::ZERO),
+    );
+    tokio::pin!(recovery);
+    sender.send(drift(key)).await.unwrap();
+    // Dequeue the old observation, but leave its spawned build unpolled.
+    assert!(matches!(
+        futures_util::poll!(recovery.as_mut()),
+        Poll::Pending
+    ));
+    // Prewarmed preparation and uncontended publication finish without yielding.
+    store.insert(key, original).await.unwrap();
+    no_start(&mut observed).await;
+    drop(sender);
+    recovery.await;
+}
+
 #[test]
 fn authority_scope_preserves_canonical_host_port_and_ignores_goal_path_and_scheme() {
     let first = Target::new("http://EXAMPLE.test:80/a", Some("first".into())).unwrap();

@@ -697,6 +697,25 @@ impl ServerStore {
             cache.invalidate(*key);
         }
     }
+    pub(crate) async fn invalidate_local_if_current(
+        &self,
+        key: CacheKey,
+        expected: &Arc<CachedApp>,
+    ) -> bool {
+        let _publication = self.inner.publication.lock().await;
+        if !self
+            .current(&key)
+            .await
+            .is_some_and(|app| Arc::ptr_eq(&app, expected))
+        {
+            return false;
+        }
+        // Check ownership and invalidate under the same ordering as disk
+        // publication, so an obsolete recovery cannot delete a newer plan.
+        self.invalidate_local(&expected.target);
+        true
+    }
+
     /// Replace only the expected installed generation; newer writes win. Obsolete
     /// writes return `Ok(false)`; capacity/worker failure or an expired result
     /// returns `Err` without replacing the incumbent. The result must be fresh
@@ -707,15 +726,9 @@ impl ServerStore {
         expected: &Arc<CachedApp>,
         app: CachedApp,
     ) -> Result<bool, ReifyError> {
-        if !self
-            .current(&key)
-            .await
-            .is_some_and(|app| Arc::ptr_eq(&app, expected))
-        {
+        if !self.invalidate_local_if_current(key, expected).await {
             return Ok(false);
         }
-        // Drift has invalidated this plan even if rebuilding/preparation fails.
-        self.invalidate_local(&expected.target);
         app.ensure_fresh()?;
         let candidate = self.prepare(app).await?;
         self.publish(key, &candidate, Publication::Recovery { expected })
@@ -725,3 +738,58 @@ impl ServerStore {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod recovery_order_tests {
+    use super::*;
+    use futures_util::FutureExt;
+
+    #[tokio::test]
+    async fn recovery_disk_invalidation_obeys_publication_ordering() {
+        let directory =
+            std::env::temp_dir().join(format!("reify-recovery-order-{}", uuid::Uuid::new_v4()));
+        let cache = LocalProfileCache::new(directory.join("profiles"));
+        let store = ServerStore::default().with_local_profile_cache(Some(cache.clone()));
+        let target = Target::new("https://example.test/items", None).unwrap();
+        let tool = serde_json::from_value(serde_json::json!({
+            "is_mutation":false,
+            "definition":{
+                "name":"items", "description":"List items.",
+                "inputSchema":{"type":"object","properties":{},"additionalProperties":false},
+                "metadata":{"tags":["observed","get"]}
+            },
+            "execution":{
+                "upstream_url_template":"https://example.test/items", "http_method":"GET",
+                "query_param_mappings":{}, "body_template":null, "required_auth_keys":[]
+            }
+        }))
+        .unwrap();
+        let app = CachedApp {
+            target: target.clone(),
+            tools: vec![tool],
+            auth: AuthContext::default(),
+            created_at: Instant::now(),
+            ttl: Duration::from_secs(60),
+        };
+        let key = app.key();
+        store.insert(key, app.clone()).await.unwrap();
+        cache.replace(key, &target, &app.tools, app.ttl);
+        assert!(cache.load(&target).is_some());
+        let expected = store.current(&key).await.unwrap();
+        let publication = store.inner.publication.lock().await;
+        // Poll through the generation check while another publisher owns its
+        // commit. Cancellation must leave that publisher's disk snapshot intact.
+        assert!(
+            store
+                .replace_if_current(key, &expected, app)
+                .now_or_never()
+                .is_none()
+        );
+        assert!(
+            cache.load(&target).is_some(),
+            "recovery invalidated disk outside publication ordering"
+        );
+        drop(publication);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}

@@ -192,9 +192,6 @@ impl AppBuilder for BrowserAppBuilder {
         telemetry: Option<ReifyTelemetry>,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         Box::pin(async move {
-            if let Some(cache) = self.local_profile_cache() {
-                cache.invalidate(CacheKey::from_target(&target));
-            }
             let permit = self
                 .slots
                 .clone()
@@ -497,17 +494,8 @@ impl AppBuilder for TenantBuilder {
         &self,
         target: Target,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
-        Box::pin(async move {
-            if self.tenant.namespace() == &TenantId::default()
-                && self.tenant.bearer_token().is_none()
-                && let Some(cache) = self.inner.local_profile_cache()
-            {
-                cache.invalidate(CacheKey::from_target(&target));
-            }
-            self.inner
-                .build_for_tenant(self.tenant.clone(), target, true, None)
-                .await
-        })
+        self.inner
+            .build_for_tenant(self.tenant.clone(), target, true, None)
     }
 }
 fn tenant_healing(

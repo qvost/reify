@@ -215,6 +215,7 @@ async fn worker(
                     // publication too. Actual blocking work retains its own slot
                     // after cancellation; it cannot publish without this future.
                     let _ = tokio::time::timeout(Duration::from_secs(45), async {
+                        if !store.invalidate_local_if_current(key, &previous).await { return; }
                         if let Ok(updated) = builder.build_live(previous.target.clone()).await
                             && updated.valid_for(key) {
                             let _ = store.replace_if_current(key,&previous,updated).await;
