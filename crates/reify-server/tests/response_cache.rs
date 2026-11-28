@@ -387,6 +387,7 @@ async fn mcp_json_and_sse_publish_execution_cache_status() {
                 auth: AuthContext::default(),
                 created_at: Instant::now(),
                 ttl: Duration::from_secs(60),
+                rendered_document: None,
             },
         )
         .await

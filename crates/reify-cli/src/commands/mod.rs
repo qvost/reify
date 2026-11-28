@@ -214,6 +214,7 @@ impl AppBuilder for CliBuilder {
                         auth: captured.auth,
                         created_at: Instant::now(),
                         ttl: Duration::from_secs(300),
+                        rendered_document: captured.rendered_document,
                     },
                     output.synthesis_duration_ms,
                 ))

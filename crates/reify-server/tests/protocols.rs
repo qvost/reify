@@ -101,6 +101,7 @@ async fn mounted(base: &str, tool: CompiledTool) -> (ReifyServer, String, String
         auth: AuthContext::default(),
         created_at: Instant::now(),
         ttl: Duration::from_secs(60),
+        rendered_document: None,
     })));
     let mount = server.mount(target).await.unwrap();
     (server, mount.token, name)

@@ -178,6 +178,7 @@ async fn mounted(base: &str, tool: CompiledTool) -> (ReifyServer, String, String
         auth: auth(),
         created_at: Instant::now(),
         ttl: Duration::from_secs(60),
+        rendered_document: None,
     })));
     let mount = server.mount(target.clone()).await.unwrap();
     assert_eq!(mount.key, CacheKey::from_target(&target));

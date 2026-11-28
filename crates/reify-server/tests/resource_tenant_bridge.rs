@@ -36,6 +36,7 @@ impl AppBuilder for Documents {
                 auth: AuthContext::default(),
                 created_at: std::time::Instant::now(),
                 ttl: Duration::from_secs(60),
+                rendered_document: None,
             })
         })
     }

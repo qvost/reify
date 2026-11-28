@@ -23,6 +23,7 @@ fn diagnostic_report_includes_synthesized_query_schema_without_credential_bundle
         auth,
         final_url: target.url.clone(),
         page_title: Some("Fixture".into()),
+        rendered_document: None,
         duration_ms: 1,
     };
     let compiled = reify_synth::SynthEngine::new()

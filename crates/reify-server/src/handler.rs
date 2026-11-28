@@ -718,7 +718,14 @@ pub(crate) async fn handle(
                     );
                 }
                 let mut upstream = match proxy
-                    .execute_prepared(tool, renderer, &arguments, &cached.auth, auth_headers)
+                    .execute_prepared_with_fallback(
+                        tool,
+                        renderer,
+                        &arguments,
+                        &cached.auth,
+                        auth_headers,
+                        cached.rendered_document.as_ref(),
+                    )
                     .await
                 {
                     Ok(result) => result,

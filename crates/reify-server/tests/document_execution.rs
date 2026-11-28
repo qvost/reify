@@ -327,3 +327,158 @@ fn mcp_read(mount: &str) -> Request<Body> {
         ))
         .unwrap()
 }
+
+#[tokio::test]
+async fn csr_empty_shell_uses_rendered_fallback_while_ssr_and_subpaths_do_not() {
+    let Some(listener) = environment::loopback_listener().await else {
+        return;
+    };
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new()
+                .route(
+                    "/",
+                    get(|| async {
+                        Html(
+                            "<!doctype html><body><noscript>Enable JavaScript</noscript><div id=\"root\"></div></body>",
+                        )
+                    }),
+                )
+                .route(
+                    "/ssr",
+                    get(|| async {
+                        Html(format!(
+                            "<!doctype html><body><main><h1>Live SSR Content</h1><p>{}</p><a href=\"/next\">Next</a></main></body>",
+                            "Substantive live prose returned directly by upstream HTTP. ".repeat(3)
+                        ))
+                    }),
+                )
+                .route(
+                    "/empty-subpage",
+                    get(|| async { Html("<!doctype html><body><div id=\"root\"></div></body>") }),
+                ),
+        )
+        .await
+        .unwrap();
+    });
+
+    let server = ReifyServer::new(
+        reify_probe::ProbeEngine::with_chromium("/missing/reify-test-chromium").into(),
+        reify_synth::SynthEngine::new().into(),
+    );
+    let root_url = url::Url::parse(&format!("{base}/")).unwrap();
+    let ssr_url = url::Url::parse(&format!("{base}/ssr")).unwrap();
+    let empty_sub_url = url::Url::parse(&format!("{base}/empty-subpage")).unwrap();
+    let target = Target::new(root_url.as_str(), None).unwrap();
+    let tools = reify_synth::SynthEngine::new()
+        .synthesize_with_documents(
+            &target,
+            &[],
+            &Default::default(),
+            &root_url,
+            &[ssr_url.clone(), empty_sub_url.clone()],
+        )
+        .unwrap()
+        .tools;
+    let rendered_root = reify_probe::RenderedDocument {
+        url: root_url.clone(),
+        html: Arc::from(
+            "<main><h1>CSR Rendered App</h1><p>Hydrated story headline</p><a href=\"/story/1\">Story 1</a><a href=\"mailto:ops@example.org\">Email</a></main>",
+        ),
+    };
+    let app = reify_server::store::CachedApp {
+        target: target.clone(),
+        tools: tools.clone(),
+        auth: Default::default(),
+        created_at: std::time::Instant::now(),
+        ttl: std::time::Duration::from_secs(60),
+        rendered_document: Some(rendered_root),
+    };
+    let key = reify_core::cache::CacheKey::from_document(&target);
+    server.store().insert(key, app).await.unwrap();
+    let mount = server.mount(target).await.unwrap();
+    assert!(mount.cache_hit);
+
+    let call_mcp = |name: &str| {
+        let server = &server;
+        let token = mount.token.clone();
+        let name = name.to_owned();
+        async move {
+            let response = server
+                .router()
+                .oneshot(
+                    Request::post("/mcp")
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "application/json")
+                        .header("MCP-Protocol-Version", PROTOCOL_VERSION)
+                        .header("Mcp-Method", "tools/call")
+                        .header("Mcp-Name", &name)
+                        .body(Body::from(
+                            serde_json::to_string(&json!({
+                                "jsonrpc": "2.0",
+                                "id": 1,
+                                "method": "tools/call",
+                                "params": {
+                                    "name": name,
+                                    "arguments": {},
+                                    "_meta": {
+                                        "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+                                        "io.modelcontextprotocol/clientCapabilities": {},
+                                        "reify/mount": token
+                                    }
+                                }
+                            }))
+                            .unwrap(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            body["result"].clone()
+        }
+    };
+
+    // 1. Empty CSR root uses rendered fallback for read_document / list_links.
+    let read_root = call_mcp("read_document").await;
+    assert_eq!(read_root["isError"], false);
+    let read_text = read_root["content"][0]["text"].as_str().unwrap();
+    assert!(read_text.contains("CSR Rendered App"));
+    assert!(read_text.contains("Hydrated story headline"));
+
+    let links_root = call_mcp("list_links").await;
+    let links_json: serde_json::Value =
+        serde_json::from_str(links_root["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(links_json["links"][0]["href"], format!("{base}/story/1"));
+
+    // 2. Discovered /ssr subpage serves live HTTP prose instead of landing fallback.
+    let ssr_tool_name = tools
+        .iter()
+        .find(|t| t.execution.upstream_url_template == ssr_url.as_str())
+        .unwrap()
+        .definition
+        .name
+        .clone();
+    let ssr_res = call_mcp(&ssr_tool_name).await;
+    let ssr_text = ssr_res["content"][0]["text"].as_str().unwrap();
+    assert!(ssr_text.contains("Live SSR Content"));
+    assert!(!ssr_text.contains("CSR Rendered App"));
+
+    // 3. Empty /empty-subpage MUST NOT inherit landing page's rendered_document.
+    let sub_tool_name = tools
+        .iter()
+        .find(|t| t.execution.upstream_url_template == empty_sub_url.as_str())
+        .unwrap()
+        .definition
+        .name
+        .clone();
+    let sub_res = call_mcp(&sub_tool_name).await;
+    let sub_text = sub_res["content"][0]["text"].as_str().unwrap();
+    assert!(!sub_text.contains("CSR Rendered App"));
+
+    upstream.abort();
+}

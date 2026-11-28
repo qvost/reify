@@ -864,3 +864,37 @@ async fn mutation_goals_inspect_contact_forms_without_submitting_or_leaking_valu
             .any(|tag| tag == "speculative_form")
     );
 }
+
+#[tokio::test]
+async fn csr_rendered_document_strips_scripts_and_input_values() {
+    let Some(fixture) = Fixture::new(
+        r#"
+        <div id="root"></div>
+        <script>
+            document.getElementById('root').innerHTML =
+                '<main><h1>Client App</h1><p>Rendered story body</p>' +
+                '<a href="/story/42">Read Story</a>' +
+                '<input type="password" value="secret-password"></main>';
+            window.__SECRET_SCRIPT_MARKER = 'do-not-leak-inline-script';
+        </script>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(None).await else {
+        return;
+    };
+    let rendered = output
+        .rendered_document
+        .as_ref()
+        .expect("browser probe must retain sanitized rendered DOM");
+    assert_eq!(rendered.url.path(), "/");
+    assert!(rendered.html.contains("Client App"));
+    assert!(rendered.html.contains("Rendered story body"));
+    assert!(rendered.html.contains("/story/42"));
+    assert!(!rendered.html.contains("<script"));
+    assert!(!rendered.html.contains("do-not-leak-inline-script"));
+    assert!(!rendered.html.contains("secret-password"));
+}

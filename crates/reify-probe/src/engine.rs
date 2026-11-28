@@ -18,6 +18,7 @@ use std::{
     collections::HashMap,
     num::NonZeroUsize,
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use url::Url;
@@ -25,6 +26,7 @@ use uuid::Uuid;
 
 const MAX_FRAMES: usize = 512;
 const MAX_BODY: usize = 1024 * 1024;
+const MAX_RENDERED_HTML: usize = 512 * 1024;
 const NETWORK_QUIET_WINDOW: Duration = Duration::from_millis(200);
 type PendingBody = ((u64, String), CapturedFrame);
 
@@ -32,6 +34,14 @@ type PendingBody = ((u64, String), CapturedFrame);
 mod metadata_tests;
 #[cfg(test)]
 mod tenant_tests;
+/// Bounded DOM snapshot captured after browser execution for CSR fallback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenderedDocument {
+    /// Final page URL associated with the rendered DOM snapshot.
+    pub url: Url,
+    /// Sanitized outer HTML bounded to `MAX_RENDERED_HTML` UTF-8 bytes.
+    pub html: Arc<str>,
+}
 /// Result of one isolated navigation and network observation window.
 pub struct ProbeOutput {
     /// Candidate high-value internal links from the landing document.
@@ -46,6 +56,8 @@ pub struct ProbeOutput {
     pub final_url: Url,
     /// Document title if nonempty.
     pub page_title: Option<String>,
+    /// Post-render DOM HTML snapshot from Chromium for CSR document fallback.
+    pub rendered_document: Option<RenderedDocument>,
     /// Elapsed wall time, including startup and extraction.
     pub duration_ms: u64,
 }
@@ -391,7 +403,7 @@ impl ProbeEngine {
                 tracing::debug!("search excitation produced no additional API frames");
             }
         }
-        let page = cdp.command("Runtime.evaluate", json!({"expression":"({url:location.href,title:document.title,links:Array.from(document.querySelectorAll('a[href]')).slice(0,512).map(a=>a.href)})","returnByValue":true}), Some(&session)).await?;
+        let page = cdp.command("Runtime.evaluate", json!({"expression":"(()=>{const root=document.documentElement;let html='';if(root){const clone=root.cloneNode(true);clone.querySelectorAll('script,style,template,svg').forEach(n=>n.remove());clone.querySelectorAll('input').forEach(n=>n.removeAttribute('value'));html=clone.outerHTML.slice(0,524288);}return {url:location.href,title:document.title,links:Array.from(document.querySelectorAll('a[href]')).slice(0,512).map(a=>a.href),html};})()","returnByValue":true}), Some(&session)).await?;
         if page.get("exceptionDetails").is_some() {
             return Err(failure("page inspection", "script evaluation failed"));
         }
@@ -412,6 +424,7 @@ impl ProbeEngine {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let rendered_document = bounded_rendered_document(&final_url, value["html"].as_str());
         let mut cookie_urls = vec![target.url.as_str().to_owned()];
         cookie_urls.extend(capture.completed.iter().filter_map(|(_, frame)| {
             let mut url = frame.url.clone();
@@ -440,9 +453,22 @@ impl ProbeEngine {
             auth: capture.auth.finish(),
             final_url,
             page_title,
+            rendered_document,
             duration_ms: 0,
         })
     }
+}
+fn bounded_rendered_document(url: &Url, html: Option<&str>) -> Option<RenderedDocument> {
+    let html = html.filter(|s| !s.trim().is_empty())?;
+    let truncated = if html.len() > MAX_RENDERED_HTML {
+        &html[..html.floor_char_boundary(MAX_RENDERED_HTML)]
+    } else {
+        html
+    };
+    (!truncated.trim().is_empty()).then(|| RenderedDocument {
+        url: url.clone(),
+        html: Arc::from(truncated),
+    })
 }
 #[cfg(test)]
 fn decode_body(response: &Value) -> Option<Value> {
@@ -1128,6 +1154,7 @@ mod ssr_tests {
             auth: AuthContext::default(),
             final_url: target.url.clone(),
             page_title: Some("Items".into()),
+            rendered_document: None,
             duration_ms: u64::MAX,
         }));
         let output = engine
@@ -1501,5 +1528,20 @@ mod settle_tests {
             capture.completed[0].1.response_body,
             Some(json!({"items":[{"id":1}]}))
         );
+    }
+
+    #[test]
+    fn bounded_rendered_document_trims_empty_and_truncates_utf8_boundaries() {
+        let url = Url::parse("https://example.com/app").unwrap();
+        assert!(bounded_rendered_document(&url, None).is_none());
+        assert!(bounded_rendered_document(&url, Some("   \n\t ")).is_none());
+
+        let mut oversized = "a".repeat(MAX_RENDERED_HTML - 1);
+        oversized.push('é'); // 2 UTF-8 bytes straddling MAX_RENDERED_HTML
+        oversized.push_str("<p>tail</p>");
+        let rendered = bounded_rendered_document(&url, Some(&oversized)).unwrap();
+        assert_eq!(rendered.url, url);
+        assert!(rendered.html.len() <= MAX_RENDERED_HTML);
+        assert_eq!(rendered.html.len(), MAX_RENDERED_HTML - 1);
     }
 }

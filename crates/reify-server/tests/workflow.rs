@@ -147,6 +147,7 @@ fn app(base: &str, auth: AuthContext) -> CachedApp {
         auth,
         created_at: Instant::now(),
         ttl: Duration::from_secs(60),
+        rendered_document: None,
     }
 }
 async fn rpc(

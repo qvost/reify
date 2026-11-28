@@ -264,6 +264,7 @@ async fn check_protocol_observation(accept: &str) {
         auth,
         created_at: std::time::Instant::now(),
         ttl: Duration::from_secs(60),
+        rendered_document: None,
     };
     let key = app.key();
     let store = ServerStore::new();

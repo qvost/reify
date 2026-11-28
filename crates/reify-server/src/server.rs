@@ -238,6 +238,7 @@ impl AppBuilder for BrowserAppBuilder {
                     auth: output.auth,
                     created_at: Instant::now(),
                     ttl: Duration::from_secs(300),
+                    rendered_document: output.rendered_document,
                 })
             })
             .await
@@ -259,6 +260,7 @@ pub fn prewarmed_app(target: Target) -> Result<Option<(&'static str, CachedApp)>
             auth: Default::default(),
             created_at: Instant::now(),
             ttl: Duration::from_secs(300),
+            rendered_document: None,
         },
     )))
 }
@@ -282,6 +284,7 @@ pub fn community_app(target: Target, catalog: &ProfileCatalog) -> Option<(&str, 
             auth: Default::default(),
             created_at: started,
             ttl,
+            rendered_document: None,
         },
     ))
 }

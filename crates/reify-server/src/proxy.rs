@@ -279,6 +279,18 @@ impl UpstreamProxy {
         auth: &AuthContext,
         headers: &http::HeaderMap,
     ) -> Result<ProxyResponse, ReifyError> {
+        self.execute_prepared_with_fallback(tool, prepared, arguments, auth, headers, None)
+            .await
+    }
+    pub(crate) async fn execute_prepared_with_fallback(
+        &self,
+        tool: &CompiledTool,
+        prepared: &reify_synth::compiler::PreparedTool,
+        arguments: &Value,
+        auth: &AuthContext,
+        headers: &http::HeaderMap,
+        rendered_fallback: Option<&reify_probe::RenderedDocument>,
+    ) -> Result<ProxyResponse, ReifyError> {
         if tool.execution_mode == ToolKind::Workflow {
             return self
                 .execute_workflow(tool, prepared, arguments, auth, headers)
@@ -291,9 +303,11 @@ impl UpstreamProxy {
             auth,
             headers,
             RequestPolicy::Ordinary,
+            rendered_fallback,
         )
         .await
     }
+    #[allow(clippy::too_many_arguments)]
     async fn execute_single_prepared(
         &self,
         tool: &CompiledTool,
@@ -302,6 +316,7 @@ impl UpstreamProxy {
         auth: &AuthContext,
         headers: &http::HeaderMap,
         policy: RequestPolicy,
+        rendered_fallback: Option<&reify_probe::RenderedDocument>,
     ) -> Result<ProxyResponse, ReifyError> {
         if crate::graphql::is_sse(tool) {
             let mut upstream = self
@@ -333,9 +348,18 @@ impl UpstreamProxy {
             }
             return Ok(websocket_result(messages));
         }
-        self.execute_http_prepared(tool, prepared, arguments, auth, headers, policy)
-            .await
+        self.execute_http_prepared(
+            tool,
+            prepared,
+            arguments,
+            auth,
+            headers,
+            policy,
+            rendered_fallback,
+        )
+        .await
     }
+    #[allow(clippy::too_many_arguments)]
     async fn execute_http_prepared(
         &self,
         tool: &CompiledTool,
@@ -344,9 +368,17 @@ impl UpstreamProxy {
         auth: &AuthContext,
         headers: &http::HeaderMap,
         policy: RequestPolicy,
+        rendered_fallback: Option<&reify_probe::RenderedDocument>,
     ) -> Result<ProxyResponse, ReifyError> {
-        let future =
-            self.execute_http_prepared_inner(tool, prepared, arguments, auth, headers, policy);
+        let future = self.execute_http_prepared_inner(
+            tool,
+            prepared,
+            arguments,
+            auth,
+            headers,
+            policy,
+            rendered_fallback,
+        );
         match self
             .telemetry
             .as_ref()
@@ -360,6 +392,7 @@ impl UpstreamProxy {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn execute_http_prepared_inner(
         &self,
         tool: &CompiledTool,
@@ -368,6 +401,7 @@ impl UpstreamProxy {
         auth: &AuthContext,
         headers: &http::HeaderMap,
         policy: RequestPolicy,
+        rendered_fallback: Option<&reify_probe::RenderedDocument>,
     ) -> Result<ProxyResponse, ReifyError> {
         let request = self
             .prepare_request(tool, prepared, arguments, auth, headers)
@@ -437,8 +471,9 @@ impl UpstreamProxy {
                 .get("section")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let rendered_fallback = rendered_fallback.cloned();
             tokio::task::spawn_blocking(move || -> Result<ProxyResponse, ReifyError> {
-                let document = Document::parse(&bytes, &url)?;
+                let document = select_document(&bytes, &url, rendered_fallback.as_ref())?;
                 let block = match kind {
                     ToolKind::DocumentReader => ContentBlock::Text {
                         text: untrusted_extraction_block(&document.markdown(section.as_deref())),
@@ -502,6 +537,7 @@ impl UpstreamProxy {
                     auth,
                     headers,
                     RequestPolicy::Ordinary,
+                    None,
                 )
                 .await?;
             let chunk = if result.result.is_error {
@@ -1133,6 +1169,40 @@ pub(crate) fn body_result(status: u16, bytes: Vec<u8>) -> ProxyResponse {
             },
         };
     result_with_content(status, block)
+}
+
+fn select_document(
+    bytes: &[u8],
+    url: &url::Url,
+    rendered_fallback: Option<&reify_probe::RenderedDocument>,
+) -> Result<Document, ReifyError> {
+    let raw = Document::parse(bytes, url)?;
+    let Some(fallback) = rendered_fallback else {
+        return Ok(raw);
+    };
+    if !rendered_urls_match(&fallback.url, url) {
+        return Ok(raw);
+    }
+    let raw_markdown = raw.markdown(None);
+    let raw_links = raw.links();
+    if !raw_links.is_empty() || raw_markdown.trim().len() >= 80 {
+        return Ok(raw);
+    }
+    let rendered = Document::parse(fallback.html.as_bytes(), url)?;
+    if rendered.markdown(None).trim().len() > raw_markdown.trim().len()
+        || !rendered.links().is_empty()
+    {
+        Ok(rendered)
+    } else {
+        Ok(raw)
+    }
+}
+
+fn rendered_urls_match(rendered: &url::Url, target: &url::Url) -> bool {
+    rendered == target
+        || (rendered.origin() == target.origin()
+            && rendered.path() == target.path()
+            && target.query().is_none())
 }
 
 fn untrusted_extraction_block(text: &str) -> String {

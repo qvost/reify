@@ -52,6 +52,7 @@ async fn mount(
                 auth,
                 created_at: Instant::now(),
                 ttl: Duration::from_secs(60),
+                rendered_document: None,
             },
         )
         .await
@@ -390,6 +391,7 @@ async fn mutation_prompts_warn_without_exposing_or_executing_upstream_bodies() {
                 auth: AuthContext::default(),
                 created_at: Instant::now(),
                 ttl: Duration::from_secs(60),
+                rendered_document: None,
             },
         )
         .await
@@ -672,6 +674,7 @@ async fn resource_catalog_filters_unsafe_plans_and_preserves_ipv6_authorities() 
                 auth: AuthContext::default(),
                 created_at: Instant::now(),
                 ttl: Duration::from_secs(60),
+                rendered_document: None,
             },
         )
         .await

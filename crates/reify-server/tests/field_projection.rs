@@ -141,6 +141,7 @@ async fn fixture_with_body(
                 auth: AuthContext::default(),
                 created_at: Instant::now(),
                 ttl: Duration::from_secs(60),
+                rendered_document: None,
             },
         )
         .await

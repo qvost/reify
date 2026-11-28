@@ -89,6 +89,7 @@ impl UpstreamProxy {
                     auth,
                     headers,
                     RequestPolicy::Workflow,
+                    None,
                 )
                 .await
                 .map_err(|_| "upstream_invocation_failed")?;

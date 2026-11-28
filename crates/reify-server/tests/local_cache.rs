@@ -88,6 +88,7 @@ fn compiled(target: Target, version: usize) -> CachedApp {
         auth: AuthContext::default(),
         created_at: Instant::now(),
         ttl: Duration::from_secs(60),
+        rendered_document: None,
     }
 }
 

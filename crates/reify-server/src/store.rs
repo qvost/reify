@@ -29,6 +29,8 @@ pub struct CachedApp {
     pub created_at: Instant,
     /// Maximum freshness duration.
     pub ttl: Duration,
+    /// Post-render HTML captured by Chromium for CSR document fallback.
+    pub rendered_document: Option<reify_probe::RenderedDocument>,
 }
 impl CachedApp {
     pub(crate) fn key(&self) -> CacheKey {
@@ -84,6 +86,7 @@ pub(crate) fn load_local_profile(cache: &LocalProfileCache, target: Target) -> O
         auth: AuthContext::default(),
         created_at: started,
         ttl: profile.ttl,
+        rendered_document: None,
     };
     if app.valid_for(app.key())
         && app
@@ -551,6 +554,7 @@ impl ServerStore {
                 auth: source.auth.clone(),
                 created_at: source.created_at,
                 ttl: source.ttl,
+                rendered_document: None,
             };
             let entry = StoredApp::build(app);
             entry
@@ -770,6 +774,7 @@ mod recovery_order_tests {
             auth: AuthContext::default(),
             created_at: Instant::now(),
             ttl: Duration::from_secs(60),
+            rendered_document: None,
         };
         let key = app.key();
         store.insert(key, app.clone()).await.unwrap();

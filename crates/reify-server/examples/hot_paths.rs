@@ -58,6 +58,7 @@ async fn main() {
                 auth: AuthContext::default(),
                 created_at: Instant::now(),
                 ttl: Duration::from_secs(3600),
+                rendered_document: None,
             },
         )
         .await

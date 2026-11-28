@@ -271,6 +271,7 @@ async fn from_response(
         auth,
         final_url: url,
         page_title: title,
+        rendered_document: None,
         duration_ms: 0,
     })
 }
@@ -387,6 +388,10 @@ fn uses_network_or_hydration(script: &str) -> bool {
         "createElement('script",
         "createElement(\"script",
         "document.write",
+        "innerHTML",
+        "appendChild",
+        "replaceChildren",
+        "createRoot",
         "eval(",
         "new Function",
         "__next_f",
