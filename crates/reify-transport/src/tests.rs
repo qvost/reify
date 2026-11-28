@@ -321,6 +321,37 @@ impl Peer {
                                 raw.close(0x102u32.into(), b"ambiguous after dispatch");
                                 return;
                             }
+                            if let Some(name) = path.strip_prefix("/interim/") {
+                                let mut interim = http::Response::builder().status(
+                                    if name == "switching-protocols" {
+                                        101
+                                    } else {
+                                        103
+                                    },
+                                );
+                                interim = match name {
+                                    "valid" | "switching-protocols" => interim,
+                                    "length-zero" => interim.header("content-length", "0"),
+                                    "length-nonzero" => interim.header("content-length", "2"),
+                                    "length-malformed" => {
+                                        interim.header("content-length", "invalid")
+                                    }
+                                    "length-duplicate" => interim
+                                        .header("content-length", "0")
+                                        .header("content-length", "1"),
+                                    "length-overflow" => {
+                                        interim.header("content-length", "18446744073709551616")
+                                    }
+                                    _ => interim.header(name, "x"),
+                                };
+                                if stream
+                                    .send_response(interim.body(()).unwrap())
+                                    .await
+                                    .is_err()
+                                {
+                                    return;
+                                }
+                            }
                             let status = if path == "/304" {
                                 304
                             } else if path == "/425" && request.headers().contains_key("early-data")
@@ -720,6 +751,89 @@ async fn h3_validates_actual_length_and_no_body_semantics() {
     assert_eq!(response.headers()[header::CONTENT_LENGTH], "2");
     assert_eq!(response.content_length(), Some(0));
     assert!(response.bytes().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn h3_rejects_forbidden_informational_headers_before_exposing_the_final_response() {
+    for name in [
+        "valid",
+        "connection",
+        "proxy-connection",
+        "keep-alive",
+        "transfer-encoding",
+        "upgrade",
+        "te",
+    ] {
+        let peer = Peer::new().await;
+        peer.seed().await;
+        let request = peer
+            .client
+            .get(peer.url.join(&format!("/interim/{name}")).unwrap())
+            .build()
+            .unwrap();
+        let result = peer
+            .client
+            .execute(
+                request,
+                Instant::now() + Duration::from_secs(3),
+                EarlyDataPolicy::Disabled,
+            )
+            .await;
+        if name == "valid" {
+            let response = result.unwrap();
+            assert_eq!(response.version(), Version::HTTP_3);
+            assert_eq!(response.bytes().await.unwrap(), "ok");
+        } else {
+            assert!(
+                result.is_err(),
+                "interim {name} must fail header validation"
+            );
+        }
+        assert_eq!(peer.h2_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(peer.h3_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(peer.client.0.active.available_permits(), MAX_ACTIVE);
+    }
+}
+
+#[tokio::test]
+async fn h3_rejects_informational_content_length_and_switching_protocols() {
+    let mut accepted = Vec::new();
+    for name in [
+        "length-zero",
+        "length-nonzero",
+        "length-malformed",
+        "length-duplicate",
+        "length-overflow",
+        "switching-protocols",
+    ] {
+        let peer = Peer::new().await;
+        peer.seed().await;
+        let request = peer
+            .client
+            .get(peer.url.join(&format!("/interim/{name}")).unwrap())
+            .build()
+            .unwrap();
+        if let Ok(response) = peer
+            .client
+            .execute(
+                request,
+                Instant::now() + Duration::from_secs(3),
+                EarlyDataPolicy::Disabled,
+            )
+            .await
+        {
+            assert_eq!(response.version(), Version::HTTP_3);
+            assert_eq!(response.bytes().await.unwrap(), "ok");
+            accepted.push(name);
+        }
+        assert_eq!(peer.h2_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(peer.h3_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(peer.client.0.active.available_permits(), MAX_ACTIVE);
+    }
+    assert!(
+        accepted.is_empty(),
+        "accepted invalid interim responses: {accepted:?}"
+    );
 }
 
 #[tokio::test]

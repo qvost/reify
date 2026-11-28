@@ -275,7 +275,11 @@ pub(crate) async fn response(
         .await
         .map_err(|_| failure("HTTP/3 response headers failed"))?;
     for _ in 0..8 {
-        if !head.status().is_informational() {
+        if !head.status().is_informational()
+            || head.status() == StatusCode::SWITCHING_PROTOCOLS
+            || forbidden(head.headers())
+            || head.headers().contains_key(header::CONTENT_LENGTH)
+        {
             break;
         }
         head = body
