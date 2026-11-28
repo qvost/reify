@@ -186,8 +186,7 @@ pub struct Cli {
         global = true,
         env = "OTEL_EXPORTER_OTLP_ENDPOINT",
         hide_env_values = true,
-        value_name = "URL",
-        value_parser = parse_otlp_endpoint
+        value_name = "URL"
     )]
     pub otlp_endpoint: Option<String>,
     /// Scoped bearer identities for serve/bridge: JSON [{"tenant":...,"token":...}].
@@ -203,6 +202,12 @@ pub struct Cli {
 /// Supported developer commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Check browser availability, profile directories and environment configuration.
+    Doctor {
+        /// Print a machine-readable diagnostic report.
+        #[arg(long)]
+        json: bool,
+    },
     /// Compare production MCP execution with a real Chromium form baseline locally.
     Bench(BenchArgs),
     /// Download, verify and atomically install a signed community HTTP profile.
@@ -217,8 +222,9 @@ pub enum Command {
         /// Bind port (0 selects an ephemeral port).
         #[arg(long, default_value_t = 8080)]
         port: u16,
-        /// Keep one bounded headless Chromium process warm between serialized probes.
-        #[arg(long)]
+        /// Keep one bounded headless Chromium process warm; use --warm-browser=false to disable.
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set,
+            num_args = 0..=1, require_equals = true, default_missing_value = "true")]
         warm_browser: bool,
     },
     /// Print captured API traffic and synthesized tool schemas as JSON.
@@ -360,6 +366,7 @@ impl Cli {
                 || matches!(
                     argument.as_ref(),
                     "serve"
+                        | "doctor"
                         | "bench"
                         | "pull"
                         | "probe"
@@ -376,7 +383,16 @@ impl Cli {
             args.insert(index, "--".into());
             break;
         }
-        let parsed = Self::try_parse_from(args)?;
+        let mut parsed = Self::try_parse_from(args)?;
+        // Doctor must diagnose an invalid endpoint instead of failing before dispatch.
+        if !matches!(parsed.command, Some(Command::Doctor { .. })) {
+            parsed.otlp_endpoint = parsed
+                .otlp_endpoint
+                .as_deref()
+                .map(parse_otlp_endpoint)
+                .transpose()
+                .map_err(|message| Self::command().error(ErrorKind::ValueValidation, message))?;
+        }
         if parsed.command.is_some() && parsed.url.is_some() {
             return Err(Self::command().error(
                 ErrorKind::ArgumentConflict,

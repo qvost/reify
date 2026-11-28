@@ -62,6 +62,11 @@ impl Fixture {
                             "application/json",
                             json!({"stories":[{"title":"Fixture", "id":1}]}).to_string(),
                         )
+                    } else if path.starts_with("/search") {
+                        (
+                            "text/html",
+                            "<!doctype html><title>Search results</title>".into(),
+                        )
                     } else if path.starts_with("/results") {
                         (
                             "text/html",
@@ -191,10 +196,54 @@ async fn safe_get_form_navigation_is_observed_without_a_second_action() {
     let Some(output) = fixture.probe(None).await else {
         return;
     };
-    assert_eq!(output.frames.len(), 1);
-    assert_eq!(output.frames[0].url.query(), Some("q=test"));
     assert_eq!(output.final_url.path(), "/results");
-    assert!(output.frames[0].response_body.is_some());
+    assert_eq!(output.frames.len(), 2);
+    assert!(output.frames.iter().any(|frame| {
+        frame.url.path() == "/results"
+            && frame.url.query() == Some("q=test")
+            && frame.response_headers.contains_key("x-reify-form-controls")
+    }));
+    assert!(output.frames.iter().any(|frame| {
+        frame.url.path() == "/api/search"
+            && frame.url.query() == Some("q=test")
+            && frame.response_body.is_some()
+    }));
+}
+
+#[tokio::test]
+async fn html_get_search_submission_keeps_constraints_without_submitting_post_forms() {
+    let Some(fixture) = Fixture::new(
+        r#"
+        <form method="get" action="/search">
+            <label>Search <input type="search" name="q" required minlength="2" maxlength="80"></label>
+        </form>
+        <form method="post" action="/unsafe-submit">
+            <input name="message"><button>Send</button>
+        </form>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("search books")).await else {
+        return;
+    };
+
+    assert_eq!(output.frames.len(), 1);
+    let frame = &output.frames[0];
+    assert_eq!(frame.url.path(), "/search");
+    assert_eq!(frame.url.query(), Some("q=books"));
+    assert_eq!(frame.method, "GET");
+    assert_eq!(frame.status_code, 200);
+    assert_eq!(frame.response_body, None);
+    let controls: serde_json::Value =
+        serde_json::from_str(&frame.response_headers["x-reify-form-controls"]).unwrap();
+    assert_eq!(controls[0]["name"], "q");
+    assert_eq!(controls[0]["required"], true);
+    assert_eq!(controls[0]["minLength"], 2);
+    assert_eq!(controls[0]["maxLength"], 80);
+    fixture.assert_no_unsafe_requests();
 }
 
 #[tokio::test]
@@ -600,6 +649,7 @@ async fn multipart_and_urlencoded_forms_preserve_constraints_and_owned_nested_fi
         upload.request_headers["content-type"],
         "multipart/form-data"
     );
+    assert_eq!(upload.response_headers["x-reify-speculative-form"], "true");
     assert_eq!(
         upload.request_body,
         Some(json!({

@@ -110,11 +110,11 @@ fn candidates(value: &Value, origin: &Url) -> Vec<CapturedFrame> {
             {
                 return None;
             }
-            let encoding = candidate["encoding"]
+            let enctype = candidate["enctype"]
                 .as_str()
                 .unwrap_or("application/x-www-form-urlencoded");
             if !matches!(
-                encoding,
+                enctype,
                 "application/x-www-form-urlencoded" | "multipart/form-data"
             ) {
                 return None;
@@ -135,7 +135,7 @@ fn candidates(value: &Value, origin: &Url) -> Vec<CapturedFrame> {
                 id: uuid::Uuid::new_v4(),
                 url,
                 method: "POST".into(),
-                request_headers: HashMap::from([("content-type".into(), encoding.into())]),
+                request_headers: HashMap::from([("content-type".into(), enctype.into())]),
                 request_body: Some(body),
                 status_code: 0,
                 response_headers,

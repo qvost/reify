@@ -52,7 +52,32 @@ pub fn is_noise(url: &Url, resource_type: &str) -> bool {
             .is_some_and(|end| end.eq_ignore_ascii_case(s))
     })
 }
-/// Retain API traffic by initiator, JSON/GraphQL MIME, or GraphQL query heuristics.
+/// Whether a successful GET carries controls from the form selected for discovery.
+fn is_discovered_get_form(frame: &CapturedFrame) -> bool {
+    frame.method.eq_ignore_ascii_case("GET")
+        && (200..300).contains(&frame.status_code)
+        && frame
+            .response_headers
+            .get("x-reify-form-controls")
+            .is_some_and(|controls| !controls.is_empty())
+}
+
+/// HTML search responses carry form constraints but no retained response body.
+pub fn is_html_form(frame: &CapturedFrame) -> bool {
+    is_discovered_get_form(frame)
+        && frame
+            .response_headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .is_some_and(|(_, mime)| {
+                let mime = mime.split(';').next().unwrap_or("").trim();
+                mime.eq_ignore_ascii_case("text/html")
+                    || mime.eq_ignore_ascii_case("application/xhtml+xml")
+            })
+}
+
+/// Retain API traffic by initiator, JSON/GraphQL MIME, captured GET forms, or
+/// GraphQL query heuristics.
 pub fn is_api(frame: &CapturedFrame, mime: &str) -> bool {
     if reify_core::domain::is_mutating_method(&frame.method)
         && frame.request_body.is_some()
@@ -75,6 +100,7 @@ pub fn is_api(frame: &CapturedFrame, mime: &str) -> bool {
             .is_some_and(|s| s.eq_ignore_ascii_case("+json"))
         || frame.is_graphql()
         || mime.eq_ignore_ascii_case("text/event-stream")
+        || is_discovered_get_form(frame)
 }
 /// Classify static initiators before URL parsing or frame allocation.
 pub fn is_static_type(resource_type: &str) -> bool {

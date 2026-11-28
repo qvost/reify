@@ -1,5 +1,6 @@
 //! Command dispatch, cancellation, and cache-aware compilation.
 mod bench;
+mod doctor;
 pub mod gateway;
 pub mod install;
 pub mod probe;
@@ -301,6 +302,9 @@ pub async fn run_with_shutdown_and_telemetry<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    if let Some(Command::Doctor { json }) = &cli.command {
+        return doctor::run(&cli, *json).await;
+    }
     let (signal, stop) = shutdown_watch::channel(false);
     let _watcher = Watcher(tokio::spawn(async move {
         shutdown.await;
@@ -389,6 +393,7 @@ where
         server
     };
     match cli.command {
+        Some(Command::Doctor { json }) => doctor::run(&cli, json).await,
         Some(Command::Bench(options)) => {
             let report = tokio::select! {
                 report = bench::run(&options, cli.chromium.as_deref(), timeout) => report?,

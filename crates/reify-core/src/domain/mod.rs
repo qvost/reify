@@ -8,7 +8,7 @@ pub mod grpc_web;
 /// Explicit sequential workflows and bounded JSON value selection.
 pub mod workflow;
 use crate::{ReifyError, mcp::ToolDefinition};
-pub use body::{BodyEncoding, decode_form, encode_form, is_mutating_method};
+pub use body::{BodyEncoding, decode_form, encode_form, is_mutating_method, multipart_fields};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

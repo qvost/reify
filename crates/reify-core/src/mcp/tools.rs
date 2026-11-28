@@ -33,6 +33,70 @@ pub struct ToolMetadata {
     /// Original upstream endpoint, if known.
     pub source_endpoint: Option<String>,
 }
+
+/// Remove control and bidi override characters from untrusted context text.
+/// Newlines remain as structural separators; fake leading compaction notices
+/// are marked as quoted upstream text.
+pub fn sanitize_untrusted_text(text: &str) -> String {
+    let mut sanitized = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            sanitized.push('\n');
+        }
+        let mut clean: String = line
+            .chars()
+            .filter(|character| {
+                !character.is_ascii_control()
+                    && !matches!(
+                        *character as u32,
+                        0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069
+                    )
+            })
+            .collect();
+        let start = clean.len() - clean.trim_start().len();
+        if clean[start..].starts_with("Reify compacted ") {
+            clean.insert_str(start, "Upstream text: ");
+        }
+        sanitized.push_str(&clean);
+    }
+    sanitized
+}
+
+fn sanitized_metadata(metadata: &ToolMetadata) -> ToolMetadata {
+    ToolMetadata {
+        tags: metadata
+            .tags
+            .iter()
+            .map(|tag| sanitize_untrusted_text(tag))
+            .collect(),
+        source_endpoint: metadata
+            .source_endpoint
+            .as_deref()
+            .map(sanitize_untrusted_text),
+    }
+}
+
+fn sanitize_schema_descriptions(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                if key == "description" {
+                    if let Some(description) = value.as_str() {
+                        *value = Value::String(sanitize_untrusted_text(description));
+                    }
+                } else {
+                    sanitize_schema_descriptions(value);
+                }
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                sanitize_schema_descriptions(value);
+            }
+        }
+        _ => {}
+    }
+}
 /// Discoverable tool definition. Schemas are meta-validated on deserialization.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,17 +122,25 @@ pub struct ToolDefinition {
 impl Serialize for ToolDefinition {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.validate().map_err(serde::ser::Error::custom)?;
+        let description = sanitize_untrusted_text(&self.description);
+        let metadata = self.metadata.as_ref().map(sanitized_metadata);
+        let mut schema = self.input_schema.clone();
+        sanitize_schema_descriptions(&mut schema);
+        let mut output_schema = self.output_schema.clone();
+        if let Some(schema) = &mut output_schema {
+            sanitize_schema_descriptions(schema);
+        }
         let mut state = serializer.serialize_struct(
             "ToolDefinition",
-            3 + usize::from(self.metadata.is_some()) + usize::from(self.output_schema.is_some()),
+            3 + usize::from(metadata.is_some()) + usize::from(self.output_schema.is_some()),
         )?;
-        state.serialize_field("name", &self.name)?;
-        state.serialize_field("description", &self.description)?;
-        state.serialize_field("inputSchema", &self.input_schema)?;
-        if let Some(schema) = &self.output_schema {
+        state.serialize_field("name", &sanitize_untrusted_text(&self.name))?;
+        state.serialize_field("description", &description)?;
+        state.serialize_field("inputSchema", &schema)?;
+        if let Some(schema) = &output_schema {
             state.serialize_field("outputSchema", schema)?;
         }
-        if let Some(metadata) = &self.metadata {
+        if let Some(metadata) = &metadata {
             state.serialize_field("metadata", metadata)?;
         }
         state.end()
@@ -156,7 +228,15 @@ impl ToolDefinition {
     /// retain this compact immutable representation without copying a Value tree.
     pub fn to_mcp_json(&self) -> Result<Box<serde_json::value::RawValue>, McpError> {
         self.validate()?;
-        let wire_schema = self.wire_input_schema();
+        let mut wire_schema = self.wire_input_schema().into_owned();
+        sanitize_schema_descriptions(&mut wire_schema);
+        let description = sanitize_untrusted_text(&self.description);
+        let name = sanitize_untrusted_text(&self.name);
+        let metadata = self.metadata.as_ref().map(sanitized_metadata);
+        let mut output_schema = self.output_schema.clone();
+        if let Some(schema) = &mut output_schema {
+            sanitize_schema_descriptions(schema);
+        }
         #[derive(Serialize)]
         struct Meta<'a> {
             #[serde(rename = "reify/provenance")]
@@ -179,11 +259,11 @@ impl ToolDefinition {
         }
         Ok(serde_json::value::to_raw_value(&Wire {
             annotations: self.annotations(),
-            name: &self.name,
-            description: &self.description,
-            schema: wire_schema.as_ref(),
-            output_schema: self.output_schema.as_ref(),
-            meta: self.metadata.as_ref().map(|provenance| Meta {
+            name: &name,
+            description: &description,
+            schema: &wire_schema,
+            output_schema: output_schema.as_ref(),
+            meta: metadata.as_ref().map(|provenance| Meta {
                 provenance,
                 is_mutation: self.annotations().map(|a| !a.read_only_hint),
             }),
@@ -192,11 +272,17 @@ impl ToolDefinition {
     /// Publish a tool definition with Reify provenance in namespaced MCP metadata.
     pub fn to_mcp_value(&self) -> Result<Value, McpError> {
         self.validate()?;
-        let mut value = serde_json::json!({"name":self.name, "description":self.description, "inputSchema":self.wire_input_schema().into_owned()});
-        if let Some(schema) = &self.output_schema {
-            value["outputSchema"] = schema.clone();
+        let mut schema = self.wire_input_schema().into_owned();
+        sanitize_schema_descriptions(&mut schema);
+        let mut output_schema = self.output_schema.clone();
+        if let Some(schema) = &mut output_schema {
+            sanitize_schema_descriptions(schema);
         }
-        if let Some(metadata) = &self.metadata {
+        let mut value = serde_json::json!({"name":sanitize_untrusted_text(&self.name), "description":sanitize_untrusted_text(&self.description), "inputSchema":schema});
+        if let Some(schema) = output_schema {
+            value["outputSchema"] = schema;
+        }
+        if let Some(metadata) = self.metadata.as_ref().map(sanitized_metadata) {
             value["_meta"] = serde_json::json!({"reify/provenance":metadata});
         }
         if let Some(annotations) = self.annotations() {

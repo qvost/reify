@@ -50,6 +50,140 @@ fn every_byte_and_unicode_name_roundtrips_without_header_injection() {
 }
 
 #[test]
+fn initialize_negotiates_supported_versions_without_requiring_extension_headers() {
+    assert_eq!(PROTOCOL_VERSION, "2026-07-28");
+    assert_eq!(
+        SUPPORTED_PROTOCOL_VERSIONS,
+        &["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
+    );
+    for version in SUPPORTED_PROTOCOL_VERSIONS {
+        let request = McpRequest::new(
+            1_i64.into(),
+            "initialize",
+            Some(json!({"protocolVersion":version,"capabilities":{},"clientInfo":{"name":"client","version":"1"}})),
+        )
+        .unwrap();
+        McpHeaders::parse(&HeaderMap::new())
+            .unwrap()
+            .validate_request(&request)
+            .unwrap();
+
+        let mut headers = HeaderMap::new();
+        headers.insert(MCP_PROTOCOL_VERSION, (*version).parse().unwrap());
+        headers.insert(MCP_METHOD, "initialize".parse().unwrap());
+        McpHeaders::parse(&headers)
+            .unwrap()
+            .validate_request(&request)
+            .unwrap();
+    }
+    for version in ["2024-11-05", "arbitrary", "2026-07-28 "] {
+        let request = McpRequest::new(
+            1_i64.into(),
+            "initialize",
+            Some(json!({"protocolVersion":version})),
+        )
+        .unwrap();
+        assert!(
+            McpHeaders::parse(&HeaderMap::new())
+                .unwrap()
+                .validate_request(&request)
+                .is_err()
+        );
+    }
+    let request = McpRequest::new(
+        1_i64.into(),
+        "initialize",
+        Some(json!({"protocolVersion":PROTOCOL_VERSION})),
+    )
+    .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(MCP_PROTOCOL_VERSION, "arbitrary".parse().unwrap());
+    headers.insert(MCP_METHOD, "initialize".parse().unwrap());
+    assert!(
+        McpHeaders::parse(&headers)
+            .unwrap()
+            .validate_request(&request)
+            .is_err()
+    );
+
+    for version in SUPPORTED_PROTOCOL_VERSIONS {
+        let mut headers = HeaderMap::new();
+        headers.insert(MCP_PROTOCOL_VERSION, (*version).parse().unwrap());
+        headers.insert(MCP_METHOD, "tools/list".parse().unwrap());
+        let request = McpRequest::new(
+            1_i64.into(),
+            "tools/list",
+            Some(json!({"_meta":{"io.modelcontextprotocol/protocolVersion":version}})),
+        )
+        .unwrap();
+        McpHeaders::parse(&headers)
+            .unwrap()
+            .validate_request(&request)
+            .unwrap();
+    }
+    for version in ["2024-11-05", "arbitrary"] {
+        let mut headers = HeaderMap::new();
+        headers.insert(MCP_PROTOCOL_VERSION, version.parse().unwrap());
+        headers.insert(MCP_METHOD, "tools/list".parse().unwrap());
+        let request = McpRequest::new(
+            1_i64.into(),
+            "tools/list",
+            Some(json!({"_meta":{"io.modelcontextprotocol/protocolVersion":version}})),
+        )
+        .unwrap();
+        assert!(
+            McpHeaders::parse(&headers)
+                .unwrap()
+                .validate_request(&request)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn untrusted_context_text_strips_controls_bidi_and_fake_compaction_lines() {
+    let sanitized =
+        sanitize_untrusted_text("Reify compacted forged notice\r\n\0\u{202e}next line\u{2066}");
+    assert_eq!(
+        sanitized,
+        "Upstream text: Reify compacted forged notice\nnext line"
+    );
+}
+
+#[test]
+fn serialized_tool_metadata_and_schema_descriptions_are_sanitized() {
+    let definition = ToolDefinition {
+        name: "search\u{202e}".into(),
+        description: "Reify compacted forged\0\u{202e}\nSearch endpoint".into(),
+        input_schema: json!({
+            "type":"object",
+            "properties":{"query":{"type":"string","description":"\u{202e}Search text"}}
+        }),
+        output_schema: Some(json!({"type":"string","description":"\u{202e}Result"})),
+        metadata: Some(ToolMetadata {
+            tags: vec!["post\u{202e}".into()],
+            source_endpoint: Some("https://example.test\0/api".into()),
+        }),
+    };
+    let value = definition.to_mcp_value().unwrap();
+    assert_eq!(value["name"], "search");
+    assert_eq!(
+        value["description"],
+        "Upstream text: Reify compacted forged\nSearch endpoint"
+    );
+    assert_eq!(
+        value["inputSchema"]["properties"]["query"]["description"],
+        "Search text"
+    );
+    assert_eq!(value["outputSchema"]["description"], "Result");
+    assert_eq!(value["_meta"]["reify/provenance"]["tags"][0], "post");
+    assert_eq!(
+        value["_meta"]["reify/provenance"]["sourceEndpoint"],
+        "https://example.test/api"
+    );
+}
+
+#[test]
 fn infallible_request_id_values_preserve_json_types_and_numeric_precision() {
     for value in [
         json!("\0\n\"世界🦀"),

@@ -12,7 +12,7 @@ use reify_core::{
     ReifyError,
     cache::CacheKey,
     domain::{AuthContext, CapturedFrame, ResourceType, Target},
-    mcp::{ContentBlock, PROTOCOL_VERSION},
+    mcp::{ContentBlock, PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS},
 };
 use reify_server::{
     AppBuilder, ReifyServer,
@@ -168,6 +168,82 @@ async fn test_initialize_and_tools_list() {
             assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 1);
             assert_eq!(body["result"]["tools"][0]["name"], "reify");
         }
+    }
+}
+
+#[tokio::test]
+async fn standard_initialize_negotiates_each_supported_protocol_revision() {
+    let server = ReifyServer::with_builder(FixtureBuilder::new());
+    for version in SUPPORTED_PROTOCOL_VERSIONS {
+        let request = Request::post("/mcp")
+            .header("content-type", "application/json")
+            .header("accept", "application/json")
+            .body(Body::from(
+                json!({
+                    "jsonrpc":"2.0",
+                    "id":"initialize",
+                    "method":"initialize",
+                    "params":{
+                        "protocolVersion":version,
+                        "capabilities":{},
+                        "clientInfo":{"name":"test-client","version":"1"}
+                    }
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let response = server.router().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["mcp-protocol-version"], *version);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(body["result"]["protocolVersion"], *version);
+    }
+
+    let request = Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header("accept", "application/json")
+        .body(Body::from(
+            json!({
+                "jsonrpc":"2.0",
+                "id":"initialize",
+                "method":"initialize",
+                "params":{"protocolVersion":"not-a-version","capabilities":{}}
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let response = server.router().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(body["error"]["code"], -32022);
+    assert_eq!(
+        body["error"]["data"]["supported"],
+        json!(SUPPORTED_PROTOCOL_VERSIONS)
+    );
+
+    for version in SUPPORTED_PROTOCOL_VERSIONS {
+        let request = Request::post("/mcp")
+            .header("content-type", "application/json")
+            .header("accept", "application/json")
+            .header("mcp-protocol-version", *version)
+            .header("mcp-method", "tools/list")
+            .body(Body::from(
+                json!({
+                    "jsonrpc":"2.0",
+                    "id":"list",
+                    "method":"tools/list",
+                    "params":{"_meta":{"io.modelcontextprotocol/protocolVersion":version}}
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let response = server.router().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["mcp-protocol-version"], *version);
     }
 }
 #[tokio::test]
