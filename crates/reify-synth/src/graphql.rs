@@ -2,14 +2,14 @@
 //! Documents are fixed execution data; captured variable values are never defaults.
 use graphql_parser::{
     parse_query,
-    query::{Definition, OperationDefinition, Selection, SelectionSet, Type},
+    query::{Definition, Document, OperationDefinition, Selection, SelectionSet, Type},
 };
 use reify_core::{
     ReifyError,
     domain::{BodyEncoding, CapturedFrame, CompiledTool, ToolKind},
 };
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Index<'a> = BTreeMap<&'a str, &'a Value>;
 fn invalid() -> ReifyError {
@@ -276,6 +276,118 @@ fn selection(
     }
     Ok(format!(" {{ {} }}", names.join(" ")))
 }
+fn operation_name<'a>(op: &'a OperationDefinition<'_, String>) -> Option<&'a str> {
+    match op {
+        OperationDefinition::Query(op) => op.name.as_deref(),
+        OperationDefinition::Mutation(op) => op.name.as_deref(),
+        OperationDefinition::Subscription(op) => op.name.as_deref(),
+        OperationDefinition::SelectionSet(_) => None,
+    }
+}
+fn selected_operation<'a, 'q>(
+    document: &'a Document<'q, String>,
+    envelope: &Value,
+) -> Result<&'a OperationDefinition<'q, String>, ReifyError> {
+    let operations: Vec<_> = document
+        .definitions
+        .iter()
+        .filter_map(|d| match d {
+            Definition::Operation(op) => Some(op),
+            _ => None,
+        })
+        .collect();
+    let selected = if let Some(key) = envelope.get("operationName").filter(|v| !v.is_null()) {
+        let key = key.as_str().ok_or_else(invalid)?;
+        let found: Vec<_> = operations
+            .iter()
+            .copied()
+            .filter(|op| operation_name(op) == Some(key))
+            .collect();
+        if found.len() != 1 {
+            return Err(invalid());
+        }
+        found[0]
+    } else {
+        if operations.len() != 1 {
+            return Err(invalid());
+        }
+        operations[0]
+    };
+    Ok(selected)
+}
+
+fn root_fields(
+    document: &Document<'_, String>,
+    set: &SelectionSet<'_, String>,
+    visited: &mut BTreeSet<String>,
+    fields: &mut BTreeSet<String>,
+) {
+    for selection in &set.items {
+        match selection {
+            Selection::Field(field) if field.directives.is_empty() => {
+                fields.insert(field.name.clone());
+            }
+            Selection::InlineFragment(fragment) if fragment.directives.is_empty() => {
+                root_fields(document, &fragment.selection_set, visited, fields);
+            }
+            Selection::FragmentSpread(spread)
+                if spread.directives.is_empty() && visited.insert(spread.fragment_name.clone()) =>
+            {
+                if let Some(fragment) =
+                    document
+                        .definitions
+                        .iter()
+                        .find_map(|definition| match definition {
+                            Definition::Fragment(fragment)
+                                if fragment.name == spread.fragment_name =>
+                            {
+                                Some(fragment)
+                            }
+                            _ => None,
+                        })
+                {
+                    root_fields(document, &fragment.selection_set, visited, fields);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+fn observed_fields(
+    frames: &[CapturedFrame],
+) -> Result<BTreeSet<(String, String, String, String)>, ReifyError> {
+    let mut covered = BTreeSet::new();
+    for frame in frames {
+        if frame.is_ssr_projection()
+            || !((200..300).contains(&frame.status_code) || frame.is_websocket())
+        {
+            continue;
+        }
+        let Some(envelope) = request(frame) else {
+            continue;
+        };
+        let query = envelope["query"].as_str().ok_or_else(invalid)?;
+        bounded(query)?;
+        let document = parse_query::<String>(query).map_err(|_| invalid())?;
+        let selected = selected_operation(&document, &envelope)?;
+        let (kind, selections) = match selected {
+            OperationDefinition::Query(op) => ("query", &op.selection_set),
+            OperationDefinition::Mutation(op) => ("mutation", &op.selection_set),
+            OperationDefinition::Subscription(op) => ("subscription", &op.selection_set),
+            OperationDefinition::SelectionSet(set) => ("query", set),
+        };
+        let mut fields = BTreeSet::new();
+        root_fields(&document, selections, &mut BTreeSet::new(), &mut fields);
+        let (origin, path) = endpoint(frame);
+        covered.extend(
+            fields
+                .into_iter()
+                .map(|field| (origin.clone(), path.clone(), kind.into(), field)),
+        );
+    }
+    Ok(covered)
+}
+
 /// Generate bounded operation observations from an actual same-endpoint schema.
 pub(crate) fn discover(
     frames: &[CapturedFrame],
@@ -314,6 +426,7 @@ pub(crate) fn discover(
             sources.insert(key, frame);
         }
     }
+    let covered = observed_fields(frames)?;
     // Ordered endpoints keep the candidate cap independent of capture ordering.
     for frame in sources.into_values() {
         let schema = frame
@@ -366,7 +479,10 @@ pub(crate) fn discover(
                     .as_str()
                     .filter(|key| name(key))
                     .ok_or_else(invalid)?;
-                if key.starts_with("__") {
+                let (origin, path) = endpoint(frame);
+                if key.starts_with("__")
+                    || covered.contains(&(origin, path, kind.into(), key.into()))
+                {
                     continue;
                 }
                 let args = field["args"].as_array().ok_or_else(invalid)?;
@@ -468,37 +584,7 @@ pub(crate) fn enrich(
     if document.definitions.len() > 128 {
         return Err(invalid());
     }
-    let operations: Vec<_> = document
-        .definitions
-        .iter()
-        .filter_map(|d| match d {
-            Definition::Operation(op) => Some(op),
-            _ => None,
-        })
-        .collect();
-    let op_name = |op: &OperationDefinition<'_, String>| match op {
-        OperationDefinition::Query(op) => op.name.clone(),
-        OperationDefinition::Mutation(op) => op.name.clone(),
-        OperationDefinition::Subscription(op) => op.name.clone(),
-        _ => None,
-    };
-    let selected = if let Some(key) = envelope.get("operationName").filter(|v| !v.is_null()) {
-        let key = key.as_str().ok_or_else(invalid)?;
-        let found: Vec<_> = operations
-            .iter()
-            .copied()
-            .filter(|op| op_name(op).as_deref() == Some(key))
-            .collect();
-        if found.len() != 1 {
-            return Err(invalid());
-        }
-        found[0]
-    } else {
-        if operations.len() != 1 {
-            return Err(invalid());
-        }
-        operations[0]
-    };
+    let selected = selected_operation(&document, &envelope)?;
     let (kind, vars, selections) = match selected {
         OperationDefinition::Query(op) => (
             "query",
@@ -565,7 +651,7 @@ pub(crate) fn enrich(
     }
     // This fixed envelope cannot be changed into a different operation at call time.
     let mut body = json!({"query":query,"variables":"{variables}"});
-    if let Some(key) = op_name(selected) {
+    if let Some(key) = operation_name(selected) {
         body["operationName"] = json!(key);
     }
     if frame.is_websocket() {

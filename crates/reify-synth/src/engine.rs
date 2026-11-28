@@ -12,7 +12,7 @@ use url::Url;
 /// Compiled task tools in rank order; the first is the primary recommendation.
 #[derive(Debug)]
 pub struct SynthOutput {
-    /// Up to five relevant endpoint tools, or three document tools.
+    /// Relevant endpoint tools, generated workflows, or static-document tools.
     pub tools: Vec<CompiledTool>,
     /// Name of the highest-ranked tool, always present in `tools`.
     pub primary_tool_name: String,
@@ -74,7 +74,11 @@ impl SynthEngine {
             .iter()
             .chain(discovered.iter())
             .filter(|f| {
-                if f.is_ssr_projection() {
+                if f.is_ssr_projection()
+                    || f.response_body
+                        .as_ref()
+                        .is_some_and(|body| body.pointer("/data/__schema").is_some())
+                {
                     return false;
                 }
                 let (Some(host), Some(candidate)) = (scope.url.host_str(), f.url.host_str()) else {
@@ -120,6 +124,9 @@ impl SynthEngine {
                 graphql_schema,
                 scope.goal.as_deref(),
             )?);
+        }
+        if !tools.is_empty() {
+            tools.extend(crate::workflow::synthesize_captured(frames, &tools)?);
         }
         if tools.is_empty() {
             tools = synthesize_document_tools(page_url).into();
@@ -169,7 +176,7 @@ impl SynthEngine {
     }
 }
 
-fn synthesize_document_tools(url: &Url) -> [CompiledTool; 3] {
+fn synthesize_document_tools(url: &Url) -> [CompiledTool; 4] {
     let execution = ExecutionSpec {
         pipeline: None,
         websocket: None,
@@ -198,6 +205,12 @@ fn synthesize_document_tools(url: &Url) -> [CompiledTool; 3] {
             "get_contact_points",
             "Extracts verified contact emails (mailto:), social profiles, and communication links discovered on this site.",
             ToolKind::ContactExtractor,
+            json!({}),
+        ),
+        (
+            "inspect_page",
+            "Returns the page as Markdown with its links and contact points from one fetch.",
+            ToolKind::DocumentInspector,
             json!({}),
         ),
     ]

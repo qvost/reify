@@ -526,6 +526,17 @@ fn task_tools(app: App, all_tools: &[Value]) -> Result<Vec<(String, Value)>, Cli
             .collect::<Result<_, CliError>>()?)
         }
         App::TrackerV1 => {
+            if all_tools.len() != 2
+                || all_tools.iter().any(|tool| {
+                    tool["name"]
+                        .as_str()
+                        .is_some_and(|name| name.starts_with("reify_"))
+                })
+            {
+                return Err(failure(
+                    "tracker GraphQL discovery contains duplicate tools",
+                ));
+            }
             let query = find_tool(all_tools, |tool| {
                 tool["name"]
                     .as_str()
@@ -546,35 +557,59 @@ fn task_tools(app: App, all_tools: &[Value]) -> Result<Vec<(String, Value)>, Cli
             ])
         }
         App::BookingV1 => {
-            let search = find_tool(all_tools, |tool| {
-                source_endpoint(tool).contains("/api/flights/search")
+            let macro_tool = find_tool(all_tools, |tool| {
+                tool["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("workflow_"))
+                    && tool["inputSchema"]["properties"].is_object()
             })?;
-            let select = find_tool(all_tools, |tool| {
-                source_endpoint(tool).contains("/api/flights/")
-                    && source_endpoint(tool).ends_with("/select")
-            })?;
-            let book = find_tool(all_tools, |tool| {
-                source_endpoint(tool).ends_with("/api/bookings")
-            })?;
-            Ok([
-                (search, "/api/flights/search"),
-                (select, "/api/flights/731/select"),
-                (book, "/api/bookings"),
-            ]
-            .into_iter()
-            .map(|(tool, endpoint)| {
-                let args = rest_arguments(tool, endpoint);
-                Ok((tool_name(tool)?, args))
-            })
-            .collect::<Result<_, CliError>>()?)
+            Ok(vec![(
+                tool_name(macro_tool)?,
+                workflow_arguments(macro_tool),
+            )])
         }
-        App::DocsV1 => Ok(["read_document", "list_links", "get_contact_points"]
-            .into_iter()
-            .map(|expected| {
-                find_tool(all_tools, |tool| tool["name"] == expected)
-                    .and_then(|tool| Ok((tool_name(tool)?, json!({}))))
-            })
-            .collect::<Result<_, _>>()?),
+        App::DocsV1 => {
+            let tool = find_tool(all_tools, |tool| tool["name"] == "inspect_page")?;
+            Ok(vec![(tool_name(tool)?, json!({}))])
+        }
+    }
+}
+
+fn workflow_arguments(tool: &Value) -> Value {
+    let Some(properties) = tool["inputSchema"]["properties"].as_object() else {
+        return json!({});
+    };
+    Value::Object(
+        properties
+            .iter()
+            .map(|(key, schema)| (key.clone(), workflow_value(key, schema)))
+            .collect(),
+    )
+}
+
+fn workflow_value(name: &str, schema: &Value) -> Value {
+    if let Some(properties) = schema["properties"].as_object() {
+        return Value::Object(
+            properties
+                .iter()
+                .map(|(key, child)| (key.clone(), workflow_value(key, child)))
+                .collect(),
+        );
+    }
+    match name {
+        "origin" => json!("SFO"),
+        "destination" => json!("SEA"),
+        "date" => json!("2026-12-15"),
+        "seat" => json!("12A"),
+        "first_name" => json!("Ada"),
+        "last_name" => json!("Lovelace"),
+        "flight_id" | "id" => json!("731"),
+        _ => match schema["type"].as_str() {
+            Some("string") => json!("fixture"),
+            Some("integer" | "number") => json!(1),
+            Some("boolean") => json!(true),
+            _ => Value::Null,
+        },
     }
 }
 
@@ -751,26 +786,40 @@ fn assemble_task(app: App, outputs: Vec<ToolOutput>) -> Result<(Value, String), 
             "issue":values.first(),
             "mutation":values.get(1)
         }),
+        App::BookingV1 if values.len() == 1 && values[0].get("result").is_some() => {
+            json!({"booking":values[0]["result"]})
+        }
         App::BookingV1 => json!({
             "search":values.first(),
             "selection":values.get(1),
             "booking":values.get(2)
         }),
         App::DocsV1 => {
-            let document = values.first().and_then(Value::as_str).unwrap_or_default();
-            let links = values
-                .get(1)
-                .and_then(|value| value.get("links"))
-                .cloned()
-                .unwrap_or_else(|| json!([]));
-            let contacts = values.get(2).cloned().unwrap_or_else(|| json!({}));
-            json!({"document":document,"links":links,"contacts":contacts})
+            if values
+                .first()
+                .is_some_and(|value| value.get("document").is_some())
+            {
+                values[0].clone()
+            } else {
+                let document = values.first().and_then(Value::as_str).unwrap_or_default();
+                let links = values
+                    .get(1)
+                    .and_then(|value| value.get("links"))
+                    .cloned()
+                    .unwrap_or_else(|| json!([]));
+                let contacts = values.get(2).cloned().unwrap_or_else(|| json!({}));
+                json!({"document":document,"links":links,"contacts":contacts})
+            }
         }
     };
     Ok((value, contexts))
 }
 
 fn normalize_browser_value(app: App, value: Value) -> Result<(Value, String), CliError> {
+    if app == App::BookingV1 {
+        let normalized = json!({"booking":value.get("booking")});
+        return Ok((normalized.clone(), serde_json::to_string(&normalized)?));
+    }
     if app != App::ShopV1 {
         return Ok((value.clone(), serde_json::to_string(&value)?));
     }
@@ -804,11 +853,7 @@ fn task_complete(app: App, value: &Value) -> bool {
             value["issue"]["data"]["searchIssues"][0]["id"] == "ISSUE-7"
                 && value["mutation"]["data"]["updateIssueStatus"]["status"] == "In Progress"
         }
-        App::BookingV1 => {
-            value["search"]["flights"][0]["id"] == "731"
-                && value["selection"]["status"] == "selected"
-                && value["booking"]["booking"]["status"] == "confirmed"
-        }
+        App::BookingV1 => value["booking"]["booking"]["status"] == "confirmed",
         App::DocsV1 => {
             value["document"]
                 .as_str()
@@ -1221,7 +1266,11 @@ pub(super) async fn run(
             fixture: app.id(),
             task: app.goal(),
             task_round_trip_steps: StepPair {
-                reify_tool_round_trips_per_task: app.warm_endpoints().len(),
+                reify_tool_round_trips_per_task: match app {
+                    App::ShopV1 => 3,
+                    App::TrackerV1 => 2,
+                    App::BookingV1 | App::DocsV1 => 1,
+                },
                 scripted_chromium_task_steps: app.task_steps(),
             },
             task_completion: CompletionPair {

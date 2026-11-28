@@ -226,6 +226,8 @@ pub enum ToolKind {
     LinkExtractor,
     /// Return contact details discovered in the document.
     ContactExtractor,
+    /// Return Markdown, links, and contact details from one document fetch.
+    DocumentInspector,
     /// Subscribe to a captured Server-Sent Events stream.
     StreamSubscription,
     /// Send explicit JSON initialization messages and subscribe to WebSocket JSON messages.
@@ -248,7 +250,10 @@ impl ToolKind {
     pub fn is_document(self) -> bool {
         matches!(
             self,
-            Self::DocumentReader | Self::LinkExtractor | Self::ContactExtractor
+            Self::DocumentReader
+                | Self::LinkExtractor
+                | Self::ContactExtractor
+                | Self::DocumentInspector
         )
     }
 }

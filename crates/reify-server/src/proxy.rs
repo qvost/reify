@@ -300,10 +300,7 @@ impl UpstreamProxy {
         let request = self
             .prepare_request(tool, prepared, arguments, auth, headers)
             .await?;
-        let document = matches!(
-            tool.execution_mode,
-            ToolKind::DocumentReader | ToolKind::LinkExtractor | ToolKind::ContactExtractor
-        );
+        let document = tool.execution_mode.is_document();
         let document_url = document.then(|| request.url().clone());
         // Bridge credentials may rotate independently. Never bypass bridge/auth checks.
         let key = (policy == RequestPolicy::Ordinary)
@@ -379,6 +376,13 @@ impl UpstreamProxy {
                     },
                     ToolKind::ContactExtractor => ContentBlock::Json {
                         json: json!(document.contact_points()),
+                    },
+                    ToolKind::DocumentInspector => ContentBlock::Json {
+                        json: json!({
+                            "document": document.markdown(None),
+                            "links": document.links(),
+                            "contacts": document.contact_points(),
+                        }),
                     },
                     ToolKind::WireRpc
                     | ToolKind::Workflow
@@ -713,13 +717,8 @@ impl UpstreamProxy {
             && request.url().username().is_empty()
             && request.url().password().is_none())
         .then(|| {
-            self.cache.key(
-                matches!(
-                    tool.execution_mode,
-                    ToolKind::DocumentReader | ToolKind::LinkExtractor | ToolKind::ContactExtractor
-                ),
-                request.url().as_str(),
-            )
+            self.cache
+                .key(tool.execution_mode.is_document(), request.url().as_str())
         })
     }
 

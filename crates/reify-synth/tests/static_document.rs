@@ -16,7 +16,7 @@ fn empty_capture_compiles_typed_document_tools() {
         .synthesize_for_page(&target, &[], &auth, &final_url)
         .unwrap();
     assert_eq!(output.primary_tool_name, "read_document");
-    assert_eq!(output.tools.len(), 3);
+    assert_eq!(output.tools.len(), 4);
     assert_eq!(
         output.tools,
         engine
@@ -28,6 +28,7 @@ fn empty_capture_compiles_typed_document_tools() {
         ("read_document", ToolKind::DocumentReader),
         ("list_links", ToolKind::LinkExtractor),
         ("get_contact_points", ToolKind::ContactExtractor),
+        ("inspect_page", ToolKind::DocumentInspector),
     ]) {
         assert_eq!(tool.definition.name, name);
         assert_eq!(tool.execution_mode, kind);
@@ -92,7 +93,7 @@ fn hydration_json_is_not_misclassified_as_a_wire_api() {
     let output = SynthEngine::new()
         .synthesize(&target, &[hydration], &AuthContext::default())
         .unwrap();
-    assert_eq!(output.tools.len(), 3);
+    assert_eq!(output.tools.len(), 4);
     assert!(
         output
             .tools
@@ -119,7 +120,7 @@ fn discovered_pages_become_deterministic_scoped_granular_readers() {
     let output = engine
         .synthesize_with_documents(&target, &[], &AuthContext::default(), &target.url, &urls)
         .unwrap();
-    assert_eq!(output.tools.len(), 6);
+    assert_eq!(output.tools.len(), 7);
     let mut reversed = urls.clone();
     reversed.reverse();
     assert_eq!(
@@ -135,7 +136,7 @@ fn discovered_pages_become_deterministic_scoped_granular_readers() {
             .unwrap()
             .tools
     );
-    for tool in output.tools.iter().skip(3) {
+    for tool in output.tools.iter().skip(4) {
         assert!(!tool.is_mutation);
         assert_eq!(tool.execution_mode, ToolKind::DocumentReader);
         assert_eq!(

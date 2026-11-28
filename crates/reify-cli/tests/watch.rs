@@ -177,7 +177,7 @@ async fn watch_once_succeeds_on_mock_target() {
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("[REIFY WATCH] Monitoring:"));
-    assert!(stdout.contains("[BASELINE] 3 tools active. Schema Hash:"));
+    assert!(stdout.contains("[BASELINE] 4 tools active. Schema Hash:"));
     assert!(stdout.contains("[OK]"));
 }
 

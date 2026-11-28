@@ -71,7 +71,7 @@ async fn crawls_four_sections_in_parallel_and_follows_one_more_level() {
             &output.documents,
         )
         .unwrap();
-    assert_eq!(compiled.tools.len(), 8);
+    assert_eq!(compiled.tools.len(), 9);
     assert!(
         compiled
             .tools

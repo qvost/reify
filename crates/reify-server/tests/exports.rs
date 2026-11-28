@@ -326,7 +326,7 @@ async fn prompts_are_tailored_validated_and_inert() {
     let server = server();
     let (token, _) = mount(&server, &base, &[], AuthContext::default()).await;
     let (_, _, list) = call(&server, "prompts/list", json!({}), Some(&token)).await;
-    assert_eq!(list["result"]["prompts"].as_array().unwrap().len(), 3);
+    assert_eq!(list["result"]["prompts"].as_array().unwrap().len(), 4);
     let name = list["result"]["prompts"][0]["name"].as_str().unwrap();
     for args in [
         json!({}),
@@ -489,7 +489,7 @@ async fn benchmark_prepared_export_lists() {
         let (field, count) = if method == "resources/list" {
             ("resources", 2)
         } else {
-            ("prompts", 3)
+            ("prompts", 4)
         };
         let iterations = 10_000u32;
         let start = Instant::now();
@@ -585,7 +585,7 @@ async fn list_envelopes_match_owned_models_for_json_sse_and_escaped_ids() {
                     assert_eq!(*result, expected);
                     let expected_count = match (mount.is_some(), method) {
                         (true, "resources/list") => 2,
-                        (true, "prompts/list") => 3,
+                        (true, "prompts/list") => 4,
                         _ => 0,
                     };
                     assert_eq!(result[field].as_array().unwrap().len(), expected_count);

@@ -377,7 +377,7 @@ fn sparse_capture_optional_body_and_empty_goals() {
         .synthesize(&target, &frames, &AuthContext::default())
         .unwrap();
     assert_eq!(fallback.primary_tool_name, "read_document");
-    assert_eq!(fallback.tools.len(), 3);
+    assert_eq!(fallback.tools.len(), 4);
 }
 #[test]
 fn query_name_collisions_and_graphql_operations_are_deterministic() {
@@ -430,7 +430,7 @@ fn unrelated_domains_and_non_json_traffic_produce_only_document_tools() {
         let output = SynthEngine::new()
             .synthesize(&target, &[frame], &AuthContext::default())
             .unwrap();
-        assert_eq!(output.tools.len(), 3);
+        assert_eq!(output.tools.len(), 4);
         assert!(
             output
                 .tools

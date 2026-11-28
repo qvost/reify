@@ -1,7 +1,7 @@
 #[path = "../../../test-support/workflow.rs"]
 mod fixture;
 use reify_core::domain::{
-    CompiledTool, ToolKind,
+    AuthContext, CapturedFrame, CompiledTool, ResourceType, Target, ToolKind,
     workflow::{JsonPath, WorkflowSource, WorkflowSpec},
 };
 use reify_synth::{
@@ -9,6 +9,7 @@ use reify_synth::{
     workflow::{compile, recipe_schema},
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 #[test]
 fn workflow_compilation_pins_tools_and_preserves_nested_types() {
@@ -79,6 +80,137 @@ fn workflow_compilation_pins_tools_and_preserves_nested_types() {
         .unwrap()
         .validate(&serde_json::to_value(&recipe).unwrap())
         .unwrap();
+}
+
+fn booking_capture() -> [CapturedFrame; 3] {
+    let timestamp = chrono::Utc::now();
+    [
+        (
+            "https://example.test/api/flights/search?origin=SFO&destination=SEA&date=2026-12-15",
+            "GET",
+            None,
+            json!({"flights":[{"id":"731","number":"RF731"}]}),
+        ),
+        (
+            "https://example.test/api/flights/731/select",
+            "POST",
+            Some(json!({"seat":"12A"})),
+            json!({"status":"selected","flightId":"731"}),
+        ),
+        (
+            "https://example.test/api/bookings",
+            "POST",
+            Some(json!({"flight":{"id":"731"},"passenger":{"first_name":"Ada","last_name":"Lovelace"}})),
+            json!({"booking":{"id":"B-1","status":"confirmed"}}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (url, method, request_body, response_body))| CapturedFrame {
+        id: uuid::Uuid::new_v4(),
+        url: url.parse().unwrap(),
+        method: method.into(),
+        request_headers: if request_body.is_some() {
+            HashMap::from([("content-type".into(), "application/json".into())])
+        } else {
+            HashMap::new()
+        },
+        request_body,
+        status_code: 200,
+        response_headers: HashMap::from([("content-type".into(), "application/json".into())]),
+        response_body: Some(response_body),
+        timestamp: timestamp + chrono::Duration::seconds(index as i64),
+        resource_type: ResourceType::Fetch,
+    })
+    .collect::<Vec<_>>()
+    .try_into()
+    .unwrap()
+}
+
+#[test]
+fn capture_synthesis_binds_sequential_rest_values_without_replaying_samples() {
+    let frames = booking_capture();
+    let target = Target::new(
+        "https://example.test",
+        Some("search flights select a flight book a passenger itinerary".into()),
+    )
+    .unwrap();
+    let output = reify_synth::SynthEngine::new()
+        .synthesize(&target, &frames, &AuthContext::default())
+        .unwrap();
+    let workflow = output
+        .tools
+        .iter()
+        .find(|tool| tool.execution_mode == ToolKind::Workflow)
+        .expect("captured booking workflow");
+    let pipeline = workflow.execution.pipeline.as_ref().unwrap();
+    assert_eq!(pipeline.steps.len(), 3);
+    let flight_id = pipeline.steps[1]
+        .bindings
+        .iter()
+        .find(|binding| binding.target == "/flight_id")
+        .expect("flight ID binding");
+    assert_eq!(
+        flight_id.source,
+        WorkflowSource::Step {
+            step: pipeline.steps[0].id.clone(),
+            path: JsonPath::parse("$.flights[0].id").unwrap(),
+        }
+    );
+    assert!(
+        pipeline.steps[2].bindings.iter().any(|binding| {
+            binding.target == "/body/flight/id"
+                && binding.source
+                    == WorkflowSource::Step {
+                        step: pipeline.steps[1].id.clone(),
+                        path: JsonPath::parse("$.flightId").unwrap(),
+                    }
+        }),
+        "{:#?}",
+        pipeline.steps[2].bindings
+    );
+    let serialized = serde_json::to_string(workflow).unwrap();
+    for captured in ["731", "SFO", "Ada", "Lovelace", "12A"] {
+        assert!(!serialized.contains(captured));
+    }
+
+    let prepared = PreparedTool::new(workflow).unwrap();
+    let input = json!({
+        (pipeline.steps[0].id.clone()): {"origin":"SFO","destination":"SEA","date":"2026-12-15"},
+        (pipeline.steps[1].id.clone()): {"body":{"seat":"12A"}},
+        (pipeline.steps[2].id.clone()): {"body":{"passenger":{"first_name":"Ada","last_name":"Lovelace"}}}
+    });
+    prepared.validate_arguments(&input).unwrap();
+    let pipeline = prepared.pipeline().unwrap();
+    let search = json!({"flights":[{"id":"live-flight","number":"RF731"}]});
+    let select = json!({"status":"selected","flightId":"live-flight"});
+    let search_args = pipeline.arguments(0, &input, &[]).unwrap();
+    let select_args = pipeline
+        .arguments(1, &input, std::slice::from_ref(&search))
+        .unwrap();
+    assert_eq!(select_args["flight_id"], "live-flight");
+    assert_eq!(
+        pipeline.steps[1]
+            .renderer
+            .render(&select_args)
+            .unwrap()
+            .url
+            .path(),
+        "/api/flights/live-flight/select"
+    );
+    let booking_args = pipeline
+        .arguments(2, &input, &[search.clone(), select.clone()])
+        .unwrap();
+    assert_eq!(booking_args["body"]["flight"]["id"], "live-flight");
+    let result = pipeline
+        .result(
+            &input,
+            &[search, select, json!({"booking":{"status":"confirmed"}})],
+        )
+        .unwrap();
+    assert_eq!(result["result"]["booking"]["status"], "confirmed");
+    assert_eq!(result["completedSteps"].as_array().unwrap().len(), 3);
+    assert_ne!(search_args, Value::Null);
 }
 #[test]
 fn read_only_workflows_publish_conservative_nonmutating_annotations() {

@@ -11,7 +11,7 @@ use http::{HeaderMap, Request, StatusCode, Uri};
 use reify_core::{
     ReifyError,
     cache::CacheKey,
-    domain::{AuthContext, Target, workflow::WorkflowSpec},
+    domain::{AuthContext, CapturedFrame, ResourceType, Target, workflow::WorkflowSpec},
     mcp::{ContentBlock, PROTOCOL_VERSION},
 };
 use reify_server::{
@@ -55,6 +55,9 @@ async fn endpoint(
         .push((uri.to_string(), body.clone()));
     let fail = *state.fail.lock().unwrap();
     match uri.path() {
+        "/search" if uri.query() == Some("q=auto") => {
+            Json(json!({"items":[{"id":"42"}]})).into_response()
+        }
         "/search" => {
             if fail == Some("503") {
                 return (StatusCode::SERVICE_UNAVAILABLE, "private-error-body").into_response();
@@ -89,8 +92,11 @@ async fn endpoint(
             }
             Json(json!({"id":42,"private":"intermediate-secret"})).into_response()
         }
+        "/items/42" => Json(json!({"id":43})).into_response(),
         "/saved" => {
-            assert_eq!(body, json!({"id":42,"title":"雪 & rust","enabled":true}));
+            assert!(matches!(body["id"].as_i64(), Some(42 | 43)));
+            assert_eq!(body["title"], "雪 & rust");
+            assert_eq!(body["enabled"], true);
             if fail == Some("mutation") {
                 return (StatusCode::BAD_GATEWAY, "private-error-body").into_response();
             }
@@ -201,6 +207,97 @@ async fn macro_executes_sequentially_once_with_typed_dependencies_and_no_cached_
     assert_eq!(requests[0].0, "/search?q=rust+%26+caf%C3%A9");
     assert_eq!(requests[1].0, "/items/a%2Fb%3Fc=1");
     assert_eq!(requests[2].0, "/saved");
+    task.abort();
+}
+
+#[tokio::test]
+async fn captured_rest_flow_executes_as_an_automatically_synthesized_macro() {
+    let (base, state, task) = upstream(false).await;
+    let time = chrono::Utc::now();
+    let frames = [
+        (
+            format!("{base}/search?q=auto"),
+            "GET",
+            None,
+            json!({"items":[{"id":"42"}]}),
+        ),
+        (
+            format!("{base}/items/42"),
+            "GET",
+            None,
+            json!({"id":43,"private":"captured-only"}),
+        ),
+        (
+            format!("{base}/saved"),
+            "POST",
+            Some(json!({"id":43,"title":"雪 & rust","enabled":true})),
+            json!({"saved":{"id":42}}),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(
+        |(index, (url, method, request_body, response_body))| CapturedFrame {
+            id: uuid::Uuid::new_v4(),
+            url: url.parse().unwrap(),
+            method: method.into(),
+            request_headers: if request_body.is_some() {
+                std::collections::HashMap::from([(
+                    "content-type".into(),
+                    "application/json".into(),
+                )])
+            } else {
+                std::collections::HashMap::new()
+            },
+            request_body,
+            status_code: 200,
+            response_headers: std::collections::HashMap::from([(
+                "content-type".into(),
+                "application/json".into(),
+            )]),
+            response_body: Some(response_body),
+            timestamp: time + chrono::Duration::seconds(index as i64),
+            resource_type: ResourceType::Fetch,
+        },
+    )
+    .collect::<Vec<_>>();
+    let target = Target::new(&base, None).unwrap();
+    let tools = reify_synth::SynthEngine::new()
+        .synthesize(&target, &frames, &AuthContext::default())
+        .unwrap()
+        .tools;
+    let macro_tool = tools
+        .iter()
+        .find(|tool| tool.execution_mode == reify_core::domain::ToolKind::Workflow)
+        .expect("automatically synthesized workflow");
+    assert_eq!(
+        macro_tool.execution.pipeline.as_ref().unwrap().steps.len(),
+        3,
+        "{}",
+        macro_tool.definition.name
+    );
+    let pipeline = macro_tool.execution.pipeline.as_ref().unwrap();
+    let arguments = json!({
+        (pipeline.steps[0].id.clone()):{"q":"auto"},
+        (pipeline.steps[2].id.clone()):{"body":{"title":"雪 & rust","enabled":true}}
+    });
+    let serialized = serde_json::to_string(macro_tool).unwrap();
+    assert!(!serialized.contains("captured-only"));
+    assert!(!serialized.contains("\"43\""));
+    let result = UpstreamProxy::new()
+        .unwrap()
+        .execute(macro_tool, &arguments, &AuthContext::default())
+        .await
+        .unwrap();
+    assert!(!result.result.is_error);
+    assert_eq!(
+        content(&result.result),
+        json!({
+            "result":{"saved":{"id":42,"ok":true}},
+            "completedSteps":pipeline.steps.iter().map(|step| step.id.clone()).collect::<Vec<_>>()
+        })
+    );
+    assert_eq!(state.requests.lock().unwrap().len(), 3);
     task.abort();
 }
 #[tokio::test]

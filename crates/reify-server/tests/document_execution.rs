@@ -14,6 +14,10 @@ use reify_core::{
 };
 use reify_server::{ReifyServer, proxy::UpstreamProxy};
 use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use tower::ServiceExt;
 
 const BLOG: &str = r#"<!doctype html>
@@ -80,7 +84,7 @@ async fn document_tools_fetch_and_extract_the_canonical_page() {
         reify_synth::SynthEngine::new().into(),
     );
     let mount = server.mount(target.clone()).await.unwrap();
-    assert_eq!(mount.app.tools.len(), 3);
+    assert_eq!(mount.app.tools.len(), 4);
     assert!(
         mount
             .app
@@ -210,6 +214,90 @@ async fn document_tools_fetch_and_extract_the_canonical_page() {
     assert!(again.cache_hit);
     assert_eq!(again.token, mount.token);
 
+    upstream.abort();
+}
+
+#[tokio::test]
+async fn inspect_page_returns_all_views_from_one_mcp_call_and_one_fetch() {
+    let Some(listener) = environment::loopback_listener().await else {
+        return;
+    };
+    async fn page(
+        axum::extract::State(calls): axum::extract::State<Arc<AtomicUsize>>,
+    ) -> Html<&'static str> {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Html(
+            "<main><h1>Research</h1><p>Useful evidence.</p><a href='/methods'>Methods</a><a href='mailto:team@example.org'>Email</a></main>",
+        )
+    }
+    let address = listener.local_addr().unwrap();
+    let base = format!("http://{address}");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let upstream_calls = Arc::clone(&calls);
+    let upstream = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new()
+                .route("/", get(page))
+                .with_state(upstream_calls),
+        )
+        .await
+        .unwrap();
+    });
+    let server = ReifyServer::new(
+        reify_probe::ProbeEngine::with_chromium("/missing/reify-test-chromium").into(),
+        reify_synth::SynthEngine::new().into(),
+    );
+    let mount = server
+        .mount(Target::new(&base, None).unwrap())
+        .await
+        .unwrap();
+    let before = calls.load(Ordering::SeqCst);
+    let response = server
+        .router()
+        .oneshot(
+            Request::post("/mcp")
+                .header("content-type", "application/json")
+                .header("accept", "application/json")
+                .header("mcp-protocol-version", PROTOCOL_VERSION)
+                .header("mcp-method", "tools/call")
+                .header("mcp-name", "inspect_page")
+                .body(Body::from(
+                    json!({
+                        "jsonrpc":"2.0",
+                        "id":2,
+                        "method":"tools/call",
+                        "params":{
+                            "name":"inspect_page",
+                            "arguments":{},
+                            "_meta":{
+                                "io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,
+                                "io.modelcontextprotocol/clientCapabilities":{},
+                                "reify/mount":mount.token
+                            }
+                        }
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    let result: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(result["result"]["isError"], false);
+    let inspected: serde_json::Value =
+        serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(
+        inspected["document"]
+            .as_str()
+            .unwrap()
+            .contains("# Research")
+    );
+    assert_eq!(inspected["links"][0]["href"], format!("{base}/methods"));
+    assert_eq!(inspected["contacts"]["emails"], json!(["team@example.org"]));
+    assert_eq!(calls.load(Ordering::SeqCst) - before, 1);
     upstream.abort();
 }
 

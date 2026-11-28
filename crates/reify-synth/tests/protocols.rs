@@ -99,6 +99,58 @@ fn introspection_generates_typed_queries_mutations_enums_recursive_inputs_and_ou
             && tool.is_mutation
     }));
 }
+
+#[test]
+fn observed_graphql_root_fields_replace_duplicate_introspection_tools() {
+    let observed_query = frame(
+        json!({
+            "query":"query SearchBooks($filter: SearchFilter!) { searchBooks(filter: $filter) { id title status } }",
+            "operationName":"SearchBooks",
+            "variables":{"filter":{"query":"captured"}}
+        }),
+        Some(json!({"data":{"searchBooks":[]}})),
+    );
+    let observed_mutation = frame(
+        json!({
+            "query":"mutation RenameBook($id: ID!, $title: String!) { renameBook(id: $id, title: $title) { id title } }",
+            "operationName":"RenameBook",
+            "variables":{"id":"captured","title":"captured"}
+        }),
+        Some(json!({"data":{"renameBook":{"id":"7","title":"Book"}}})),
+    );
+    let catalog = tools(&[introspection(), observed_query, observed_mutation], None).unwrap();
+
+    assert_eq!(
+        catalog.len(),
+        2,
+        "{:#?}",
+        catalog
+            .iter()
+            .map(|t| &t.definition.name)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        catalog
+            .iter()
+            .any(|tool| tool.definition.name == "search_books")
+    );
+    assert!(
+        catalog
+            .iter()
+            .any(|tool| tool.definition.name == "rename_book")
+    );
+    assert!(catalog.iter().all(|tool| {
+        !tool.definition.name.starts_with("reify_")
+            && tool
+                .definition
+                .output_schema
+                .as_ref()
+                .is_some_and(|schema| {
+                    schema.to_string().contains("searchBooks")
+                        || schema.to_string().contains("renameBook")
+                })
+    }));
+}
 fn tools_from_schema_mutations() -> Vec<reify_core::domain::CompiledTool> {
     tools(&[introspection()], Some("rename book")).unwrap()
 }
@@ -161,10 +213,8 @@ fn introspection_requires_observed_sse_before_advertising_subscription_root() {
         .response_headers
         .insert("x-reify-stream".into(), "sse".into());
     let tools = tools(&[introspection(), stream], Some("book changed")).unwrap();
-    assert!(tools.iter().any(
-        |tool| tool.definition.name == "reify_subscription_book_changed"
-            && tool.execution_mode == ToolKind::StreamSubscription
-    ));
+    assert!(tools.iter().any(|tool| tool.definition.name == "changes"
+        && tool.execution_mode == ToolKind::StreamSubscription));
 }
 #[test]
 fn malformed_ambiguous_and_hostile_documents_are_rejected_without_panics() {
@@ -262,7 +312,7 @@ fn introspection_enriches_observed_and_discovered_graphql_websocket_subscription
     let catalog = tools(&[introspection(), ws], Some("book changed")).unwrap();
     let generated = catalog
         .iter()
-        .find(|tool| tool.definition.name == "reify_subscription_book_changed")
+        .find(|tool| tool.definition.name == "changed")
         .unwrap();
     assert_eq!(generated.execution_mode, ToolKind::WebSocketSubscription);
     let prepared = PreparedTool::new(generated).unwrap();

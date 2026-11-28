@@ -2611,6 +2611,7 @@ dependencies = [
  "chrono",
  "graphql-parser",
  "jsonschema",
+ "percent-encoding",
  "regex",
  "reify-core",
  "serde",
