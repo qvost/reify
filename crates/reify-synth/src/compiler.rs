@@ -477,6 +477,7 @@ pub struct RenderedRequest {
 pub struct PreparedTool {
     pipeline: Option<crate::workflow::PreparedWorkflow>,
     validator: jsonschema::Validator,
+    output_validator: Option<jsonschema::Validator>,
     message_validator: Option<jsonschema::Validator>,
     properties: BTreeSet<String>,
     required: Vec<String>,
@@ -532,6 +533,13 @@ impl PreparedTool {
         }
         let validator = jsonschema::validator_for(&tool.definition.input_schema)
             .map_err(|e| invalid(format!("invalid input schema: {e}")))?;
+        let output_validator = tool
+            .definition
+            .output_schema
+            .as_ref()
+            .map(jsonschema::validator_for)
+            .transpose()
+            .map_err(|_| invalid("invalid output schema"))?;
         let message_validator = if tool.execution_mode == ToolKind::WebSocketSubscription {
             let schema = tool
                 .definition
@@ -584,6 +592,7 @@ impl PreparedTool {
                 None
             },
             validator,
+            output_validator,
             message_validator,
             properties,
             required,
@@ -598,6 +607,15 @@ impl PreparedTool {
     /// Access a bounded sequential workflow, when this is a workflow tool.
     pub fn pipeline(&self) -> Option<&crate::workflow::PreparedWorkflow> {
         self.pipeline.as_ref()
+    }
+    /// Enforce declared JSON output. None represents a non-JSON response.
+    pub fn validate_output(&self, output: Option<&Value>) -> Result<(), ReifyError> {
+        if let Some(validator) = &self.output_validator
+            && !output.is_some_and(|output| validator.is_valid(output))
+        {
+            return Err(invalid("upstream output differs from declared schema"));
+        }
+        Ok(())
     }
     /// Check one received JSON message against the observed output shape.
     pub fn validate_websocket_message(&self, message: &Value) -> Result<(), ReifyError> {

@@ -91,6 +91,7 @@ struct ToolSseStream {
     websocket_messages: Option<Vec<Value>>,
     structured_output: bool,
     projection: Option<FieldProjection>,
+    renderer: reify_synth::compiler::PreparedTool,
     heal: bool,
     status: u16,
     chunk_index: usize,
@@ -127,8 +128,10 @@ impl ToolSseStream {
                         self.collected.extend_from_slice(&chunk);
                         json!({"chunk":String::from_utf8_lossy(&chunk),"index":self.chunk_index})
                     };
-                    // Projection needs complete JSON; do not also publish unprojected chunks.
-                    if self.projection.is_some() {
+                    // Projection and schema-bound HTTP output require complete JSON.
+                    if self.projection.is_some()
+                        || (self.structured_output && self.websocket_messages.is_none())
+                    {
                         continue;
                     }
                     let notification = json!({
@@ -168,6 +171,7 @@ impl ToolSseStream {
         {
             self.state.healing.submit_observed(event, &self.cached);
         }
+        validate_tool_output(&mut upstream.result, &self.renderer);
         let structured = crate::proxy::prepare_tool_content(
             &mut upstream.result,
             self.projection.as_ref(),
@@ -669,6 +673,7 @@ pub(crate) async fn handle(
                             .then(Vec::new),
                             structured_output: tool.definition.output_schema.is_some(),
                             projection,
+                            renderer: renderer.clone(),
                             heal: tool.execution_mode == ToolKind::WireRpc,
                             status: upstream.status,
                             chunk_index: 0,
@@ -713,6 +718,7 @@ pub(crate) async fn handle(
                 {
                     state.healing.submit_observed(event, cached);
                 }
+                validate_tool_output(&mut upstream.result, renderer);
                 let structured = crate::proxy::prepare_tool_content(
                     &mut upstream.result,
                     projection.as_ref(),
@@ -750,6 +756,25 @@ pub(crate) async fn handle(
         _ => error(StatusCode::NOT_FOUND, id, -32601, "Method not found"),
     }
 }
+fn validate_tool_output(
+    result: &mut reify_core::mcp::ToolCallResult,
+    renderer: &reify_synth::compiler::PreparedTool,
+) {
+    if result.is_error {
+        return;
+    }
+    let output = match result.content.as_slice() {
+        [reify_core::mcp::ContentBlock::Json { json }] => Some(json),
+        _ => None,
+    };
+    if renderer.validate_output(output).is_err() {
+        result.content = vec![reify_core::mcp::ContentBlock::Text {
+            text: "Upstream output does not match the tool's output schema".into(),
+        }];
+        result.is_error = true;
+    }
+}
+
 fn app_scope(app: &CachedApp) -> CacheScope {
     if app.target.goal.is_some()
         || app

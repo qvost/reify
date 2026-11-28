@@ -2,6 +2,7 @@ use axum::{
     Json, Router,
     body::{Body, Bytes, to_bytes},
     extract::State,
+    response::IntoResponse,
     routing::any,
 };
 use http::{HeaderMap, Request, StatusCode, Uri};
@@ -23,6 +24,7 @@ struct UpstreamCall {
     uri: Uri,
     body: Value,
 }
+type UpstreamState = (Arc<Mutex<Vec<UpstreamCall>>>, Value, bool);
 
 struct Fixture {
     server: ReifyServer,
@@ -55,29 +57,47 @@ impl Reply {
 }
 
 async fn fixture(payload: Value, output_schema: Option<Value>, method: &str) -> Fixture {
+    fixture_with_body(payload, output_schema, method, false).await
+}
+
+async fn fixture_with_body(
+    payload: Value,
+    output_schema: Option<Value>,
+    method: &str,
+    raw_text: bool,
+) -> Fixture {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/products", listener.local_addr().unwrap());
-    let router = Router::new()
-        .route(
-            "/products",
-            any(
-                |State((calls, payload)): State<(Arc<Mutex<Vec<UpstreamCall>>>, Value)>,
-                 uri: Uri,
-                 body: Bytes| async move {
-                    calls.lock().unwrap().push(UpstreamCall {
-                        uri,
-                        body: if body.is_empty() {
-                            Value::Null
+    let router =
+        Router::new()
+            .route(
+                "/products",
+                any(
+                    |State((calls, payload, raw_text)): State<UpstreamState>,
+                     uri: Uri,
+                     body: Bytes| async move {
+                        calls.lock().unwrap().push(UpstreamCall {
+                            uri,
+                            body: if body.is_empty() {
+                                Value::Null
+                            } else {
+                                serde_json::from_slice(&body).unwrap()
+                            },
+                        });
+                        if raw_text {
+                            (
+                                [("cache-control", "max-age=60")],
+                                payload.as_str().unwrap().to_owned(),
+                            )
+                                .into_response()
                         } else {
-                            serde_json::from_slice(&body).unwrap()
-                        },
-                    });
-                    ([("cache-control", "max-age=60")], Json(payload))
-                },
-            ),
-        )
-        .with_state((Arc::clone(&calls), payload));
+                            ([("cache-control", "max-age=60")], Json(payload)).into_response()
+                        }
+                    },
+                ),
+            )
+            .with_state((Arc::clone(&calls), payload, raw_text));
     let upstream = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let target = Target::new(&url, None).unwrap();
     let tool = CompiledTool {
@@ -465,4 +485,39 @@ async fn projections_are_per_call_and_do_not_change_cached_upstream_bytes() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].uri.query(), Some("q=widgets"));
     assert_eq!(calls[0].body, Value::Null);
+}
+
+#[tokio::test]
+async fn upstream_output_schema_violations_are_tool_failures_in_json_and_sse() {
+    let schema = json!({
+        "type":"object", "required":["id"], "additionalProperties":false,
+        "properties":{"id":{"type":"integer"}}
+    });
+    for (payload, raw_text) in [
+        (json!({"id":"upstream-output-secret"}), false),
+        (json!({"other":"upstream-output-secret"}), false),
+        (json!("upstream-output-secret"), false),
+        (json!("upstream-output-secret"), true),
+    ] {
+        let fixture = fixture_with_body(payload, Some(schema.clone()), "POST", raw_text).await;
+        for accept in ["application/json", "text/event-stream"] {
+            for projection in [false, true] {
+                let arguments = if projection {
+                    json!({"query":"widgets","_select":["id"]})
+                } else {
+                    json!({"query":"widgets"})
+                };
+                let reply = fixture.call(accept, arguments).await;
+                assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+                assert_eq!(reply.body["result"]["isError"], true, "{}", reply.body);
+                assert!(reply.body["result"].get("structuredContent").is_none());
+                assert!(!reply.body.to_string().contains("upstream-output-secret"));
+                assert!(
+                    !serde_json::to_string(&reply.notifications)
+                        .unwrap()
+                        .contains("upstream-output-secret")
+                );
+            }
+        }
+    }
 }
