@@ -1,4 +1,6 @@
-use super::{CacheScope, McpError, McpRequest, PROTOCOL_VERSION};
+use super::{
+    CacheScope, McpError, McpRequest, SUPPORTED_PROTOCOL_VERSIONS, is_supported_protocol_version,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::{HeaderMap, HeaderValue};
 use std::borrow::Cow;
@@ -116,21 +118,48 @@ impl<'a> McpHeaders<'a> {
                 "HeaderMismatch (-32020): missing or unequal routing metadata".into(),
             )
         };
-        let version = request
-            .params
-            .as_ref()
-            .and_then(|p| p.get("_meta"))
-            .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
-            .and_then(|v| v.as_str());
+        let params = request.params.as_ref();
+        let version = if request.method == "initialize" {
+            params
+                .and_then(|p| p.get("protocolVersion"))
+                .and_then(|v| v.as_str())
+                .or_else(|| {
+                    params
+                        .and_then(|p| p.get("_meta"))
+                        .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+                        .and_then(|v| v.as_str())
+                })
+        } else {
+            params
+                .and_then(|p| p.get("_meta"))
+                .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+                .and_then(|v| v.as_str())
+        };
+        if request.method == "initialize" {
+            if version.is_none_or(|version| !is_supported_protocol_version(version))
+                || self
+                    .protocol_version
+                    .is_some_and(|header_version| Some(header_version) != version)
+                || self.method.is_some_and(|method| method != "initialize")
+            {
+                return Err(McpError::ProtocolViolation(format!(
+                    "unsupported or mismatched protocol version; supported: {SUPPORTED_PROTOCOL_VERSIONS:?}"
+                )));
+            }
+            return Ok(());
+        }
         if self.method != Some(request.method.as_str())
             || self.protocol_version.is_none()
             || self.protocol_version != version
         {
             return Err(mismatch());
         }
-        if self.protocol_version != Some(PROTOCOL_VERSION) {
+        if !self
+            .protocol_version
+            .is_some_and(is_supported_protocol_version)
+        {
             return Err(McpError::ProtocolViolation(format!(
-                "unsupported protocol version; supported: {PROTOCOL_VERSION}"
+                "unsupported protocol version; supported: {SUPPORTED_PROTOCOL_VERSIONS:?}"
             )));
         }
         let key = match request.method.as_str() {

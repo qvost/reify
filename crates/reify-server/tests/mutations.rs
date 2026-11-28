@@ -71,7 +71,8 @@ async fn synthesized_forms_replay_exact_encoding_once_and_validate_before_sendin
         assert_eq!(
             response.result.content,
             vec![ContentBlock::Text {
-                text: "accepted".into()
+                text: "<untrusted-upstream-content>\naccepted\n</untrusted-upstream-content>"
+                    .into()
             }]
         );
         assert!(

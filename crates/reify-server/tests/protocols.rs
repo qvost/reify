@@ -211,6 +211,87 @@ async fn grpc_web_binary_text_proto_json_and_mcp_structured_results() {
         }
     }
 }
+
+#[tokio::test]
+async fn invalid_tool_arguments_return_safe_actionable_schema_hints() {
+    let base = "http://example.test";
+    let observed = reify_core::domain::CapturedFrame {
+        id: uuid::Uuid::new_v4(),
+        url: format!("{base}/api").parse().unwrap(),
+        method: "POST".into(),
+        request_headers: HashMap::from([("content-type".into(), "application/json".into())]),
+        request_body: Some(json!({"query":"observed"})),
+        status_code: 200,
+        response_headers: HashMap::from([("content-type".into(), "application/json".into())]),
+        response_body: Some(json!({"ok":true})),
+        timestamp: chrono::Utc::now(),
+        resource_type: reify_core::domain::ResourceType::Fetch,
+    };
+    let mut tool = reify_synth::SynthEngine::new()
+        .synthesize(
+            &reify_core::domain::Target::new(base, None).unwrap(),
+            &[observed],
+            &AuthContext::default(),
+        )
+        .unwrap()
+        .tools
+        .remove(0);
+    tool.definition.input_schema = json!({
+        "type":"object",
+        "properties":{
+            "query":{"type":"string"},
+            "mode":{"type":"string","enum":["safe","strict","public","private","internal","preview","archived","legacy","future"]}
+        },
+        "required":["query"],
+        "additionalProperties":false
+    });
+    let (server, token, name) = mounted(base, tool).await;
+    let response = server
+        .router()
+        .oneshot(invocation(
+            &token,
+            &name,
+            json!({"mode":"secret-raw-value","unexpected":"private-input"}),
+            false,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), http::StatusCode::BAD_REQUEST);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert_eq!(body["error"]["code"], -32602);
+    let message = body["error"]["message"].as_str().unwrap();
+    assert!(message.contains("missing required keys"));
+    assert!(message.contains("unexpected key: unexpected"));
+    assert!(message.contains("safe"));
+    assert!(message.contains("strict"));
+    assert!(!message.contains("future"));
+    assert!(!message.contains("secret-raw-value"));
+    assert!(!message.contains("private-input"));
+    assert_eq!(body["error"]["data"]["hints"].as_array().unwrap().len(), 3);
+
+    let response = server
+        .router()
+        .oneshot(invocation(
+            &token,
+            &name,
+            json!({"query":42,"mode":"safe"}),
+            false,
+        ))
+        .await
+        .unwrap();
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("$.query must be string")
+    );
+    assert!(!body["error"]["message"].as_str().unwrap().contains("42"));
+}
 #[tokio::test]
 async fn grpc_status_compression_truncation_and_wrong_content_type_are_errors() {
     for case in [

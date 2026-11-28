@@ -709,7 +709,8 @@ async fn sse_subscriptions_render_path_arguments_send_event_stream_accept_and_by
         assert_eq!(
             response.result.content,
             vec![ContentBlock::Text {
-                text: "data: {\"id\":1}\n\n".into()
+                text: "<untrusted-upstream-content>\ndata: {\"id\":1}\n\n\n</untrusted-upstream-content>"
+                    .into()
             }]
         );
     }

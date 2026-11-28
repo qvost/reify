@@ -213,6 +213,16 @@ pub(crate) fn finish(mut response: Response, ttl: Duration, scope: CacheScope) -
     headers.insert("cache-control", HeaderValue::from_static("no-store"));
     response
 }
+
+/// Replace the default response revision with the version negotiated by the client.
+pub(crate) fn set_protocol_version(mut response: Response, version: &str) -> Response {
+    if let Ok(version) = HeaderValue::from_str(version) {
+        response
+            .headers_mut()
+            .insert("mcp-protocol-version", version);
+    }
+    response
+}
 /// Format one JSON-RPC message as an SSE `message` event.
 pub(crate) fn sse_message(value: &Value) -> Result<Event, ReifyError> {
     Ok(Event::default()

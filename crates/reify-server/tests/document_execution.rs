@@ -139,7 +139,7 @@ async fn document_tools_fetch_and_extract_the_canonical_page() {
         let ContentBlock::Text { text } = invoke(0, json!({"section": section})).await else {
             panic!("expected Markdown");
         };
-        assert!(text.starts_with("## Methods\n"));
+        assert!(text.contains("<untrusted-upstream-content>\n## Methods\n"));
         assert!(text.contains("### Details\n"));
         assert!(!text.contains("## Results"));
         assert!(!text.contains("Field Notes"));

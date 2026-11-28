@@ -13,6 +13,8 @@ pub enum BodyEncoding {
     Json,
     /// HTML form fields, retaining repeated keys as arrays of strings.
     FormUrlEncoded,
+    /// Multipart form fields containing only bounded UTF-8 text values.
+    Multipart,
     /// Binary gRPC-Web protobuf messages.
     GrpcWeb,
     /// Base64 gRPC-Web protobuf messages.
@@ -53,10 +55,11 @@ impl BodyEncoding {
     }
     /// Identify observed encodings. Unknown content types are not replayable.
     pub fn from_headers(headers: &HashMap<String, String>) -> Option<Self> {
-        let mime = headers
+        let content_type = headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-            .map(|(_, v)| v.split(';').next().unwrap_or("").trim());
+            .map(|(_, v)| v.as_str());
+        let mime = content_type.map(|value| value.split(';').next().unwrap_or("").trim());
         if let Some(format) = mime.and_then(super::grpc_web::Format::from_mime) {
             return Some(match (format.text, format.json) {
                 (false, false) => Self::GrpcWeb,
@@ -79,10 +82,25 @@ impl BodyEncoding {
             Some(v) if v.eq_ignore_ascii_case("application/x-www-form-urlencoded") => {
                 Some(Self::FormUrlEncoded)
             }
+            Some(v)
+                if v.eq_ignore_ascii_case("multipart/form-data")
+                    && content_type.is_some_and(valid_multipart_content_type) =>
+            {
+                Some(Self::Multipart)
+            }
             Some(v) if v.eq_ignore_ascii_case("application/graphql") => Some(Self::Graphql),
             _ => None,
         }
     }
+}
+
+fn valid_multipart_content_type(content_type: &str) -> bool {
+    content_type.split(';').skip(1).any(|parameter| {
+        let Some((name, value)) = parameter.trim().split_once('=') else {
+            return false;
+        };
+        name.trim().eq_ignore_ascii_case("boundary") && value.trim().trim_matches('"').len() >= 2
+    })
 }
 /// Whether replaying an HTTP method can cause upstream side effects. Unknown
 /// methods are conservative mutations, irrespective of case or response content.
@@ -168,6 +186,41 @@ pub fn encode_form(body: &Value) -> Result<String, ReifyError> {
     Ok(serializer.finish())
 }
 
+/// Validate and flatten bounded multipart fields while preserving repeated keys.
+/// Binary, nested, and non-string values are rejected instead of being guessed.
+pub fn multipart_fields(body: &Value) -> Result<Vec<(String, String)>, ReifyError> {
+    const MAX_FIELDS: usize = 1024;
+    const MAX_BYTES: usize = 1024 * 1024;
+
+    let object = body
+        .as_object()
+        .ok_or_else(|| invalid("multipart body must be an object"))?;
+    let mut fields = Vec::new();
+    let mut bytes = 0usize;
+    let mut entries: Vec<_> = object.iter().collect();
+    entries.sort_by_key(|(key, _)| *key);
+    for (key, value) in entries {
+        let values = value
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(value));
+        for value in values {
+            let value = value
+                .as_str()
+                .ok_or_else(|| invalid("multipart form fields must be strings"))?;
+            if fields.len() >= MAX_FIELDS {
+                return Err(invalid("multipart body exceeds 1024 fields"));
+            }
+            bytes = bytes.saturating_add(key.len()).saturating_add(value.len());
+            if bytes > MAX_BYTES {
+                return Err(invalid("multipart text fields exceed 1 MiB"));
+            }
+            fields.push((key.clone(), value.to_owned()));
+        }
+    }
+    Ok(fields)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +249,55 @@ mod tests {
             assert!(encode_form(&value).is_err());
         }
         assert!(decode_form(&"x".repeat(1024 * 1024 + 1)).is_err());
+    }
+    #[test]
+    fn multipart_fields_are_sorted_repeated_and_bounded_text_only() {
+        let fields = multipart_fields(&json!({"tag":["one", "two"], "name":"café"})).unwrap();
+        assert_eq!(
+            fields,
+            [
+                ("name".into(), "café".into()),
+                ("tag".into(), "one".into()),
+                ("tag".into(), "two".into())
+            ]
+        );
+        for value in [
+            json!([]),
+            json!({"value": null}),
+            json!({"value": false}),
+            json!({"value": 3}),
+            json!({"value": {"data": [1, 2]}}),
+            json!({"value": ["text", 2]}),
+        ] {
+            assert!(multipart_fields(&value).is_err(), "{value}");
+        }
+        assert!(multipart_fields(&json!({"large":"x".repeat(1024 * 1024 + 1)})).is_err());
+        assert!(multipart_fields(&json!({"many":vec!["x"; 1025]})).is_err());
+    }
+
+    #[test]
+    fn multipart_content_type_is_recognized_without_accepting_other_mimes() {
+        assert_eq!(
+            BodyEncoding::from_headers(&HashMap::from([(
+                "Content-Type".into(),
+                "Multipart/Form-Data; boundary=abc".into(),
+            )])),
+            Some(BodyEncoding::Multipart)
+        );
+        assert_eq!(
+            BodyEncoding::from_headers(&HashMap::from([(
+                "content-type".into(),
+                "multipart/mixed".into(),
+            )])),
+            None
+        );
+        assert_eq!(
+            BodyEncoding::from_headers(&HashMap::from([(
+                "content-type".into(),
+                "multipart/form-data".into(),
+            )])),
+            None
+        );
     }
     #[test]
     fn unsafe_methods_are_conservative_and_case_insensitive() {
