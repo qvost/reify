@@ -100,10 +100,14 @@ fn operation(frame: &CapturedFrame) -> String {
         })
         .to_string();
     }
-    if !frame.is_graphql() {
+    let body = frame.request_body.as_ref();
+    if crate::graphql::request(frame).is_none()
+        && body
+            .and_then(|body| body.pointer("/extensions/persistedQuery"))
+            .is_none()
+    {
         return String::new();
     }
-    let body = frame.request_body.as_ref();
     let query: BTreeMap<_, _> = frame
         .url
         .query_pairs()

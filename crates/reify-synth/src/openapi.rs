@@ -251,9 +251,7 @@ fn path_names(path: &str) -> Result<Vec<&str>, ReifyError> {
     Ok(names)
 }
 fn normalized(path: &str) -> String {
-    cluster::parameterize_path(path)
-        .0
-        .split('/')
+    path.split('/')
         .map(|segment| {
             if segment.starts_with('{') && segment.ends_with('}') {
                 "{}"
@@ -271,7 +269,6 @@ fn covered(
     path: &str,
     static_endpoints: &BTreeSet<(String, String, String)>,
 ) -> bool {
-    let template = normalized(path);
     frames.iter().any(|frame| {
         frame.url.origin() == url.origin()
             && frame.method.eq_ignore_ascii_case(method)
@@ -289,7 +286,7 @@ fn covered(
                 || (is_mutating_method(&frame.method)
                     && frame.request_body.is_some()
                     && BodyEncoding::from_headers(&frame.request_headers).is_some()))
-            && (normalized(frame.url.path()) == template
+            && (frame.url.path() == path
                 || (!static_endpoints.contains(&(
                     frame.url.origin().ascii_serialization(),
                     method.to_owned(),
@@ -738,15 +735,18 @@ pub(crate) fn discover(
 
 // Url percent-encodes braces. Restore the schema template before ranking/naming;
 // execution interpolation continues to use the ordinary REST compiler.
-pub(crate) fn prepare_clusters(
-    groups: &mut [cluster::EndpointCluster<'_>],
-    candidates: &[Candidate],
+pub(crate) fn prepare_clusters<'a>(
+    groups: &mut Vec<cluster::EndpointCluster<'a>>,
+    candidates: &'a [Candidate],
 ) {
-    for group in groups {
-        if let Some(candidate) = generated_candidate(group, candidates)
-            && let Some(path) = candidate.template.strip_prefix(&group.origin)
-        {
-            group.path_template = path.to_owned();
+    // Declared static numeric/date paths must not merge through REST's inferred
+    // ID heuristic, either with one another or with observed endpoint families.
+    for candidate in candidates {
+        for mut group in cluster::cluster_frames(std::slice::from_ref(&candidate.frame)) {
+            if let Some(path) = candidate.template.strip_prefix(&group.origin) {
+                group.path_template = path.to_owned();
+            }
+            groups.push(group);
         }
     }
 }

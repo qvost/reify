@@ -52,7 +52,7 @@ pub(crate) fn request(frame: &CapturedFrame) -> Option<Value> {
         .as_ref()
         .filter(|body| body.get("query").is_some_and(Value::is_string))
     {
-        return Some(body.clone());
+        return qualified_request(frame, body.clone());
     }
     let mut body = Map::new();
     for (key, value) in frame.url.query_pairs() {
@@ -66,9 +66,20 @@ pub(crate) fn request(frame: &CapturedFrame) -> Option<Value> {
             _ => {}
         }
     }
-    body.get("query")
-        .is_some_and(Value::is_string)
-        .then_some(Value::Object(body))
+    qualified_request(frame, Value::Object(body))
+}
+
+fn qualified_request(frame: &CapturedFrame, envelope: Value) -> Option<Value> {
+    let query = envelope.get("query")?.as_str()?;
+    // A plain REST search parameter named `query` is not GraphQL evidence.
+    // Explicit endpoints/envelopes remain strict, including malformed documents.
+    let explicit = frame.url.path_segments().is_some_and(|segments| {
+        segments
+            .into_iter()
+            .any(|segment| segment.eq_ignore_ascii_case("graphql"))
+    }) || envelope.get("operationName").is_some()
+        || envelope.get("variables").is_some();
+    (explicit || bounded(query).is_ok() && parse_query::<String>(query).is_ok()).then_some(envelope)
 }
 fn bounded(query: &str) -> Result<(), ReifyError> {
     if query.len() > 64 * 1024 {
@@ -355,10 +366,13 @@ fn root_fields(
 }
 fn observed_fields(
     frames: &[CapturedFrame],
+    scope: &url::Url,
 ) -> Result<BTreeSet<(String, String, String, String)>, ReifyError> {
     let mut covered = BTreeSet::new();
+    let origin = scope.origin().ascii_serialization();
     for frame in frames {
-        if frame.is_ssr_projection()
+        if endpoint(frame).0 != origin
+            || frame.is_ssr_projection()
             || !((200..300).contains(&frame.status_code) || frame.is_websocket())
         {
             continue;
@@ -426,7 +440,7 @@ pub(crate) fn discover(
             sources.insert(key, frame);
         }
     }
-    let covered = observed_fields(frames)?;
+    let covered = observed_fields(frames, scope)?;
     // Ordered endpoints keep the candidate cap independent of capture ordering.
     for frame in sources.into_values() {
         let schema = frame

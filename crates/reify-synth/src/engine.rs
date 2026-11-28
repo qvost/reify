@@ -74,7 +74,6 @@ impl SynthEngine {
         let scoped: Vec<_> = frames
             .iter()
             .chain(discovered.iter())
-            .chain(openapi.iter().map(|candidate| &candidate.frame))
             .filter(|f| {
                 if f.is_ssr_projection()
                     || crate::openapi::is_document(f)
