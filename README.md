@@ -103,28 +103,32 @@ required, and a failed sample stops the run. The [benchmark guide](BENCHMARKS.md
 defines the timing boundaries, baseline, tokenizer, held-out schema cases, and
 evidence format.
 
-The following Sprint #2 release verification comes from that guide. Five
-alternating trials ran on November 27, 2026, on Linux x86-64 with 16 logical CPUs,
-Rust 1.99.1, and HeadlessChrome 156.0.8078.4. The Fat-LTO binary completed 200
-timed calls with zero errors; an independent audit checked samples, complete
-result hashes, work totals, token counts, and the unchanged executable:
+The following Sprint #3 release verification comes from that guide (November 28,
+2026, Linux x86-64, 16 logical CPUs, `HeadlessChrome/156.0.8078.4`, Fat-LTO
+executable SHA-256 `3a4be58e...`). Both suites ran cleanly with zero errors:
+
+**1. `catalog-v1` (5 alternating trials, 100 timed warm calls per side):**
 
 | Metric | Reify HTTP MCP | Scripted Chromium and DOM constraints |
 | --- | ---: | ---: |
-| Cold readiness p50 | 1602.764 ms | 93.640 ms |
-| Cold readiness min to max | 1598.173 to 1607.091 ms | 88.875 to 97.948 ms |
-| Warm dispatch p50, 100 calls per side | 0.804 ms | 3.331 ms |
-| Warm dispatch p95 | 0.959 ms | 3.877 ms |
-| Discovery context, `cl100k_base` tokens | 866 | 536 |
-| Input classification, 20 unique labelled cases | 18/20, 90% | 20/20, 100% |
+| Cold readiness p50 | 1592.339 ms | 82.992 ms |
+| Warm dispatch p50 / p95 | 0.627 ms / 0.840 ms | 2.475 ms / 3.062 ms |
+| Discovery context, `cl100k_base` tokens | 269 | 536 |
+| Input classification | 100.0% (100/100) | 100.0% (100/100) |
 
-Cold Reify readiness includes discovery, compilation, and mounting. Browser
-readiness does not compile an MCP server. Warm calls check complete results and
-exactly one upstream execution. The token counts compare tool definitions with
-rendered HTML. The schema score measures acceptance of labelled inputs, not
-complete API fidelity. Reify falsely accepts two constraints in this fixture.
-These observations do not establish a global ranking or a general speedup.
-They are historical measurements, not measurements of every subsequent build.
+**2. `multi-app-v1` (`--suite multi-app`, 3 alternating trials × 10 warm tasks per app):**
+
+| Fixture | Output match | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
+| --- | :---: | ---: | ---: | ---: | ---: |
+| `shop-v1` (REST + array compaction + mutation) | true | 2589 | 79177 | 3.599 / 5.062 | 12.378 / 16.949 |
+| `tracker-v1` (GraphQL introspection + query + mutation) | true | 1470 | 170 | 0.930 / 1.374 | 2.786 / 3.870 |
+| `booking-v1` (Multi-step flight booking workflow) | true | 823 | 342 | 1.384 / 2.255 | 3.956 / 4.533 |
+| `docs-v1` (Static HTML + Cloudflare XOR email) | true | 668 | 686 | 1.554 / 2.083 | 1.015 / 1.415 |
+
+Cold Reify readiness includes live Chromium discovery, compilation, and mounting.
+Browser readiness does not compile an MCP server. Warm calls verify complete results
+and upstream work. These controlled local observations do not establish a global
+ranking or a general speedup on arbitrary websites.
 
 ## Use streaming, workflows, and community profiles
 
@@ -202,12 +206,11 @@ packages. With Python 3.10+, Node 24.12+, npm, and Rust available, run:
 scripts/verify-bindings.sh
 ```
 
-On November 27, 2026, this verifier passed 14 shared Rust binding tests, all 11
+On November 28, 2026, this verifier passed 15 shared Rust binding tests, all 12
 Python tests against both the installed wheel and an offline source-archive
-rebuild, and all 10 Node tests against the packed and installed native addon.
-Generated TypeScript declarations matched and strict TypeScript checks passed.
-The host used CPython 3.14.10 and Node 24.12.0; the same native addon also passed
-all 10 tests on Node 20.20.2. These package checks used development builds on
+rebuild, and all 11 Node tests against the packed and installed native addon on
+Node 24.12.0 and CPython 3.14. Generated TypeScript declarations matched and
+strict TypeScript checks passed. These package checks used development builds on
 Linux x86-64. See the [binding contract](bindings/README.md) for supported APIs
 and the [benchmark guide](BENCHMARKS.md) for the separately verified release CLI.
 

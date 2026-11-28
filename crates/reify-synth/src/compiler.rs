@@ -123,13 +123,14 @@ pub fn compile(
     auth: &AuthContext,
     name: String,
 ) -> Result<CompiledTool, ReifyError> {
-    compile_with_graphql_schema(cluster, auth, name, None)
+    compile_with_graphql_schema(cluster, auth, name, None, None)
 }
 pub(crate) fn compile_with_graphql_schema(
     cluster: &EndpointCluster<'_>,
     auth: &AuthContext,
     name: String,
     graphql_schema: Option<&Value>,
+    goal: Option<&str>,
 ) -> Result<CompiledTool, ReifyError> {
     if cluster.frames.is_empty() {
         return Err(invalid("cannot compile an empty endpoint cluster"));
@@ -232,6 +233,17 @@ pub(crate) fn compile_with_graphql_schema(
         let hint = form_hints
             .get(&upstream)
             .filter(|hint| schema_matches_form(&inferred, hint, samples));
+        if let Some(parameter) = parameter
+            && !prune::keep_parameter(
+                goal,
+                &upstream,
+                parameter,
+                hint.map_or(parameter.required, |hint| hint.required),
+                hint.is_some(),
+            )
+        {
+            continue;
+        }
         let argument_schema = if let Some(hint) = hint {
             let mut schema = json!({"type":"string"});
             if let Some(minimum) = hint.min_length.filter(|minimum| *minimum > 0) {

@@ -309,3 +309,43 @@ The SHA-256 of the exact measured `target/release/reify` executable was
 `131a9c85f600a0b4fcfc454cefd486ce904520cfc61b18caa110878af44508c5`. This new
 working-tree measurement does not replace the historical Sprint #2 result above
 or establish a causal improvement beyond this controlled fixture.
+
+## Sprint #3 multi-app & catalog release run — 2026-11-28
+
+After adding goal-directed parameter pruning (`keep_parameter`) and the
+`--suite multi-app` end-to-end harness, the Fat-LTO release binary
+(`target/release/reify`, SHA-256
+`3a4be58e4144afdabf4196f1658fdb19f9f8d162882c117d32fdfa11de3dfe15`) completed both
+release suites cleanly on Linux x86-64 (16 logical CPUs, `HeadlessChrome/156.0.8078.4`):
+
+```sh
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --iterations 5 --warm-calls 20 --pace-ms 100 \
+  --format json --output-dir /tmp/reify-s3-catalog
+
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --suite multi-app --iterations 3 --warm-calls 10 \
+  --pace-ms 100 --format json --output-dir /tmp/reify-s3-multiapp
+```
+
+### `catalog-v1` (5 trials × 20 calls = 100 timed calls per side)
+
+| Metric | Reify HTTP MCP | Chromium form / DOM constraints |
+| --- | ---: | ---: |
+| Cold p50 / p95 (ms) | 1592.339 / 1743.057 | 82.992 / 91.965 |
+| Warm p50 / p95 (ms) | 0.627 / 0.840 | 2.475 / 3.062 |
+| Warm min–max (ms) | 0.414–0.874 | 1.936–3.460 |
+| Discovery context tokens (`cl100k_base`) | 269 | 536 |
+| Input classification | 100/100 (100%) | 100/100 (100%) |
+| Errors | 0 | 0 |
+
+### `multi-app-v1` (3 alternating trials × 10 warm tasks per fixture = 120 timed tasks per side)
+
+| Fixture | Output match | Complete (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
+| --- | :---: | :---: | ---: | ---: | ---: | ---: |
+| `shop-v1` | true | true / true | 2589 (647 disc + 1942 post) | 79177 (39632 disc + 39545 post) | 3.599 / 5.062 | 12.378 / 16.949 |
+| `tracker-v1` | true | true / true | 1470 (1419 disc + 51 post) | 170 (115 disc + 55 post) | 0.930 / 1.374 | 2.786 / 3.870 |
+| `booking-v1` | true | true / true | 823 (721 disc + 102 post) | 342 (234 disc + 108 post) | 1.384 / 2.255 | 3.956 / 4.533 |
+| `docs-v1` | true | true / true | 668 (377 disc + 291 post) | 686 (376 disc + 310 post) | 1.554 / 2.083 | 1.015 / 1.415 |
+
+On `shop-v1`, Reify compacts the 96-review response array automatically before returning MCP content while verifying normalized output hash equality against Chromium's full extraction (which renders all uncompacted results into DOM and returns raw JSON). All four fixtures achieved 100% task completion and 100% output hash equality across every timed sample with zero errors.

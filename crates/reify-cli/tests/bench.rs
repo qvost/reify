@@ -1,6 +1,6 @@
 use reify_cli::{
     Cli, Command,
-    args::{BenchArgs, BenchFormat},
+    args::{BenchArgs, BenchFormat, BenchSuite},
 };
 use serde_json::Value;
 use std::{
@@ -32,10 +32,13 @@ fn benchmark_command_has_bounded_reproducible_defaults() {
     assert_eq!(args.warm_calls, 20);
     assert_eq!(args.pace_ms, 100);
     assert_eq!(args.format, BenchFormat::Markdown);
+    assert_eq!(args.suite, BenchSuite::Catalog);
     assert!(args.output_dir.is_none());
     let args = options(&[
         "reify",
         "bench",
+        "--suite",
+        "multi-app",
         "--iterations",
         "2",
         "--warm-calls",
@@ -50,6 +53,7 @@ fn benchmark_command_has_bounded_reproducible_defaults() {
     assert_eq!((args.iterations, args.warm_calls, args.pace_ms), (2, 3, 0));
     assert_eq!(args.output_dir, Some(PathBuf::from("evidence")));
     assert_eq!(args.format, BenchFormat::Json);
+    assert_eq!(args.suite, BenchSuite::MultiApp);
     let root = Cli::parse_checked_from(["reify", "https://example.com", "bench"]).unwrap();
     assert_eq!(root.goal, ["bench"]);
 }
@@ -64,6 +68,7 @@ fn invalid_benchmark_arguments_fail_at_cli_boundary() {
         vec!["reify", "bench", "--pace-ms", "10001"],
         vec!["reify", "bench", "--pace-ms", "-1"],
         vec!["reify", "bench", "--format", "csv"],
+        vec!["reify", "bench", "--suite", "unknown"],
         vec!["reify", "bench", "https://example.com"],
     ] {
         assert_eq!(Cli::parse_checked_from(args).unwrap_err().exit_code(), 2);

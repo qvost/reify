@@ -36,9 +36,20 @@ pub enum BenchFormat {
     /// Versioned evidence, raw samples, and derived summaries.
     Json,
 }
+/// Local fixture set used by the benchmark command.
+#[derive(Clone, Copy, Debug, ValueEnum, PartialEq, Eq)]
+pub enum BenchSuite {
+    /// The original bounded product catalog scenario.
+    Catalog,
+    /// Four local application workflows with production discovery and DOM baselines.
+    MultiApp,
+}
 /// Bounded repetitions for the embedded catalog benchmark.
 #[derive(Debug, clap::Args)]
 pub struct BenchArgs {
+    /// Fixture suite to run; the catalog scenario remains the default.
+    #[arg(long, value_enum, default_value_t = BenchSuite::Catalog)]
+    pub suite: BenchSuite,
     /// Independent cold trials per side, alternating which side runs first.
     #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u16).range(1..=100))]
     pub iterations: u16,

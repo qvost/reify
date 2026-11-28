@@ -20,6 +20,21 @@ pub(super) struct Browser {
 }
 impl Browser {
     pub async fn open(binary: &Path, url: &Url) -> Result<Self, CliError> {
+        Self::open_with_ready(
+            binary,
+            url,
+            "window.reifyReady.then(() => window.readResult())",
+        )
+        .await
+    }
+    pub async fn open_app(binary: &Path, url: &Url) -> Result<Self, CliError> {
+        Self::open_with_ready(binary, url, "window.appReady.then(() => true)").await
+    }
+    async fn open_with_ready(
+        binary: &Path,
+        url: &Url,
+        ready_expression: &str,
+    ) -> Result<Self, CliError> {
         let process = ChromiumProcess::launch(binary).await?;
         let mut cdp = CdpClient::connect(process.endpoint().as_str()).await?;
         let mut events = cdp
@@ -80,9 +95,7 @@ impl Browser {
             })),
             _process: process,
         };
-        browser
-            .evaluate("window.reifyReady.then(() => window.readResult())")
-            .await?;
+        browser.evaluate(ready_expression).await?;
         let actual = browser.evaluate("location.href").await?;
         if actual != url.as_str() {
             return Err(failure("benchmark browser navigated to an unexpected URL"));

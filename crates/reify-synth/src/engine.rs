@@ -118,6 +118,7 @@ impl SynthEngine {
                 auth,
                 name,
                 graphql_schema,
+                scope.goal.as_deref(),
             )?);
         }
         if tools.is_empty() {

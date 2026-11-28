@@ -1,6 +1,6 @@
 //! Deterministic lexical relevance and response-quality ranking.
 use crate::{
-    cluster::{EndpointCluster, cluster_key},
+    cluster::{EndpointCluster, QueryParameter, cluster_key},
     words::{singular, stem, stems, tokens},
 };
 use regex::Regex;
@@ -22,6 +22,45 @@ fn keywords(goal: &str) -> BTreeSet<String> {
             .contains(&t.as_str())
         })
         .collect()
+}
+/// Whether an optional query input is useful to a goal-directed tool.
+///
+/// Only explicitly operational names with at most two observed values are
+/// removed. Required inputs and inputs constrained by a live form always stay.
+pub(crate) fn keep_parameter(
+    goal: Option<&str>,
+    name: &str,
+    parameter: &QueryParameter,
+    required: bool,
+    form_constrained: bool,
+) -> bool {
+    let Some(goal) = goal.filter(|goal| !goal.trim().is_empty()) else {
+        return true;
+    };
+    if required || form_constrained {
+        return true;
+    }
+    let name_words = stems(name);
+    let goal_words = keywords(goal);
+    if !name_words.is_disjoint(&goal_words) {
+        return true;
+    }
+    let operational = name.to_ascii_lowercase().starts_with("utm_")
+        || [
+            "track",
+            "tracking",
+            "telemetry",
+            "analytic",
+            "metric",
+            "beacon",
+            "trace",
+            "experiment",
+            "debug",
+        ]
+        .iter()
+        .any(|word| name_words.contains(*word));
+    let distinct: BTreeSet<_> = parameter.samples.iter().map(Value::to_string).collect();
+    !operational || distinct.len() > 2
 }
 fn fields<'a>(value: &'a Value, output: &mut BTreeSet<&'a str>, depth: usize) {
     if depth >= 64 {
@@ -232,4 +271,58 @@ pub fn description(cluster: &EndpointCluster<'_>) -> String {
         "{operation} using {} {}. Returns {}. Inputs are inferred from observed requests; optional inputs may be omitted.",
         cluster.method, cluster.path_template, returns
     )
+}
+
+#[cfg(test)]
+mod parameter_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn optional(samples: Vec<Value>) -> QueryParameter {
+        QueryParameter {
+            required: false,
+            samples,
+        }
+    }
+
+    #[test]
+    fn goal_pruning_removes_only_low_entropy_irrelevant_operational_flags() {
+        let parameter = optional(vec![json!("0"), json!("1"), json!("0")]);
+        assert!(!keep_parameter(
+            Some("search flights"),
+            "tracking",
+            &parameter,
+            false,
+            false,
+        ));
+        assert!(keep_parameter(
+            Some("search flights"),
+            "tracking",
+            &parameter,
+            true,
+            false,
+        ));
+        assert!(keep_parameter(
+            Some("search flights"),
+            "tracking",
+            &parameter,
+            false,
+            true,
+        ));
+        assert!(keep_parameter(
+            Some("search flights tracking"),
+            "tracking",
+            &parameter,
+            false,
+            false,
+        ));
+        assert!(keep_parameter(
+            Some("search flights"),
+            "tracking",
+            &optional(vec![json!("a"), json!("b"), json!("c")]),
+            false,
+            false,
+        ));
+        assert!(keep_parameter(None, "tracking", &parameter, false, false,));
+    }
 }

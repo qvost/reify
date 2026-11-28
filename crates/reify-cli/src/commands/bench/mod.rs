@@ -1,11 +1,12 @@
 //! A controlled public experiment over production MCP and real browser paths.
 mod browser;
 mod fixture;
+mod multi_app;
 mod report;
 use super::{CliBuilder, CompileMetrics};
 use crate::{
     CliError,
-    args::{BenchArgs, BenchFormat},
+    args::{BenchArgs, BenchFormat, BenchSuite},
     failure,
 };
 use browser::Browser;
@@ -520,6 +521,9 @@ pub(super) async fn run(
     binary: Option<&Path>,
     timeout: Duration,
 ) -> Result<String, CliError> {
+    if args.suite == BenchSuite::MultiApp {
+        return multi_app::run(args, binary, timeout).await;
+    }
     let config = Configuration::new(args, timeout)?;
     ensure_output_absent(args.output_dir.as_deref())?;
     if std::env::var_os("REIFY_BRIDGE_TOKEN").is_some() {
@@ -658,6 +662,7 @@ mod tests {
     #[test]
     fn bounded_configuration_rejects_programmatic_overflow_and_empty_work() {
         let mut args = BenchArgs {
+            suite: BenchSuite::Catalog,
             iterations: 1,
             warm_calls: 1,
             pace_ms: 0,
