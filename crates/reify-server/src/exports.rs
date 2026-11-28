@@ -419,7 +419,9 @@ async fn read(
         return internal(id);
     };
     if state.proxy.get().is_none() {
-        let Ok(proxy) = UpstreamProxy::new() else {
+        let Ok(proxy) =
+            UpstreamProxy::new_for_tenant(state.telemetry.clone(), state.tenant.clone())
+        else {
             return internal(id);
         };
         let _ = state.proxy.set(proxy);
