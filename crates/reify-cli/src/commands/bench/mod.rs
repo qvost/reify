@@ -1,5 +1,6 @@
 //! A controlled public experiment over production MCP and real browser paths.
 mod browser;
+mod corpus;
 mod fixture;
 mod multi_app;
 mod report;
@@ -527,6 +528,9 @@ pub(super) async fn run(
     binary: Option<&Path>,
     timeout: Duration,
 ) -> Result<String, CliError> {
+    if args.suite == BenchSuite::Corpus {
+        return corpus::run(args, binary, timeout).await;
+    }
     if args.suite == BenchSuite::MultiApp {
         return multi_app::run(args, binary, timeout).await;
     }

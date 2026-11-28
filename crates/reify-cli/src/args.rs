@@ -43,6 +43,8 @@ pub enum BenchSuite {
     Catalog,
     /// Four local application workflows with production discovery and DOM baselines.
     MultiApp,
+    /// Four realistic web application workflows covering hydration, auth, drift and SSE.
+    Corpus,
 }
 /// Bounded repetitions for the embedded catalog benchmark.
 #[derive(Debug, clap::Args)]
