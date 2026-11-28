@@ -23,6 +23,7 @@ use reify_core::{
 use reify_telemetry::{ReifyTelemetry, ResponseCacheOutcome, SpanOperation};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io::{self, Write},
     pin::Pin,
     sync::Arc,
@@ -63,6 +64,75 @@ const MAX_TOOL_CONTEXT_ARRAY_ITEMS: usize = 20;
 const MAX_TOOL_CONTEXT_NESTED_ARRAY_ITEMS: usize = 4;
 const MAX_TOOL_CONTEXT_STRING_CHARS: usize = 96;
 const MAX_TOOL_CONTEXT_STRING_KEEP: usize = 80;
+
+/// A bounded tree of selected object keys. Arrays pass the same selection to each item.
+#[derive(Default)]
+pub(crate) struct FieldProjection {
+    whole: bool,
+    fields: BTreeMap<String, Self>,
+}
+
+impl FieldProjection {
+    pub(crate) fn parse(value: Value) -> Result<Self, &'static str> {
+        let Value::Array(selectors) = value else {
+            return Err("_select must be an array of at most 32 field paths");
+        };
+        if selectors.len() > 32 {
+            return Err("_select must contain at most 32 field paths");
+        }
+        let mut projection = Self::default();
+        for selector in selectors {
+            let Value::String(selector) = selector else {
+                return Err("_select entries must be strings");
+            };
+            if selector.is_empty()
+                || selector.len() > 256
+                || selector.split('.').count() > 8
+                || selector.split('.').any(|part| {
+                    part.is_empty()
+                        || !part
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+                })
+            {
+                return Err(
+                    "_select paths require 1 to 8 nonempty alphanumeric, '_' or '-' segments, at most 256 bytes total",
+                );
+            }
+            let mut node = &mut projection;
+            for part in selector.split('.') {
+                node = node.fields.entry(part.to_owned()).or_default();
+            }
+            node.whole = true;
+        }
+        Ok(projection)
+    }
+
+    fn apply(&self, value: &mut Value) {
+        if self.whole {
+            return;
+        }
+        match value {
+            Value::Object(fields) => fields.retain(|key, value| {
+                let Some(projection) = self.fields.get(key) else {
+                    return false;
+                };
+                if !projection.whole && !value.is_object() && !value.is_array() {
+                    return false;
+                }
+                projection.apply(value);
+                true
+            }),
+            Value::Array(items) => {
+                for item in items {
+                    self.apply(item);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestPolicy {
     Ordinary,
@@ -1054,6 +1124,35 @@ pub(crate) fn body_result(status: u16, bytes: Vec<u8>) -> ProxyResponse {
     result_with_content(status, block)
 }
 
+/// Preserve schema-bound structured output before projecting and compacting visible content.
+pub(crate) fn prepare_tool_content(
+    result: &mut ToolCallResult,
+    projection: Option<&FieldProjection>,
+    structured_output: bool,
+) -> Option<Value> {
+    let structured = if structured_output && !result.is_error {
+        match result.content.first() {
+            Some(ContentBlock::Json { json }) => Some(json.clone()),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if !result.is_error
+        && let Some(projection) = projection
+    {
+        for block in &mut result.content {
+            if let ContentBlock::Json { json } = block {
+                projection.apply(json);
+            }
+        }
+    }
+    if !structured_output || projection.is_some() {
+        compact_tool_result(result);
+    }
+    structured
+}
+
 /// Bound oversized successful JSON results that contain repetitive arrays.
 /// The visible result includes an explicit partial-data hint and a retained
 /// prefix; small results and non-repetitive arrays keep their original shape.
@@ -1078,6 +1177,7 @@ pub fn compact_context_value(value: &Value) -> Result<Option<(Value, String)>, s
     if serializes_within(value, MAX_TOOL_CONTEXT_JSON) {
         return Ok(None);
     }
+    let pagination = pagination_hint(value);
     for limit in [MAX_TOOL_CONTEXT_ARRAY_ITEMS, 10, 5, 1, 0] {
         let mut compacted = value.clone();
         let mut omitted = 0usize;
@@ -1101,13 +1201,53 @@ pub fn compact_context_value(value: &Value) -> Result<Option<(Value, String)>, s
             format!(" Shortened {truncated_strings} long string values.")
         };
         let notice = format!(
-            "Reify compacted {arrays} repetitive arrays for context and omitted {omitted} items.{string_notice} This is a partial result; narrow the query or paginate for more."
+            "Reify compacted {arrays} repetitive arrays for context and omitted {omitted} items.{string_notice} This is a partial result; narrow the query or paginate for more.{pagination}"
         );
         if notice.len().saturating_add(1).saturating_add(payload.len()) <= MAX_TOOL_CONTEXT_JSON {
             return Ok(Some((compacted, notice)));
         }
     }
     Ok(None)
+}
+
+fn pagination_hint(value: &Value) -> String {
+    let Some(fields) = value.as_object() else {
+        return String::new();
+    };
+    let hints: Vec<_> = [
+        "nextCursor",
+        "next_cursor",
+        "nextPage",
+        "next_page",
+        "nextPageToken",
+        "cursor",
+        "page",
+        "total",
+        "hasMore",
+        "has_more",
+    ]
+    .into_iter()
+    .filter_map(|key| {
+        let value = fields.get(key)?;
+        let summary = match value {
+            Value::String(text) => {
+                let mut prefix: String = text.chars().take(MAX_TOOL_CONTEXT_STRING_KEEP).collect();
+                if prefix.len() < text.len() {
+                    prefix.push_str("... [truncated]");
+                }
+                Value::String(prefix).to_string()
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) => value.to_string(),
+            _ => return None,
+        };
+        Some(format!("{key}={summary}"))
+    })
+    .collect();
+    if hints.is_empty() {
+        String::new()
+    } else {
+        format!(" Pagination: {}.", hints.join(", "))
+    }
 }
 
 fn compacted_context_text(value: &Value) -> Option<String> {
@@ -1250,6 +1390,243 @@ pub(crate) fn body_failure(status: u16, message: &str) -> ProxyResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn field_projection_validates_selector_types_syntax_and_bounds() {
+        for value in [
+            Value::Null,
+            json!(true),
+            json!("id"),
+            json!({"id": true}),
+            json!([null]),
+            json!([1]),
+            json!([{}]),
+            json!([[]]),
+            json!(["id", false]),
+            json!(vec!["id"; 33]),
+            json!(["x".repeat(257)]),
+            json!(["a.b.c.d.e.f.g.h.i"]),
+        ] {
+            assert!(FieldProjection::parse(value.clone()).is_err(), "{value}");
+        }
+        for invalid in [
+            "", ".id", "id.", "a..b", "*", "items[0]", "a/b", "$id", "a b", "a\nb", "café",
+        ] {
+            assert!(
+                FieldProjection::parse(json!([invalid])).is_err(),
+                "{invalid:?}"
+            );
+        }
+        for valid in [
+            json!([]),
+            json!(vec!["id"; 32]),
+            json!(["x".repeat(256)]),
+            json!(["a.b.c.d.e.f.g.h"]),
+            json!(["_id", "next_cursor", "user-name", "123"]),
+        ] {
+            assert!(FieldProjection::parse(valid.clone()).is_ok(), "{valid}");
+        }
+    }
+
+    #[test]
+    fn field_projection_merges_paths_and_traverses_nested_arrays() {
+        let mut value = json!({
+            "items": [
+                {"id":1,"pricing":{"amount":12,"currency":"USD"},"extra":true},
+                {"id":2,"pricing":{"amount":24,"currency":"EUR"}},
+                {"id":3,"pricing":null},
+                [{"id":4,"extra":true}]
+            ],
+            "discard":true
+        });
+        FieldProjection::parse(json!(["items.id", "items.pricing.amount", "items.missing"]))
+            .unwrap()
+            .apply(&mut value);
+        assert_eq!(
+            value,
+            json!({"items":[
+                {"id":1,"pricing":{"amount":12}},
+                {"id":2,"pricing":{"amount":24}},
+                {"id":3},
+                [{"id":4}]
+            ]})
+        );
+    }
+
+    #[test]
+    fn selecting_parent_paths_wins_regardless_of_selector_order() {
+        let original = json!({"pricing":{"amount":12,"currency":"USD"},"id":1});
+        for selectors in [
+            json!(["pricing", "pricing.amount", "pricing.amount"]),
+            json!(["pricing.amount", "pricing"]),
+        ] {
+            let mut value = original.clone();
+            FieldProjection::parse(selectors).unwrap().apply(&mut value);
+            assert_eq!(value, json!({"pricing":{"amount":12,"currency":"USD"}}));
+        }
+    }
+
+    #[test]
+    fn empty_and_missing_selections_preserve_array_shape_and_scalar_values() {
+        for selectors in [json!([]), json!(["missing"])] {
+            let mut value = json!([{ "id": 1 }, null, "text", 42, [], [{}]]);
+            FieldProjection::parse(selectors).unwrap().apply(&mut value);
+            assert_eq!(value, json!([{}, null, "text", 42, [], [{}]]));
+        }
+        let mut scalar = json!("scalar");
+        FieldProjection::parse(json!(["id"]))
+            .unwrap()
+            .apply(&mut scalar);
+        assert_eq!(scalar, json!("scalar"));
+    }
+
+    #[test]
+    fn projection_preserves_structured_output_and_other_content_blocks() {
+        let original = json!({"id":1,"title":"Widget"});
+        let mut response = result_with_content(
+            200,
+            ContentBlock::Json {
+                json: original.clone(),
+            },
+        )
+        .result;
+        response.content.push(ContentBlock::Text {
+            text: "explanation".into(),
+        });
+        response.content.push(ContentBlock::Json {
+            json: original.clone(),
+        });
+        let projection = FieldProjection::parse(json!(["id"])).unwrap();
+        assert_eq!(
+            prepare_tool_content(&mut response, Some(&projection), true),
+            Some(original)
+        );
+        assert_eq!(
+            response.content,
+            vec![
+                ContentBlock::Json {
+                    json: json!({"id":1})
+                },
+                ContentBlock::Text {
+                    text: "explanation".into()
+                },
+                ContentBlock::Json {
+                    json: json!({"id":1})
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn projection_precedes_compaction_and_does_not_change_errors() {
+        let original = json!(
+            (0..400)
+                .map(|id| json!({"id":id,"description":"x".repeat(256)}))
+                .collect::<Vec<_>>()
+        );
+        let projection = FieldProjection::parse(json!(["id"])).unwrap();
+        let mut response = result_with_content(
+            200,
+            ContentBlock::Json {
+                json: original.clone(),
+            },
+        )
+        .result;
+        assert_eq!(
+            prepare_tool_content(&mut response, Some(&projection), false),
+            None
+        );
+        let ContentBlock::Json { json } = &response.content[0] else {
+            panic!("projection should avoid compaction")
+        };
+        assert_eq!(json.as_array().unwrap().len(), 400);
+        assert_eq!(json[0], json!({"id":0}));
+
+        let mut error = result_with_content(400, ContentBlock::Json { json: original }).result;
+        let unchanged = error.clone();
+        assert_eq!(
+            prepare_tool_content(&mut error, Some(&projection), true),
+            None
+        );
+        assert_eq!(error, unchanged);
+    }
+
+    #[test]
+    fn selected_schema_bound_content_can_compact_without_changing_structured_output() {
+        let original = json!({"items":(0..400).map(|id| json!({"id":id,"description":"x".repeat(256)})).collect::<Vec<_>>()});
+        let mut response = result_with_content(
+            200,
+            ContentBlock::Json {
+                json: original.clone(),
+            },
+        )
+        .result;
+        assert_eq!(
+            prepare_tool_content(&mut response, None, true),
+            Some(original.clone())
+        );
+        assert!(matches!(response.content[0], ContentBlock::Json { .. }));
+        let projection = FieldProjection::parse(json!(["items"])).unwrap();
+        assert_eq!(
+            prepare_tool_content(&mut response, Some(&projection), true),
+            Some(original)
+        );
+        assert!(
+            matches!(&response.content[0], ContentBlock::Text { text } if text.contains("partial result"))
+        );
+    }
+
+    #[test]
+    fn partial_notices_include_all_common_root_pagination_keys() {
+        let value = json!({
+            "items": (0..400).map(|id| json!({"id":id,"description":"x".repeat(256)})).collect::<Vec<_>>(),
+            "nextCursor":"abc", "next_cursor":"def", "nextPage":2, "next_page":3,
+            "nextPageToken":"ghi", "cursor":"current", "page":1, "total":400,
+            "hasMore":true, "has_more":false
+        });
+        let (compacted, notice) = compact_context_value(&value).unwrap().unwrap();
+        for expected in [
+            "nextCursor=\"abc\"",
+            "next_cursor=\"def\"",
+            "nextPage=2",
+            "next_page=3",
+            "nextPageToken=\"ghi\"",
+            "cursor=\"current\"",
+            "page=1",
+            "total=400",
+            "hasMore=true",
+            "has_more=false",
+        ] {
+            assert!(notice.contains(expected), "{notice}");
+        }
+        assert!(notice.len() + 1 + compacted.to_string().len() <= MAX_TOOL_CONTEXT_JSON);
+        assert_eq!(compacted["nextCursor"], value["nextCursor"]);
+    }
+
+    #[test]
+    fn pagination_hints_escape_and_bound_strings_and_ignore_nested_or_composite_values() {
+        let value = json!({
+            "items": (0..400).map(|id| json!({"id":id,"description":"x".repeat(256)})).collect::<Vec<_>>(),
+            "nextCursor": format!("\"\n{}", "界".repeat(1000)),
+            "cursor": null, "page": 0, "hasMore": false,
+            "next_page": {"unexpected":"object"}, "nextPageToken":["unexpected"],
+            "metadata":{"next_cursor":"nested"}
+        });
+        let (compacted, notice) = compact_context_value(&value).unwrap().unwrap();
+        assert!(notice.contains("nextCursor=\"\\\"\\n"));
+        assert!(notice.contains("... [truncated]"));
+        assert!(!notice.contains('\n'));
+        assert!(!notice.contains("unexpected"));
+        assert!(!notice.contains("next_cursor="));
+        assert!(notice.contains("cursor=null, page=0, hasMore=false"));
+        assert!(notice.len() + 1 + compacted.to_string().len() <= MAX_TOOL_CONTEXT_JSON);
+        assert_eq!(compacted["nextCursor"], value["nextCursor"]);
+        assert_eq!(pagination_hint(&json!([{"nextCursor":"nested"}])), "");
+        assert_eq!(
+            pagination_hint(&json!({"nested":{"nextCursor":"nested"}})),
+            ""
+        );
+    }
 
     #[test]
     fn large_repetitive_json_arrays_get_a_bounded_partial_result_hint() {

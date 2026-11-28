@@ -1,5 +1,10 @@
 //! POST dispatch and explicit per-request mount routing. No connection sessions.
-use crate::{healing, proxy::UpstreamProxy, server::State, store::CachedApp};
+use crate::{
+    healing,
+    proxy::{FieldProjection, UpstreamProxy},
+    server::State,
+    store::CachedApp,
+};
 use axum::{
     Json,
     body::Bytes,
@@ -13,8 +18,7 @@ use reify_core::{
     cache::CacheKey,
     domain::{Target, ToolKind},
     mcp::{
-        CacheHint, CacheScope, ContentBlock, McpHeaders, McpRequest, PROTOCOL_VERSION, RequestId,
-        ToolDefinition,
+        CacheHint, CacheScope, McpHeaders, McpRequest, PROTOCOL_VERSION, RequestId, ToolDefinition,
     },
 };
 use serde::Deserialize;
@@ -86,6 +90,7 @@ struct ToolSseStream {
     collected: Vec<u8>,
     websocket_messages: Option<Vec<Value>>,
     structured_output: bool,
+    projection: Option<FieldProjection>,
     heal: bool,
     status: u16,
     chunk_index: usize,
@@ -101,7 +106,7 @@ impl ToolSseStream {
         if self.done {
             return None;
         }
-        if let Some(chunk) = self.chunks.next().await {
+        while let Some(chunk) = self.chunks.next().await {
             match chunk {
                 Ok(chunk) => {
                     self.chunk_index += 1;
@@ -122,6 +127,10 @@ impl ToolSseStream {
                         self.collected.extend_from_slice(&chunk);
                         json!({"chunk":String::from_utf8_lossy(&chunk),"index":self.chunk_index})
                     };
+                    // Projection needs complete JSON; do not also publish unprojected chunks.
+                    if self.projection.is_some() {
+                        continue;
+                    }
                     let notification = json!({
                         "jsonrpc":"2.0",
                         "method":"notifications/message",
@@ -159,17 +168,12 @@ impl ToolSseStream {
         {
             self.state.healing.submit_observed(event, &self.cached);
         }
-        if !self.structured_output {
-            crate::proxy::compact_tool_result(&mut upstream.result);
-        }
+        let structured = crate::proxy::prepare_tool_content(
+            &mut upstream.result,
+            self.projection.as_ref(),
+            self.structured_output,
+        );
         upstream.result.cache_hint = Some(hint(Duration::ZERO, app_scope(&self.cached)));
-        let structured = (!upstream.result.is_error)
-            .then(|| upstream.result.content.first())
-            .flatten()
-            .and_then(|content| match content {
-                ContentBlock::Json { json } if self.structured_output => Some(json.clone()),
-                _ => None,
-            });
         let mut result = upstream
             .result
             .into_mcp_value()
@@ -447,7 +451,7 @@ pub(crate) async fn handle(
 
         "tools/call" => {
             let route = mount_key(&state, &request, &headers);
-            let call = match request.take_tool_call() {
+            let mut call = match request.take_tool_call() {
                 Ok(call) => call,
                 Err(_) => {
                     return error(
@@ -567,6 +571,17 @@ pub(crate) async fn handle(
                     );
                 };
                 let tool = &cached.tools[index];
+                let projection = match call
+                    .arguments
+                    .remove("_select")
+                    .map(FieldProjection::parse)
+                    .transpose()
+                {
+                    Ok(projection) => projection,
+                    Err(message) => {
+                        return error(StatusCode::BAD_REQUEST, id, -32602, message);
+                    }
+                };
                 let arguments = Value::Object(call.arguments);
                 let renderer = match prepared.renderer(index) {
                     Ok(r) => r,
@@ -653,6 +668,7 @@ pub(crate) async fn handle(
                                 || crate::graphql::is_sse(tool))
                             .then(Vec::new),
                             structured_output: tool.definition.output_schema.is_some(),
+                            projection,
                             heal: tool.execution_mode == ToolKind::WireRpc,
                             status: upstream.status,
                             chunk_index: 0,
@@ -697,23 +713,15 @@ pub(crate) async fn handle(
                 {
                     state.healing.submit_observed(event, cached);
                 }
-                if tool.definition.output_schema.is_none() {
-                    crate::proxy::compact_tool_result(&mut upstream.result);
-                }
+                let structured = crate::proxy::prepare_tool_content(
+                    &mut upstream.result,
+                    projection.as_ref(),
+                    tool.definition.output_schema.is_some(),
+                );
                 let cache_status = upstream.cache_status.as_str();
                 if upstream.result.cache_hint.is_none() {
                     upstream.result.cache_hint = Some(hint(Duration::ZERO, app_scope(cached)));
                 }
-                let structured = tool
-                    .definition
-                    .output_schema
-                    .as_ref()
-                    .filter(|_| !upstream.result.is_error)
-                    .and_then(|_| upstream.result.content.first())
-                    .and_then(|content| match content {
-                        ContentBlock::Json { json } => Some(json.clone()),
-                        _ => None,
-                    });
                 let mut result = upstream
                     .result
                     .into_mcp_value()
