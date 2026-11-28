@@ -29,9 +29,13 @@ const BLOG: &str = r#"<!doctype html>
 <main><article>
 <h1>Field Notes &amp; Research</h1>
 <p>Observations from our <em>mock</em> blog.</p>
+<p style="display: none">Hidden inline display text</p>
+<section style="color: red; visibility: hidden !important"><p>Hidden ancestor text</p></section>
+<span class="visually-hidden">Hidden accessibility utility text</span>
 <h2 id="study-methods">Methods</h2>
 <p>Inline <code>sample()</code> and <a href="paper.html">the paper</a>.</p>
-<ul><li>One</li><li>Two</li></ul>
+<ul><li>One</li><li><svg aria-hidden="true"><path d="M0 0"></path></svg></li><li>Two</li></ul>
+<table><tr><th>Field</th><th>Result</th></tr><tr><td>Capture</td><td>Ready</td></tr></table>
 <ol start="3"><li>Three</li><li>Four</li></ol>
 <blockquote>We <em>measure</em> first.</blockquote>
 <pre><code>let x = 1;
@@ -115,6 +119,7 @@ async fn document_tools_fetch_and_extract_the_canonical_page() {
         "Observations from our mock blog.",
         "Inline `sample()` and the paper.",
         "- One\n- Two",
+        "| Field | Result |\n| Capture | Ready |",
         "3. Three\n4. Four",
         "> We measure first.",
         "```\nlet x = 1;\n  let y = 2;\n```",
@@ -131,6 +136,9 @@ async fn document_tools_fetch_and_extract_the_canonical_page() {
         "Modal noise",
         "Related noise",
         "Footer noise",
+        "Hidden inline display text",
+        "Hidden ancestor text",
+        "Hidden accessibility utility text",
     ] {
         assert!(!text.contains(unwanted), "{unwanted:?} in {text}");
     }
@@ -385,7 +393,7 @@ async fn csr_empty_shell_uses_rendered_fallback_while_ssr_and_subpaths_do_not() 
     let rendered_root = reify_probe::RenderedDocument {
         url: root_url.clone(),
         html: Arc::from(
-            "<main><h1>CSR Rendered App</h1><p>Hydrated story headline</p><a href=\"/story/1\">Story 1</a><a href=\"mailto:ops@example.org\">Email</a></main>",
+            "<main><h1>CSR Rendered App</h1><p>Hydrated story headline</p><a href=\"/story/1\">Story 1</a><article><h2>Open shadow content</h2><p>Rendered component text <a href=\"/shadow-story\">Shadow story</a></p><p style=\"display:none\">Hidden fallback text</p><ul><li><svg aria-hidden=\"true\"></svg></li><li>Visible item</li></ul><table><tr><th>State</th><th>Value</th></tr><tr><td>Page</td><td>Ready</td></tr></table></article><a href=\"mailto:ops@example.org\">Email</a></main>",
         ),
     };
     let app = reify_server::store::CachedApp {
@@ -449,11 +457,45 @@ async fn csr_empty_shell_uses_rendered_fallback_while_ssr_and_subpaths_do_not() 
     let read_text = read_root["content"][0]["text"].as_str().unwrap();
     assert!(read_text.contains("CSR Rendered App"));
     assert!(read_text.contains("Hydrated story headline"));
+    assert!(read_text.contains("Open shadow content"));
+    assert!(read_text.contains("| State | Value |\n| Page | Ready |"));
+    assert!(!read_text.contains("Hidden fallback text"));
+    assert!(!read_text.contains("- \n"));
 
     let links_root = call_mcp("list_links").await;
     let links_json: serde_json::Value =
         serde_json::from_str(links_root["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(links_json["links"][0]["href"], format!("{base}/story/1"));
+    assert!(
+        links_json["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|link| link["href"] == format!("{base}/shadow-story"))
+    );
+
+    let inspect_root = call_mcp("inspect_page").await;
+    let inspected: serde_json::Value =
+        serde_json::from_str(inspect_root["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(
+        inspected["document"]
+            .as_str()
+            .unwrap()
+            .contains("Open shadow content")
+    );
+    assert!(
+        !inspected["document"]
+            .as_str()
+            .unwrap()
+            .contains("Hidden fallback text")
+    );
+    assert!(
+        inspected["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|link| link["href"] == format!("{base}/shadow-story"))
+    );
 
     // 2. Discovered /ssr subpage serves live HTTP prose instead of landing fallback.
     let ssr_tool_name = tools
