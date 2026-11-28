@@ -568,6 +568,10 @@ async fn fresh_and_corrupt_disk_entries_reach_the_real_probe_engine() {
     }
     // Failed drift recovery removes a previously verified endpoint as well.
     fs::write(&path, original).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let server = browser(&directory, true);
     let mounted = server.mount(target()).await.unwrap();
     let recovery = Arc::new(

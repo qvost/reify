@@ -74,22 +74,46 @@ impl LocalProfileCache {
             .join(format!("v{VERSION}-{}.json", digest(target)))
     }
     fn lock(&self, create: bool) -> Option<File> {
-        if create {
-            fs::create_dir_all(&self.directory).ok()?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&self.directory, fs::Permissions::from_mode(0o700)).ok()?;
+        let mut directory = PathBuf::new();
+        for component in self.directory.components() {
+            directory.push(component);
+            match fs::symlink_metadata(&directory) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Err(error) if create && error.kind() == std::io::ErrorKind::NotFound => {
+                    let mut builder = fs::DirBuilder::new();
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::DirBuilderExt;
+                        builder.mode(0o700);
+                    }
+                    builder.create(&directory).ok()?;
+                }
+                _ => return None,
             }
         }
+        if !private_permissions(&fs::symlink_metadata(&self.directory).ok()?) {
+            return None;
+        }
+        let lock_path = self.directory.join(".lock");
         let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
+        options.read(true).write(true);
+        match fs::symlink_metadata(&lock_path) {
+            Ok(metadata) if metadata.is_file() && private_permissions(&metadata) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                options.create_new(true);
+            }
+            _ => return None,
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(self.directory.join(".lock")).ok()?;
+        let file = options.open(lock_path).ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() || !private_permissions(&metadata) {
+            return None;
+        }
         file.lock().ok()?;
         Some(file)
     }
@@ -116,15 +140,16 @@ impl LocalProfileCache {
     }
     fn read_entry(&self, path: &Path) -> Option<Entry> {
         let metadata = fs::symlink_metadata(path).ok()?;
-        if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        if !metadata.is_file() || !private_permissions(&metadata) || metadata.len() > MAX_BYTES {
+            return None;
+        }
+        let file = File::open(path).ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() || !private_permissions(&metadata) || metadata.len() > MAX_BYTES {
             return None;
         }
         let mut bytes = Vec::new();
-        File::open(path)
-            .ok()?
-            .take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
+        file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
         if bytes.len() as u64 > MAX_BYTES {
             return None;
         }
@@ -243,6 +268,18 @@ impl LocalProfileCache {
         }
     }
 }
+fn private_permissions(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o077 == 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        true
+    }
+}
 fn now_ms() -> Option<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -305,10 +342,9 @@ pub fn cacheable_tools(target: &Target, tools: &[CompiledTool]) -> bool {
                 && execution.pipeline.is_none()
                 && execution.websocket.is_none()
                 && execution.required_auth_keys.is_empty()
+                && !(target.url.scheme() == "https" && url.scheme() == "http")
                 && safe_target(&Target { url, goal: None })
                 && host_matches
-                && !(target.url.scheme() == "https"
-                    && execution.upstream_url_template.starts_with("http:"))
                 && tool.definition.name != "reify"
                 && tool.definition.validate().is_ok()
                 && ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]
