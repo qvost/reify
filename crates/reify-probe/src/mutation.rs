@@ -4,9 +4,60 @@ use reify_core::{
     ReifyError,
     domain::{CapturedFrame, ResourceType, encode_form},
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use url::Url;
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FormControl {
+    name: String,
+    #[serde(rename = "type")]
+    input_type: String,
+    kind: String,
+    required: bool,
+    multiple: bool,
+    pattern: Option<String>,
+    min: Option<String>,
+    max: Option<String>,
+    min_length: Option<u64>,
+    max_length: Option<u64>,
+    values: Option<Vec<String>>,
+}
+
+fn control_metadata(candidate: &Value, fields: &serde_json::Map<String, Value>) -> Option<String> {
+    let controls: Vec<FormControl> =
+        serde_json::from_value(candidate.get("controls")?.clone()).ok()?;
+    if controls.is_empty() || controls.len() > 128 {
+        return None;
+    }
+    for control in &controls {
+        if !fields.contains_key(&control.name)
+            || control.input_type.len() > 32
+            || !matches!(control.kind.as_str(), "string" | "enum" | "file")
+            || control
+                .pattern
+                .iter()
+                .chain(&control.min)
+                .chain(&control.max)
+                .any(|value| value.len() > 4096)
+            || control.values.as_ref().is_some_and(|values| {
+                values.len() > 64 || values.iter().any(|value| value.len() > 1024)
+            })
+        {
+            return None;
+        }
+    }
+    if fields
+        .keys()
+        .any(|name| !controls.iter().any(|control| &control.name == name))
+    {
+        return None;
+    }
+    let serialized = serde_json::to_string(&controls).ok()?;
+    (serialized.len() <= 16 * 1024).then_some(serialized)
+}
 
 pub(crate) fn requested(goal: Option<&str>) -> bool {
     goal.is_some_and(|goal| {
@@ -44,9 +95,37 @@ fn candidates(value: &Value, origin: &Url) -> Vec<CapturedFrame> {
                 return None;
             }
             let fields = candidate.get("fields")?.as_object()?;
-            if fields.is_empty() || fields.len() > 128 || fields.keys().any(|key| key.len() > 1024)
+            if fields.is_empty()
+                || fields.len() > 128
+                || fields.keys().any(|key| key.is_empty() || key.len() > 1024)
+                || fields.values().any(|value| match value {
+                    Value::String(value) => !value.is_empty(),
+                    Value::Array(values) => {
+                        values.is_empty()
+                            || values.len() > 128
+                            || values.iter().any(|value| value.as_str() != Some(""))
+                    }
+                    _ => true,
+                })
             {
                 return None;
+            }
+            let encoding = candidate["encoding"]
+                .as_str()
+                .unwrap_or("application/x-www-form-urlencoded");
+            if !matches!(
+                encoding,
+                "application/x-www-form-urlencoded" | "multipart/form-data"
+            ) {
+                return None;
+            }
+            let mut response_headers =
+                HashMap::from([("x-reify-speculative-form".into(), "true".into())]);
+            if candidate.get("controls").is_some() {
+                response_headers.insert(
+                    "x-reify-form-controls".into(),
+                    control_metadata(candidate, fields)?,
+                );
             }
             let body = Value::Object(fields.clone());
             if encode_form(&body).is_err() {
@@ -56,16 +135,10 @@ fn candidates(value: &Value, origin: &Url) -> Vec<CapturedFrame> {
                 id: uuid::Uuid::new_v4(),
                 url,
                 method: "POST".into(),
-                request_headers: HashMap::from([(
-                    "content-type".into(),
-                    "application/x-www-form-urlencoded".into(),
-                )]),
+                request_headers: HashMap::from([("content-type".into(), encoding.into())]),
                 request_body: Some(body),
                 status_code: 0,
-                response_headers: HashMap::from([(
-                    "x-reify-speculative-form".into(),
-                    "true".into(),
-                )]),
+                response_headers,
                 response_body: None,
                 timestamp: chrono::Utc::now(),
                 resource_type: ResourceType::Other,

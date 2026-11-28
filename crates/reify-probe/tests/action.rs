@@ -114,7 +114,8 @@ impl Drop for Fixture {
 
 #[tokio::test]
 async fn empty_passive_capture_excites_debounced_search_and_reads_body() {
-    let Some(fixture) = Fixture::new(r#"<input type="search" oninput="setTimeout(() => fetch('/api/search?q='+encodeURIComponent(this.value)), 200)">"#.into()).await else { return; };
+    // Keep the debounce inside the capture quiet window rather than racing its deadline.
+    let Some(fixture) = Fixture::new(r#"<input type="search" oninput="setTimeout(() => fetch('/api/search?q='+encodeURIComponent(this.value)), 100)">"#.into()).await else { return; };
     let Some(output) = fixture.probe(None).await else {
         return;
     };
@@ -303,8 +304,308 @@ async fn absent_controls_no_network_and_slow_responses_are_benign_and_bounded() 
 fn interactive_goal_detection_uses_words() {
     assert!(action::is_interactive(Some("Search stories")));
     assert!(action::is_interactive(Some("filtering a table")));
+    assert!(action::is_interactive(Some("open the reviews tab")));
+    assert!(action::is_interactive(Some("load more stories")));
+    assert!(action::is_interactive(Some("next page")));
+    assert!(action::is_interactive(Some("pagination")));
+    assert!(!action::is_interactive(Some(
+        "notable research furthermore"
+    )));
     assert!(!action::is_interactive(Some("research papers")));
     assert!(!action::is_interactive(None));
+}
+
+#[tokio::test]
+async fn goal_matched_tab_is_prioritized_over_search_and_other_tabs() {
+    let Some(fixture) = Fixture::new(r#"
+        <script>fetch('/api/bootstrap')</script>
+        <input type="search" oninput="fetch('/api/unsafe-search')">
+        <button role="tab" aria-selected="true" onclick="fetch('/api/unsafe-active')">Overview</button>
+        <button role="tab" onclick="fetch('/api/specifications')">Specifications</button>
+        <button role="tab" aria-controls="reviews" onclick="fetch('/api/reviews')">Reviews</button>
+        <section id="reviews" role="tabpanel"></section>"#.into()).await else { return; };
+    let Some(output) = fixture.probe(Some("open reviews tab")).await else {
+        return;
+    };
+    assert_eq!(
+        output
+            .frames
+            .iter()
+            .map(|frame| frame.url.path())
+            .collect::<Vec<_>>(),
+        vec!["/api/bootstrap", "/api/reviews"]
+    );
+    fixture.assert_no_unsafe_requests();
+}
+
+#[tokio::test]
+async fn sparse_capture_visits_at_most_three_inactive_tabs_with_all_supported_markers() {
+    let Some(fixture) = Fixture::new(r#"
+        <button role="tab" aria-selected="true" onclick="fetch('/api/unsafe-active')">Overview</button>
+        <button role="tab" onclick="window.visited=['first']">First</button>
+        <button aria-controls="second" onclick="window.visited.push('second')">Second</button><section id="second"></section>
+        <button data-tab="third" onclick="fetch('/api/third?visited='+window.visited.join(','))">Third</button>
+        <button data-tab="fourth" onclick="fetch('/api/unsafe-fourth')">Fourth</button>"#.into()).await else { return; };
+    let Some(output) = fixture.probe(None).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 1);
+    assert_eq!(output.frames[0].url.path(), "/api/third");
+    assert_eq!(output.frames[0].url.query(), Some("visited=first,second"));
+    fixture.assert_no_unsafe_requests();
+}
+
+#[tokio::test]
+async fn tab_safety_is_rechecked_after_prior_tab_changes_a_control() {
+    let Some(fixture) = Fixture::new(r#"
+        <button role="tab" onclick="fetch('/api/first');document.getElementById('later').textContent='Delete';document.getElementById('last').remove()">First</button>
+        <button id="later" role="tab" onclick="fetch('/api/unsafe-relabelled')">Second</button>
+        <button id="last" data-tab="third" onclick="fetch('/api/unsafe-detached')">Third</button>"#.into()).await else { return; };
+    let Some(output) = fixture.probe(None).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 1);
+    assert_eq!(output.frames[0].url.path(), "/api/first");
+    fixture.assert_no_unsafe_requests();
+}
+
+#[tokio::test]
+async fn pagination_uses_explicit_read_labels_or_navigation_context_and_clicks_once() {
+    for control in [
+        r#"<button aria-label="Load more" onclick="fetch('/api/page-2')">Load more</button>"#,
+        r#"<nav aria-label="Pagination"><button onclick="fetch('/api/page-2')">Next</button></nav>"#,
+        r#"<nav class="pagination"><button aria-current="page" onclick="fetch('/api/unsafe-current')">1</button><button onclick="fetch('/api/page-2')">2</button></nav>"#,
+        r#"<a href="/catalog/page-2" rel="next" onclick="event.preventDefault();fetch('/api/page-2')">Continue reading</a>"#,
+    ] {
+        let Some(fixture) = Fixture::new(format!(
+            r#"
+            <button onclick="fetch('/api/unsafe-generic')">More</button>
+            <button onclick="fetch('/api/unsafe-next')">Next</button>
+            {control}<button onclick="fetch('/api/unsafe-second')">Load more</button>"#
+        ))
+        .await
+        else {
+            return;
+        };
+        let Some(output) = fixture.probe(Some("pagination")).await else {
+            return;
+        };
+        assert_eq!(output.frames.len(), 1, "control: {control}");
+        assert_eq!(
+            output.frames[0].url.path(),
+            "/api/page-2",
+            "control: {control}"
+        );
+        fixture.assert_no_unsafe_requests();
+    }
+}
+
+#[tokio::test]
+async fn destructive_tabs_pagination_and_post_controls_are_never_activated() {
+    let mut html = String::new();
+    for label in [
+        "Delete", "Remove", "Checkout", "Pay", "Buy", "Logout", "Log out", "Sign out",
+    ] {
+        html.push_str(&format!(
+            r#"<button role="tab" onclick="fetch('/api/unsafe-tab')">{label}</button>
+            <button onclick="fetch('/api/unsafe-page')">Load more {label}</button>"#
+        ));
+    }
+    html.push_str(r#"
+        <button data-tab="remove-entry" onclick="fetch('/api/unsafe-data')">Reviews</button>
+        <button role="tab" aria-label="buy" onclick="fetch('/api/unsafe-label')">Reviews</button>
+        <button role="tab" disabled onclick="fetch('/api/unsafe-disabled')">Reviews</button>
+        <button role="tab" aria-disabled="true" onclick="fetch('/api/unsafe-aria')">Reviews</button>
+        <button role="tab" hidden onclick="fetch('/api/unsafe-hidden')">Reviews</button>
+        <fieldset disabled><button data-tab="reviews" onclick="fetch('/api/unsafe-fieldset')">Reviews</button></fieldset>
+        <form method="post" action="/unsafe-submit"><button role="tab">Reviews</button><button>Load more</button><button type="button" data-tab="details">Details</button></form>
+        <form><button formmethod="post" data-tab="reviews" onclick="fetch('/api/unsafe-override')">Reviews</button></form>
+        <a href="/catalog/%64elete" rel="next" onclick="event.preventDefault();fetch('/api/unsafe-path')">Next page</a>
+        <a href="https://evil.test/" rel="next" onclick="event.preventDefault();fetch('/api/unsafe-external')">Next page</a>
+        <a href="javascript:fetch('/api/unsafe-scheme')" role="tab">Reviews</a>
+        <button type="reset" data-tab="reviews" onclick="fetch('/api/unsafe-reset')">Reviews</button>"#);
+    html.push_str(r#"<button role="tab" onclick="fetch('/api/unsafe-submit')">Submit</button>"#);
+    let Some(fixture) = Fixture::new(html).await else {
+        return;
+    };
+    let Some(output) = fixture
+        .probe(Some(
+            "reviews tabs load more delete remove checkout pay buy logout",
+        ))
+        .await
+    else {
+        return;
+    };
+    assert!(output.frames.is_empty());
+    fixture.assert_no_unsafe_requests();
+}
+
+#[tokio::test]
+async fn multipart_and_urlencoded_forms_preserve_constraints_and_owned_nested_fields() {
+    let Some(fixture) = Fixture::new(r#"
+        <form id="upload" method="post" enctype="multipart/form-data" action="/unsafe-upload">
+            <fieldset name="structure"><legend>Document</legend><fieldset>
+                <input name="document[title]" required pattern="[A-Z].+" minlength="2" maxlength="80" value="Private title">
+                <input name="copies" type="number" required min="1" max="12" value="4">
+                <input name="attachments[]" type="file" multiple required>
+                <select name="category" required><option value="article">Article</option><option value="note">Note</option><option disabled value="hidden">Hidden</option><optgroup disabled label="Old"><option value="old">Old</option></optgroup></select>
+                <select name="tags[]" multiple><option value="rust">Rust</option><option value="web">Web</option></select>
+                <input name="topic" type="checkbox" value="private-one"><input name="topic" type="checkbox" value="private-two">
+                <textarea name="draft" required minlength="3" maxlength="500">Private draft</textarea>
+                <input name="csrf" type="hidden" value="private-token">
+                <input name="action" value="private-shadow">
+            </fieldset></fieldset>
+            <fieldset disabled><legend><input name="legend-field" required></legend><input name="disabled-field"></fieldset>
+            <input name="disabled" disabled><button name="submitter">Delete and submit</button>
+        </form>
+        <input form="upload" name="external" required pattern="[a-z]+" value="private-external">
+        <form method="post" action="/unsafe-contact"><fieldset><input name="message" required pattern=".{5,}" minlength="5" maxlength="100"></fieldset></form>
+        <form method="post" enctype="text/plain" action="/unsafe-plain"><input name="plain"></form>
+        <form method="post" enctype="multipart/form-data" action="https://evil.test/unsafe"><input name="external-form"></form>
+        <form method="post" enctype="multipart/form-data" action="/unsafe-password"><input name="password" type="password"></form>
+        <script>
+            for (const kind of ['focusin','input','change','click','submit'])
+                document.addEventListener(kind, event => {event.preventDefault();fetch('/api/unsafe-event')}, true);
+        </script>"#.into()).await else { return; };
+    let Some(output) = fixture.probe(Some("submit a document")).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 2);
+    let upload = &output.frames[0];
+    assert_eq!(upload.status_code, 0);
+    assert_eq!(
+        upload.request_headers["content-type"],
+        "multipart/form-data"
+    );
+    assert_eq!(
+        upload.request_body,
+        Some(json!({
+            "document[title]":"", "copies":"", "attachments[]":[""], "category":"",
+            "tags[]":[""], "topic":["", ""], "draft":"", "csrf":"", "action":"",
+            "legend-field":"", "external":""
+        }))
+    );
+    let controls: Vec<serde_json::Value> =
+        serde_json::from_str(&upload.response_headers["x-reify-form-controls"]).unwrap();
+    let control = |name: &str| {
+        controls
+            .iter()
+            .find(|control| control["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(control("document[title]")["required"], true);
+    assert_eq!(control("document[title]")["pattern"], "[A-Z].+");
+    assert_eq!(control("document[title]")["minLength"], 2);
+    assert_eq!(control("document[title]")["maxLength"], 80);
+    assert_eq!(control("copies")["min"], "1");
+    assert_eq!(control("copies")["max"], "12");
+    assert_eq!(control("copies")["type"], "number");
+    assert_eq!(control("attachments[]")["kind"], "file");
+    assert_eq!(control("attachments[]")["multiple"], true);
+    assert_eq!(control("attachments[]")["required"], true);
+    assert_eq!(control("category")["values"], json!(["article", "note"]));
+    assert_eq!(control("tags[]")["values"], json!(["rust", "web"]));
+    assert_eq!(control("external")["pattern"], "[a-z]+");
+    assert_eq!(
+        controls
+            .iter()
+            .filter(|control| control["name"] == "topic")
+            .count(),
+        2
+    );
+    let contact = &output.frames[1];
+    assert_eq!(
+        contact.request_headers["content-type"],
+        "application/x-www-form-urlencoded"
+    );
+    assert_eq!(contact.request_body, Some(json!({"message":""})));
+    let controls: serde_json::Value =
+        serde_json::from_str(&contact.response_headers["x-reify-form-controls"]).unwrap();
+    assert_eq!(controls[0]["required"], true);
+    assert_eq!(controls[0]["pattern"], ".{5,}");
+    assert_eq!(controls[0]["minLength"], 5);
+    assert_eq!(controls[0]["maxLength"], 100);
+    assert!(
+        !serde_json::to_string(&output.frames)
+            .unwrap()
+            .contains("private-")
+    );
+    fixture.assert_no_unsafe_requests();
+}
+
+#[tokio::test]
+async fn read_goals_do_not_inspect_or_submit_mutation_forms() {
+    let Some(fixture) = Fixture::new(
+        r#"
+        <form method="post" enctype="multipart/form-data" action="/unsafe-upload">
+            <input name="title" required><input name="file" type="file"><button>Load more</button>
+        </form><script>fetch('/api/bootstrap')</script>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("read documents")).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 1);
+    assert_eq!(output.frames[0].url.path(), "/api/bootstrap");
+    fixture.assert_no_unsafe_requests();
+}
+
+#[tokio::test]
+async fn browser_captures_canonical_links_inserted_in_history_router_navigation() {
+    let Some(fixture) = Fixture::new(
+        r#"
+        <nav id="routes"></nav><script>
+            history.replaceState({}, '', '/app');
+            document.getElementById('routes').innerHTML = `
+                <a href='/catalog#overview'>Catalog</a><a href='/catalog?#details'>Duplicate</a>
+                <a href='/features'>Features</a><a href='/app#current'>Current</a>
+                <a href='/catalog?sort=asc'>Query</a><a href='/catalog/%64elete'>Delete</a>
+                <a href='https://evil.test/features'>External</a>`;
+            fetch('/api/bootstrap');
+        </script>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("inspect tabs")).await else {
+        return;
+    };
+    assert_eq!(output.final_url.path(), "/app");
+    assert_eq!(
+        output
+            .document_links
+            .iter()
+            .map(|url| url.path())
+            .collect::<Vec<_>>(),
+        vec!["/catalog", "/features"]
+    );
+    assert!(
+        output
+            .document_links
+            .iter()
+            .all(|url| url.fragment().is_none() && url.query().is_none())
+    );
+    fixture.assert_no_unsafe_requests();
+}
+
+#[tokio::test]
+async fn tab_activation_stops_after_client_side_navigation() {
+    let Some(fixture) = Fixture::new(r#"
+        <button role="tab" onclick="fetch('/api/first');history.pushState({}, '', '/catalog')">First</button>
+        <button role="tab" onclick="fetch('/api/unsafe-after-navigation')">Second</button>"#.into()).await else { return; };
+    let Some(output) = fixture.probe(None).await else {
+        return;
+    };
+    assert_eq!(output.final_url.path(), "/catalog");
+    assert_eq!(output.frames.len(), 1);
+    assert_eq!(output.frames[0].url.path(), "/api/first");
+    fixture.assert_no_unsafe_requests();
 }
 
 #[tokio::test]

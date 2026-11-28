@@ -80,6 +80,12 @@ pub fn is_interactive(goal: Option<&str>) -> bool {
                 "filter",
                 "filtering",
                 "lookup",
+                "tab",
+                "tabs",
+                "pagination",
+                "paginate",
+                "next",
+                "more",
             ]
             .iter()
             .any(|action| word.eq_ignore_ascii_case(action))
@@ -119,7 +125,8 @@ fn probe_term(goal: Option<&str>) -> String {
     }
 }
 
-/// Inspect the main document and excite at most one safe search control.
+/// Inspect the main document and excite one safe search/pagination control or
+/// at most three inactive tabs. The caller gates this on the goal or sparse capture.
 /// Missing controls and page script errors are benign misses. Transport errors
 /// remain errors; the caller owns the bounded network observation window.
 pub async fn excite(
@@ -130,7 +137,7 @@ pub async fn excite(
     let expression = format!(
         "({})({})",
         include_str!("action.js"),
-        json!(probe_term(goal))
+        json!({"term": probe_term(goal), "goal": goal.map(|goal| goal.chars().take(256).collect::<String>())})
     );
     let response = cdp
         .command(
@@ -142,12 +149,12 @@ pub async fn excite(
         )
         .await?;
     if response.get("exceptionDetails").is_some() {
-        tracing::debug!("search excitation skipped: page script evaluation failed");
+        tracing::debug!("discovery excitation skipped: page script evaluation failed");
         return Ok(None);
     }
     let value = &response["result"]["value"];
     if value["acted"].as_bool() != Some(true) {
-        tracing::debug!("search excitation skipped: no safe discovery control");
+        tracing::debug!("discovery excitation skipped: no safe discovery control");
         return Ok(None);
     }
     let destination = value["destination"]
@@ -158,7 +165,7 @@ pub async fn excite(
                 && url.username().is_empty()
                 && url.password().is_none()
         });
-    tracing::debug!("dispatched one search excitation");
+    tracing::debug!("dispatched bounded discovery excitation");
     let form = serde_json::from_value::<RawForm>(value["form"].clone())
         .ok()
         .and_then(|raw| {
