@@ -150,3 +150,93 @@ async fn child_redirects_cannot_escape_the_origin() {
     task.abort();
     external_task.abort();
 }
+
+#[tokio::test]
+async fn spa_nav_links_are_canonical_same_origin_and_avoid_mutation_routes() {
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = requests.clone();
+    let router = Router::new()
+        .route(
+            "/",
+            get(|| async {
+                Html(
+                    r#"<h1>Catalog</h1><nav>
+            <a href="/catalog#overview">Catalog</a><a href="/catalog?#details">Duplicate</a>
+            <a href="/features">Features</a><a href="/./features#details">Duplicate</a>
+            <a href="/#details">Current</a><a href="/?#top">Current with empty query</a>
+            <a href="/catalog?sort=asc">Query</a><a href="/catalog/%64elete">Delete</a>
+            <a href="/catalog/remove-item">Remove</a><a href="/checkout">Checkout</a>
+            <a href="/catalog/%252Flogout">Encoded</a><a href="/pay">Pay</a>
+            <a href="/assets/manual.pdf">Asset</a><a href="//evil.test/features">External</a>
+            </nav>"#,
+                )
+            }),
+        )
+        .fallback(get(move |uri: axum::http::Uri| {
+            let recorded = recorded.clone();
+            async move {
+                recorded.lock().unwrap().push(uri.to_string());
+                Html("<h1>SPA route content</h1>")
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let output = ProbeEngine::with_chromium("/missing/browser")
+        .probe(&Target::new(&url, None).unwrap(), Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(
+        output
+            .documents
+            .iter()
+            .map(|url| url.path())
+            .collect::<Vec<_>>(),
+        vec!["/catalog", "/features"]
+    );
+    assert!(
+        output
+            .document_links
+            .iter()
+            .all(|url| url.fragment().is_none() && url.query().is_none())
+    );
+    let mut requested = requests.lock().unwrap().clone();
+    requested.sort();
+    assert_eq!(requested, vec!["/catalog", "/features"]);
+    task.abort();
+}
+
+#[tokio::test]
+async fn spa_nav_discovery_preserves_candidate_and_document_caps() {
+    let nav = (0..40)
+        .map(|index| format!("<a href='/catalog/{index}'>Route {index}</a>"))
+        .collect::<String>();
+    let requests = Arc::new(AtomicUsize::new(0));
+    let hits = requests.clone();
+    let router = Router::new()
+        .route(
+            "/",
+            get(move || {
+                let nav = nav.clone();
+                async move { Html(format!("<h1>Catalog</h1><nav>{nav}</nav>")) }
+            }),
+        )
+        .fallback(get(move || {
+            let hits = hits.clone();
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                Html("<h1>Route</h1>")
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let output = ProbeEngine::with_chromium("/missing/browser")
+        .probe(&Target::new(&url, None).unwrap(), Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(output.document_links.len(), 32);
+    assert_eq!(output.documents.len(), 8);
+    assert_eq!(requests.load(Ordering::SeqCst), 8);
+    task.abort();
+}

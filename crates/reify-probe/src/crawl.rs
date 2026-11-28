@@ -10,6 +10,32 @@ use url::Url;
 const MAX_PAGES: usize = 8;
 const CONCURRENCY: usize = 4;
 
+fn canonical(mut url: Url) -> Url {
+    url.set_fragment(None);
+    if url.query() == Some("") {
+        url.set_query(None);
+    }
+    url
+}
+
+// Decode before checking path words so percent-encoded mutation routes cannot
+// bypass the same safety policy as ordinary history-router links.
+fn decoded_path(url: &Url) -> Option<String> {
+    let mut bytes = url.path().bytes();
+    let mut decoded = Vec::new();
+    while let Some(byte) = bytes.next() {
+        decoded.push(if byte == b'%' {
+            let high = char::from(bytes.next()?).to_digit(16)?;
+            let low = char::from(bytes.next()?).to_digit(16)?;
+            u8::try_from(high * 16 + low).ok()?
+        } else {
+            byte
+        });
+    }
+    let path = String::from_utf8(decoded).ok()?;
+    (!path.contains(['%', '\\']) && !path.chars().any(char::is_control)).then_some(path)
+}
+
 pub(crate) fn links(bytes: &[u8], page: &Url) -> Result<Vec<Url>, ReifyError> {
     Ok(candidates(
         page,
@@ -20,9 +46,11 @@ pub(crate) fn links(bytes: &[u8], page: &Url) -> Result<Vec<Url>, ReifyError> {
     ))
 }
 pub(crate) fn candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec<Url> {
+    let base = canonical(base.clone());
     let mut urls: Vec<_> = urls
         .into_iter()
-        .filter_map(|mut url| {
+        .map(canonical)
+        .filter_map(|url| {
             if url.origin() != base.origin()
                 || !url.username().is_empty()
                 || url.password().is_some()
@@ -30,8 +58,8 @@ pub(crate) fn candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec
             {
                 return None;
             }
-            url.set_fragment(None);
-            let segments: Vec<_> = url.path_segments()?.filter(|s| !s.is_empty()).collect();
+            let path = decoded_path(&url)?;
+            let segments: Vec<_> = path.split('/').filter(|s| !s.is_empty()).collect();
             let first = *segments.first()?;
             let rank = [
                 "research",
@@ -43,11 +71,31 @@ pub(crate) fn candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec
                 "publications",
             ]
             .iter()
-            .position(|s| first.eq_ignore_ascii_case(s))?;
-            if segments.iter().any(|s| {
+            .position(|s| first.eq_ignore_ascii_case(s))
+            .unwrap_or(7);
+            if path.split(|c: char| !c.is_alphanumeric()).any(|s| {
                 [
-                    "logout", "login", "signout", "delete", "remove", "checkout", "cart",
-                    "account", "admin",
+                    "logout",
+                    "login",
+                    "signout",
+                    "delete",
+                    "remove",
+                    "checkout",
+                    "cart",
+                    "account",
+                    "admin",
+                    "pay",
+                    "buy",
+                    "purchase",
+                    "submit",
+                    "update",
+                    "create",
+                    "destroy",
+                    "unsubscribe",
+                    "auth",
+                    "api",
+                    "signin",
+                    "signup",
                 ]
                 .iter()
                 .any(|verb| s.eq_ignore_ascii_case(verb))
@@ -58,7 +106,7 @@ pub(crate) fn candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec
             if last.contains('.') && !last.ends_with(".html") && !last.ends_with(".htm") {
                 return None;
             }
-            (url != *base).then_some((rank, url))
+            (url != base).then_some((rank, url))
         })
         .collect();
     urls.sort_by(|(a_rank, a), (b_rank, b)| {
@@ -74,7 +122,7 @@ pub(crate) async fn discover(probe: SsrProbe, root: &ProbeOutput, budget: Durati
         .into_iter()
         .map(|url| (url, 1u8))
         .collect();
-    let mut visited = BTreeSet::from([base.as_str().to_owned()]);
+    let mut visited = BTreeSet::from([canonical(base.clone()).to_string()]);
     let mut found = BTreeSet::new();
     let mut tasks = JoinSet::new();
     let mut scheduled = 0;
@@ -114,7 +162,10 @@ pub(crate) async fn discover(probe: SsrProbe, root: &ProbeOutput, budget: Durati
         {
             continue;
         }
-        found.insert(output.final_url.as_str().to_owned());
+        let final_url = canonical(output.final_url);
+        if final_url != canonical(base.clone()) {
+            found.insert(final_url.to_string());
+        }
         if depth < 2 {
             queue.extend(
                 candidates(base, output.document_links)
