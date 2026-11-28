@@ -175,69 +175,179 @@ pub fn compile_workflow_json(recipe_json: &str, tools_json: &str) -> Result<Stri
 /// body, content_type}`. Body is null or an already encoded string suitable for
 /// UTF-8 transport. Credentials are never attached automatically.
 pub fn render_request_json(tool_json: &str, arguments_json: &str) -> Result<String, ReifyError> {
-    let tool: CompiledTool = decode(tool_json)?;
-    let arguments: Value = decode(arguments_json)?;
-    if tool.execution_mode != ToolKind::WireRpc || tool.execution.pipeline.is_some() {
-        return Err(ReifyError::ProtocolViolation(
-            "render requires an ordinary HTTP tool".into(),
-        ));
+    PreparedPlan::new(tool_json)?.render_request_json(arguments_json)
+}
+
+/// A compiled HTTP tool with its argument validator and renderer prepared once.
+/// Keep this value for repeated calls; it retains no invocation arguments.
+pub struct PreparedPlan {
+    tool: CompiledTool,
+    renderer: reify_synth::compiler::PreparedTool,
+}
+
+impl PreparedPlan {
+    /// Decode and prepare one ordinary HTTP tool.
+    pub fn new(tool_json: &str) -> Result<Self, ReifyError> {
+        let tool: CompiledTool = decode(tool_json)?;
+        if tool.execution_mode != ToolKind::WireRpc || tool.execution.pipeline.is_some() {
+            return Err(ReifyError::ProtocolViolation(
+                "render requires an ordinary HTTP tool".into(),
+            ));
+        }
+        let renderer = reify_synth::compiler::PreparedTool::new(&tool)?;
+        Ok(Self { tool, renderer })
     }
-    let rendered = reify_synth::compiler::render(&tool, &arguments)?;
-    let (body, content_type) = match rendered.body {
-        Some(value) => match tool.execution.body_encoding {
-            reify_core::domain::BodyEncoding::Json => {
-                (Some(encode(&value)?), Some("application/json"))
-            }
-            reify_core::domain::BodyEncoding::Graphql => (
-                Some(
-                    value
-                        .get("query")
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| {
-                            ReifyError::SchemaValidationError("missing GraphQL document".into())
-                        })?
-                        .to_owned(),
-                ),
-                Some("application/graphql"),
-            ),
-            encoding if encoding.grpc_web().is_some() => {
-                let format = encoding.grpc_web().ok_or_else(|| {
-                    ReifyError::ProtocolViolation("missing gRPC-Web format".into())
-                })?;
-                if !format.text {
-                    return Err(ReifyError::ProtocolViolation("UTF-8 binding renderer cannot represent binary gRPC-Web; use the MCP server or gRPC-Web text encoding".into()));
+
+    /// Validate arguments and render a request using the retained validator.
+    pub fn render_request_json(&self, arguments_json: &str) -> Result<String, ReifyError> {
+        serialize_request(self.render(arguments_json)?)
+    }
+
+    fn render(&self, arguments_json: &str) -> Result<EncodedRequest, ReifyError> {
+        let arguments: Value = decode(arguments_json)?;
+        let rendered = self.renderer.render(&arguments)?;
+        encode_rendered_request(&self.tool, rendered)
+    }
+}
+
+/// A prepared HTTP renderer and persistent pooled client for repeated calls.
+/// It retains no invocation arguments or credentials.
+pub struct PreparedSession {
+    plan: PreparedPlan,
+    transport: Transport,
+}
+
+impl PreparedSession {
+    /// Compile one ordinary HTTP tool and create its isolated reusable pool.
+    pub fn new(tool_json: &str, options: TransportOptions) -> Result<Self, ReifyError> {
+        Ok(Self {
+            plan: PreparedPlan::new(tool_json)?,
+            transport: Transport::new(options)?,
+        })
+    }
+
+    /// Whether the pooled client has been closed.
+    pub fn is_closed(&self) -> bool {
+        self.transport.is_closed()
+    }
+
+    /// Close idle pool ownership and reject later calls.
+    pub fn close(&self) -> Result<(), ReifyError> {
+        self.transport.close()
+    }
+
+    /// Validate, render and admit one invocation without rebuilding the tool
+    /// validator or connection pool. Header values remain caller supplied.
+    pub fn prepare_call(
+        &self,
+        arguments_json: &str,
+        headers_json: &str,
+    ) -> Result<PendingRequest, ReifyError> {
+        let request = self.plan.render(arguments_json)?;
+        let mut headers: Vec<(String, String)> = decode(headers_json)?;
+        if let Some(content_type) = request.content_type {
+            let mut found = false;
+            for (name, value) in &headers {
+                if name.eq_ignore_ascii_case("content-type") {
+                    if found || !value.eq_ignore_ascii_case(content_type) {
+                        return Err(ReifyError::HeaderParseError(
+                            "conflicting binding content type".into(),
+                        ));
+                    }
+                    found = true;
                 }
-                let bytes = format.encode_request(&value)?;
-                (
-                    Some(String::from_utf8(bytes).map_err(|_| {
-                        ReifyError::ProtocolViolation("gRPC-Web text must be UTF-8".into())
-                    })?),
-                    Some(format.content_type()),
-                )
             }
-            reify_core::domain::BodyEncoding::FormUrlEncoded => (
-                Some(reify_core::domain::encode_form(&value)?),
-                Some("application/x-www-form-urlencoded"),
-            ),
-            _ => {
-                return Err(ReifyError::ProtocolViolation(
-                    "unsupported binding request encoding".into(),
-                ));
+            if !found {
+                headers.push(("content-type".into(), content_type.into()));
             }
-        },
+        }
+        self.transport.prepare(
+            &request.method,
+            request.url.as_str(),
+            &encode(&headers)?,
+            request.body.as_deref().map(str::as_bytes),
+        )
+    }
+}
+
+struct EncodedRequest {
+    url: url::Url,
+    method: String,
+    body: Option<String>,
+    content_type: Option<&'static str>,
+}
+
+fn encode_rendered_request(
+    tool: &CompiledTool,
+    rendered: reify_synth::compiler::RenderedRequestRef<'_>,
+) -> Result<EncodedRequest, ReifyError> {
+    let (body, content_type) = match rendered.body {
+        Some(value) => {
+            let value = value.as_ref();
+            match tool.execution.body_encoding {
+                reify_core::domain::BodyEncoding::Json => {
+                    (Some(encode(value)?), Some("application/json"))
+                }
+                reify_core::domain::BodyEncoding::Graphql => (
+                    Some(
+                        value
+                            .get("query")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| {
+                                ReifyError::SchemaValidationError("missing GraphQL document".into())
+                            })?
+                            .to_owned(),
+                    ),
+                    Some("application/graphql"),
+                ),
+                encoding if encoding.grpc_web().is_some() => {
+                    let format = encoding.grpc_web().ok_or_else(|| {
+                        ReifyError::ProtocolViolation("missing gRPC-Web format".into())
+                    })?;
+                    if !format.text {
+                        return Err(ReifyError::ProtocolViolation("UTF-8 binding renderer cannot represent binary gRPC-Web; use the MCP server or gRPC-Web text encoding".into()));
+                    }
+                    let bytes = format.encode_request(value)?;
+                    (
+                        Some(String::from_utf8(bytes).map_err(|_| {
+                            ReifyError::ProtocolViolation("gRPC-Web text must be UTF-8".into())
+                        })?),
+                        Some(format.content_type()),
+                    )
+                }
+                reify_core::domain::BodyEncoding::FormUrlEncoded => (
+                    Some(reify_core::domain::encode_form(value)?),
+                    Some("application/x-www-form-urlencoded"),
+                ),
+                _ => {
+                    return Err(ReifyError::ProtocolViolation(
+                        "unsupported binding request encoding".into(),
+                    ));
+                }
+            }
+        }
         None => (None, None),
     };
+    Ok(EncodedRequest {
+        url: rendered.url,
+        method: rendered.method.to_owned(),
+        body,
+        content_type,
+    })
+}
+
+fn serialize_request(request: EncodedRequest) -> Result<String, ReifyError> {
     #[derive(Serialize)]
     struct Rendered<'a> {
         url: &'a str,
-        method: String,
-        body: Option<String>,
+        method: &'a str,
+        body: &'a Option<String>,
         content_type: Option<&'static str>,
     }
     encode(&Rendered {
-        url: rendered.url.as_str(),
-        method: rendered.method,
-        body,
-        content_type,
+        url: request.url.as_str(),
+        method: &request.method,
+        body: &request.body,
+        content_type: request.content_type,
     })
 }

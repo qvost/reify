@@ -6,6 +6,8 @@ const native = require('./reify.node')
 
 // Explicit exports also make these names available to native Node ESM imports.
 exports.HttpClient = native.HttpClient
+exports.PreparedPlan = native.PreparedPlan
+exports.PreparedSession = native.PreparedSession
 exports.cacheKey = native.cacheKey
 exports.normalizeTargetJson = native.normalizeTargetJson
 exports.induceSchemaJson = native.induceSchemaJson

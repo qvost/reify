@@ -94,10 +94,10 @@ pub(super) struct Classification {
     pub false_negative: usize,
 }
 impl Classification {
-    fn correct(&self) -> usize {
+    pub(super) fn correct(&self) -> usize {
         self.true_positive + self.true_negative
     }
-    fn total(&self) -> usize {
+    pub(super) fn total(&self) -> usize {
         self.correct() + self.false_positive + self.false_negative
     }
     fn add(&mut self, other: Self) {
@@ -109,9 +109,9 @@ impl Classification {
 }
 #[derive(Serialize)]
 pub(super) struct CaseOutcome {
-    name: String,
-    expected_accept: bool,
-    actual_accept: bool,
+    pub(super) name: String,
+    pub(super) expected_accept: bool,
+    pub(super) actual_accept: bool,
 }
 #[derive(Serialize)]
 pub(super) struct SchemaScore {
@@ -379,6 +379,44 @@ mod tests {
         assert_eq!(score.accuracy, 0.5);
         assert!(classify(&json!({"type":"nonsense"}), &cases).is_err());
         assert!(classify(&json!({}), &[]).is_err());
+    }
+    #[test]
+    fn observed_search_form_constraints_classify_all_twenty_inputs() {
+        let cases = super::super::fixture::labelled_inputs().unwrap();
+        let schema = json!({
+            "type":"object",
+            "properties":{
+                "q":{"type":"string","minLength":1,"maxLength":4096},
+                "category":{"type":"string","enum":["all","science","arts"]}
+            },
+            "required":["q"],
+            "additionalProperties":false
+        });
+        let score = classify(&schema, &cases).unwrap();
+        assert_eq!(score.counts.correct(), 20);
+        assert_eq!(score.counts.total(), 20);
+        assert_eq!(score.counts.false_positive, 0);
+        assert_eq!(score.counts.false_negative, 0);
+    }
+
+    #[test]
+    fn bootstrap_schema_remains_under_a_small_token_budget() {
+        let tokenizer = tiktoken_rs::cl100k_base().unwrap();
+        let tool = reify_server::handler::meta_tool();
+        let json = tool.to_mcp_json().unwrap();
+        let context = Context::new("bootstrap tool", json.get().to_owned(), &tokenizer);
+        assert!(context.tokens < 120, "{} tokens", context.tokens);
+        let value: Value = serde_json::from_str(json.get()).unwrap();
+        assert_eq!(
+            value["inputSchema"]["properties"]["workflow"]["type"],
+            "object"
+        );
+        assert!(
+            value["description"]
+                .as_str()
+                .unwrap()
+                .contains("reify://schemas/workflow-recipe")
+        );
     }
     #[test]
     fn real_tokenizer_retains_exact_unicode_and_special_token_inputs() {

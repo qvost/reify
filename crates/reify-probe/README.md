@@ -19,8 +19,9 @@ Chromium. A miss starts a separate Chromium with an isolated temporary profile. 
 selection checks `REIFY_CHROMIUM_PATH` first (an invalid override is an error), then
 Playwright's cache under HOME, then PATH. `with_chromium` overrides discovery.
 Linux Chromium and Playwright headless-shell layouts are supported. Profile
-directories use mode 0700 on Unix. This stage navigates only: it does not click UI,
-solve authentication flows, or drive tool-specific tasks from the target goal.
+directories use mode 0700 on Unix. It does not solve authentication flows or
+drive arbitrary page tasks. For search-like goals it may excite one visible,
+safe search control to observe the resulting API request.
 
 ## Zero-browser SSR fast path
 
@@ -232,6 +233,16 @@ The opt-in real Chromium lifecycle benchmark requires an installed executable;
 normal ownership fixtures need neither Chromium nor external network access.
 
 ## Speculative mutation discovery
+
+For an explicitly requested search/find/filter goal, a safe same-origin GET form
+may contribute read-only input constraints when its destination exactly matches
+an observed API path. The probe records requiredness, text length bounds, and
+small static enums for public-looking category/filter controls. It excludes
+live field values, sensitive-looking control names, large/unsafe option sets,
+and forms whose method, origin, or path does not match. The compiler applies a
+constraint only when every observed value satisfies it; a conflicting hint is
+discarded. This supplements traffic inference without treating a few observed
+values as a complete enum.
 
 Explicit mutation goals (`submit`, `send`, `create`, `update`, `checkout`, or
 `purchase`) use Chromium and inspect up to 16 same-origin POST forms. Inspection

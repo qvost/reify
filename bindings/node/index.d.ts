@@ -14,6 +14,20 @@ export declare class HttpClient {
   request(method: string, url: string, headersJson?: string | undefined | null, body?: Buffer | undefined | null): Promise<HttpResponse>
 }
 
+/** Prepared ordinary HTTP tool; reuses schema validation across renders. */
+export declare class PreparedPlan {
+  constructor(toolJson: string)
+  renderRequestJson(argumentsJson: string): string
+}
+
+/** Prepared HTTP tool with one reusable validator and pooled client. */
+export declare class PreparedSession {
+  constructor(toolJson: string, options?: HttpClientOptions | undefined | null)
+  get closed(): boolean
+  close(): void
+  call(argumentsJson: string, headersJson?: string | undefined | null): Promise<HttpResponse>
+}
+
 export declare function cacheKey(url: string, goal?: string | undefined | null): string
 
 export declare function compileWorkflowJson(recipeJson: string, toolsJson: string): string

@@ -123,6 +123,28 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(json.loads(response.body)["items"][0]["title"], "café & tea")
         self.assertTrue(client.closed)
 
+    def test_prepared_session_reuses_compiled_plan_and_pool(self):
+        frames = json.loads(CAPTURES.read_text())
+        for frame in frames:
+            frame["url"] = frame["url"].replace("http://127.0.0.1:1", self.url)
+        output = json.loads(reify.synthesize_json(self.url, json.dumps(frames), "search items"))
+        session = reify.PreparedSession(json.dumps(output["tools"][0]))
+        start = len(Handler.events)
+        try:
+            self.assertFalse(session.closed)
+            for query in ("prepared-one", "prepared-two"):
+                response = session.call(json.dumps({"q": query}))
+                self.assertEqual(response.status, 200)
+                self.assertEqual(json.loads(response.body)["items"][0]["title"], query)
+        finally:
+            session.close()
+        self.assertTrue(session.closed)
+        events = Handler.events[start:]
+        self.assertEqual(len(events), 2)
+        self.assertEqual(len({port for _, port in events}), 1)
+        with self.assertRaises(reify.ReifyError):
+            session.call(json.dumps({"q": "closed"}))
+
     def test_compile_workflow_and_reject_single_request_render(self):
         output = json.loads(reify.synthesize_json("http://127.0.0.1:1", CAPTURES.read_text()))
         name = output["primary_tool_name"]

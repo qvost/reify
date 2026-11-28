@@ -270,6 +270,9 @@ impl ProbeEngine {
             && let Some(action) = action::excite(&cdp, session, target.goal.as_deref()).await?
         {
             capture.discovery_scope = action.destination;
+            capture.discovery_form = action.form.filter(|form| {
+                form.method == "GET" && form.destination.origin() == target.url.origin()
+            });
             let previous = capture.completed.len();
             capture
                 .observe(
@@ -349,6 +352,7 @@ struct Capture {
     auth: AuthExtractor,
     next: u64,
     discovery_scope: Option<Url>,
+    discovery_form: Option<action::FormConstraints>,
 }
 impl Capture {
     fn has_pending_requests(&self) -> bool {
@@ -590,6 +594,20 @@ impl Capture {
                     metadata::headers(response.get_mut("headers").ok_or_else(metadata::invalid)?)?;
                 frame.status_code = status;
                 frame.response_headers = response_headers;
+                if (200..300).contains(&status)
+                    && self.discovery_form.as_ref().is_some_and(|form| {
+                        form.destination.origin() == frame.url.origin()
+                            && form.destination.path() == frame.url.path()
+                            && form.method.eq_ignore_ascii_case(&frame.method)
+                    })
+                    && let Some(form) = &self.discovery_form
+                    && let Ok(controls) = serde_json::to_string(&form.controls)
+                    && controls.len() <= 16 * 1024
+                {
+                    frame
+                        .response_headers
+                        .insert("x-reify-form-controls".into(), controls);
+                }
                 let mime = response
                     .get("mimeType")
                     .and_then(Value::as_str)

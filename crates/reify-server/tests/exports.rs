@@ -160,6 +160,15 @@ async fn discovery_advertises_only_implemented_capabilities_and_empty_root_lists
         assert_eq!(body["result"]["ttlMs"], 0);
         assert_eq!(headers["cache-control"], "no-store");
     }
+    let (_, _, schema) = call(
+        &server,
+        "resources/read",
+        json!({"uri":"reify://schemas/workflow-recipe"}),
+        None,
+    )
+    .await;
+    let text = schema["result"]["contents"][0]["text"].as_str().unwrap();
+    assert!(text.contains("urn:reify:workflow-recipe"));
 }
 #[tokio::test]
 async fn resource_views_use_known_document_plans_and_share_the_upstream_cache() {

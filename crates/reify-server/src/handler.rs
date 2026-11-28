@@ -23,7 +23,7 @@ use std::{sync::Arc, time::Duration};
 
 /// Return the always-available bootstrap tool, with a strict input schema.
 pub fn meta_tool() -> ToolDefinition {
-    ToolDefinition {name:"reify".into(),description:"Compile an HTTP(S) website into task-scoped API tools. Embedded profiles skip discovery; fresh forces live capture. Optional workflow compiles an explicit recipe over the discovered tools into one isolated tool mount. Return its mount token on subsequent calls.".into(),input_schema:json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false},"workflow":reify_synth::workflow::recipe_schema()},"required":["url"],"additionalProperties":false}),output_schema:None,metadata:None}
+    ToolDefinition {name:"reify".into(),description:"Compile a website into task-scoped API tools. Profiles skip discovery; fresh forces capture. Workflow schema: reify://schemas/workflow-recipe.".into(),input_schema:json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false},"workflow":{"type":"object","description":"Optional recipe."}},"required":["url"],"additionalProperties":false}),output_schema:None,metadata:None}
 }
 fn server_info() -> Value {
     json!({"name":"reify","version":env!("CARGO_PKG_VERSION")})
@@ -151,6 +151,9 @@ impl ToolSseStream {
                 .is_some_and(|current| Arc::ptr_eq(&current, &self.cached))
         {
             self.state.healing.submit_observed(event, &self.cached);
+        }
+        if !self.structured_output {
+            crate::proxy::compact_tool_result(&mut upstream.result);
         }
         upstream.result.cache_hint = Some(hint(Duration::ZERO, app_scope(&self.cached)));
         let structured = (!upstream.result.is_error)
@@ -548,11 +551,7 @@ pub(crate) async fn handle(
                     Err(_) => return crate::wire::invalid_cache(id),
                 };
                 let cached = &prepared.app;
-                let Some(index) = cached
-                    .tools
-                    .iter()
-                    .position(|t| t.definition.name == call.name)
-                else {
+                let Some(index) = prepared.tool_index(&call.name) else {
                     return error(
                         StatusCode::BAD_REQUEST,
                         id,
@@ -562,16 +561,6 @@ pub(crate) async fn handle(
                 };
                 let tool = &cached.tools[index];
                 let arguments = Value::Object(call.arguments);
-                if prepared.mirrors[index].as_ref().map_or(true, |mirrors| {
-                    mirrors.validate(&arguments, &headers).is_err()
-                }) {
-                    return error(
-                        StatusCode::BAD_REQUEST,
-                        id,
-                        -32020,
-                        "HeaderMismatch: invalid mirrored tool parameters",
-                    );
-                }
                 let renderer = match prepared.renderer(index) {
                     Ok(r) => r,
                     Err(_) => {
@@ -583,6 +572,16 @@ pub(crate) async fn handle(
                         );
                     }
                 };
+                if prepared.mirrors[index].as_ref().map_or(true, |mirrors| {
+                    mirrors.validate(&arguments, &headers).is_err()
+                }) {
+                    return error(
+                        StatusCode::BAD_REQUEST,
+                        id,
+                        -32020,
+                        "HeaderMismatch: invalid mirrored tool parameters",
+                    );
+                }
                 let auth_headers = match &prepared.headers {
                     Ok(h) => h,
                     Err(_) => {
@@ -633,12 +632,7 @@ pub(crate) async fn handle(
                     {
                         Ok(result) => result,
                         Err(ReifyError::SchemaValidationError(_)) => {
-                            return error(
-                                StatusCode::BAD_REQUEST,
-                                id,
-                                -32602,
-                                "Invalid compiled tool arguments",
-                            );
+                            return invalid_tool_arguments(id, renderer, &arguments);
                         }
                         Err(_) => return tool_failure_sse(id, "Upstream invocation failed"),
                     };
@@ -675,12 +669,7 @@ pub(crate) async fn handle(
                 {
                     Ok(result) => result,
                     Err(ReifyError::SchemaValidationError(_)) => {
-                        return error(
-                            StatusCode::BAD_REQUEST,
-                            id,
-                            -32602,
-                            "Invalid compiled tool arguments",
-                        );
+                        return invalid_tool_arguments(id, renderer, &arguments);
                     }
                     Err(_) => {
                         return if stream_response {
@@ -700,6 +689,9 @@ pub(crate) async fn handle(
                         .is_some_and(|current| Arc::ptr_eq(&current, cached))
                 {
                     state.healing.submit_observed(event, cached);
+                }
+                if tool.definition.output_schema.is_none() {
+                    crate::proxy::compact_tool_result(&mut upstream.result);
                 }
                 let cache_status = upstream.cache_status.as_str();
                 if upstream.result.cache_hint.is_none() {
@@ -769,6 +761,22 @@ fn tool_failure(id: Value, message: &str) -> Response {
         Ok(tool_failure_result(message)),
         Duration::ZERO,
     )
+}
+fn invalid_tool_arguments(
+    id: Value,
+    renderer: &reify_synth::compiler::PreparedTool,
+    arguments: &Value,
+) -> Response {
+    let message = match renderer.validation_issue(arguments) {
+        Some((path, expected)) => {
+            let path = if path.is_empty() { "$" } else { &path };
+            format!(
+                "Invalid arguments at {path}: expected {expected}. Follow the tool's input schema."
+            )
+        }
+        None => "Invalid tool arguments. Follow the tool's input schema.".to_owned(),
+    };
+    error(StatusCode::BAD_REQUEST, id, -32602, &message)
 }
 fn tool_failure_sse(id: Value, message: &str) -> Response {
     let (body, scope) = rpc_body(id, Ok(tool_failure_result(message)));

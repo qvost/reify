@@ -2580,6 +2580,7 @@ dependencies = [
  "h2",
  "http",
  "httpdate",
+ "jsonschema",
  "moka",
  "rcgen",
  "reify-bridge",

@@ -267,3 +267,45 @@ source, in that order; `harness_blake3` covers the benchmark's mod.rs, browser.r
 and report.rs. Composite digests prefix each file with its UTF-8 byte length as
 an eight-byte little-endian integer. These identify the harness and fixture;
 they are not substitutes for hashing the complete executable.
+
+## Latest local verification run — 2026-11-28
+
+After the workflow-schema resource, compact bootstrap, input-validation,
+repetitive-result, prepared-binding and request-lookup changes, the optimized
+binary completed the five-trial command below against local Chromium. Chromium
+was selected explicitly with `REIFY_CHROMIUM_PATH`; the bridge token, log and
+telemetry variables were unset. The report began at
+`2026-11-28T00:57:16.937055549Z` on Linux x86-64 with 16 logical CPUs and Chrome
+156.0.8078.4.
+
+```sh
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  REIFY_CHROMIUM_PATH=/home/qvost/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome \
+  ./target/release/reify bench --iterations 5 --warm-calls 20 --pace-ms 100 \
+  --format json --output-dir /tmp/reify-opt-bench
+```
+
+| Metric | Reify HTTP MCP | Chromium form / DOM constraints |
+| --- | ---: | ---: |
+| Cold p50 / p95 (ms) | 1825.071 / 2071.037 | 316.640 / 331.737 |
+| Cold min–max (ms) | 1820.540–2071.037 | 310.958–331.737 |
+| Warm p50 / p95 (ms), 100 calls | 0.790 / 1.044 | 3.503 / 4.511 |
+| Warm min–max (ms) | 0.537–1.120 | 2.504–8.586 |
+| Discovery context tokens | 269 | 536 |
+| Input classification | 100/100 (100%) | 100/100 (100%) |
+| Checked timed / warmup calls | 100 / 5 | 100 / 5 |
+| Discovery API calls | 15 | 10 |
+| Errors | 0 | 0 |
+
+Each schema score repeats the same 20 labelled inputs across five trials; it is
+100 classifications, not 100 unique cases. The cold operations measure different
+work and do not support a cold speed comparison. Warm timing includes a full
+verified result and one upstream call, with 100 ms pacing outside the timing
+boundary. Individual trials, raw samples, contexts and work counters are in
+`/tmp/reify-opt-bench/report.json` and `report.md`; these local artifacts are
+not checked in.
+
+The SHA-256 of the exact measured `target/release/reify` executable was
+`131a9c85f600a0b4fcfc454cefd486ce904520cfc61b18caa110878af44508c5`. This new
+working-tree measurement does not replace the historical Sprint #2 result above
+or establish a causal improvement beyond this controlled fixture.

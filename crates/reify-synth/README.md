@@ -134,6 +134,13 @@ argument avoids inventing unsupported optional-property omission rules in core's
 into the plan as literals or defaults, including GraphQL query text: the caller
 supplies the typed `body` at invocation.
 
+When the probe associates a safe GET form with the exact observed API path, its
+requiredness, text length bounds, and small public-choice enums refine matching
+query arguments. A form requirement overrides presence-only inference for that
+field, so values seen in every request do not by themselves make a form-optional
+field required. Conflicting hints are ignored; absent or unmatched controls keep
+the traffic-derived schema.
+
 `compiler::render` is the executable reference for this contract. It validates
 arguments, rejects missing/unknown inputs and malformed types, encodes each path
 argument as a single segment, and rejects empty or dot-segment path values.

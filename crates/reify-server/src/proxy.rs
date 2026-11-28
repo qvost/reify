@@ -23,6 +23,7 @@ use reify_core::{
 use reify_telemetry::{ReifyTelemetry, ResponseCacheOutcome, SpanOperation};
 use serde_json::{Value, json};
 use std::{
+    io::{self, Write},
     pin::Pin,
     sync::Arc,
     time::{Duration, Instant},
@@ -57,6 +58,9 @@ impl Fetched {
 }
 
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
+const MAX_TOOL_CONTEXT_JSON: usize = 64 * 1024;
+const MAX_TOOL_CONTEXT_ARRAY_ITEMS: usize = 20;
+const MAX_TOOL_CONTEXT_STRING_CHARS: usize = 160;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestPolicy {
     Ordinary,
@@ -1049,6 +1053,145 @@ pub(crate) fn body_result(status: u16, bytes: Vec<u8>) -> ProxyResponse {
     result_with_content(status, block)
 }
 
+/// Bound oversized successful JSON results that contain repetitive arrays.
+/// The visible result includes an explicit partial-data hint and a retained
+/// prefix; small results and non-repetitive arrays keep their original shape.
+pub(crate) fn compact_tool_result(result: &mut ToolCallResult) {
+    if result.is_error {
+        return;
+    }
+    let Some(ContentBlock::Json { json }) = result.content.first() else {
+        return;
+    };
+    let Some(text) = compacted_context_text(json) else {
+        return;
+    };
+    if let Some(block) = result.content.first_mut() {
+        *block = ContentBlock::Text { text };
+    }
+}
+
+fn compacted_context_text(value: &Value) -> Option<String> {
+    if serializes_within(value, MAX_TOOL_CONTEXT_JSON) {
+        return None;
+    }
+    for limit in [MAX_TOOL_CONTEXT_ARRAY_ITEMS, 10, 5, 1, 0] {
+        let mut compacted = value.clone();
+        let mut omitted = 0usize;
+        let mut arrays = 0usize;
+        let mut truncated_strings = 0usize;
+        truncate_repetitive_arrays(
+            &mut compacted,
+            limit,
+            &mut omitted,
+            &mut arrays,
+            &mut truncated_strings,
+        );
+        if omitted == 0 {
+            return None;
+        }
+        let Ok(payload) = serde_json::to_string(&compacted) else {
+            return None;
+        };
+        let string_notice = if truncated_strings == 0 {
+            String::new()
+        } else {
+            format!(" Shortened {truncated_strings} long string values.")
+        };
+        let notice = format!(
+            "Reify compacted {arrays} repetitive arrays for context and omitted {omitted} items.{string_notice} This is a partial result; narrow the query or paginate for more.\n"
+        );
+        if notice.len().saturating_add(payload.len()) <= MAX_TOOL_CONTEXT_JSON {
+            return Some(format!("{notice}{payload}"));
+        }
+    }
+    None
+}
+
+struct SizeLimit {
+    used: usize,
+    limit: usize,
+}
+
+impl Write for SizeLimit {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.used.saturating_add(bytes.len()) > self.limit {
+            return Err(io::Error::other("size limit"));
+        }
+        self.used += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn serializes_within(value: &Value, limit: usize) -> bool {
+    serde_json::to_writer(&mut SizeLimit { used: 0, limit }, value).is_ok()
+}
+
+fn repetitive_array(items: &[Value]) -> bool {
+    let Some(first) = items.first() else {
+        return false;
+    };
+    items.iter().skip(1).all(|item| match (first, item) {
+        (Value::Object(first), Value::Object(item)) => first.keys().eq(item.keys()),
+        _ => std::mem::discriminant(first) == std::mem::discriminant(item),
+    })
+}
+
+fn truncate_repetitive_arrays(
+    value: &mut Value,
+    limit: usize,
+    omitted: &mut usize,
+    arrays: &mut usize,
+    truncated_strings: &mut usize,
+) {
+    match value {
+        Value::Array(items) => {
+            if items.len() > limit && repetitive_array(items) {
+                *omitted = omitted.saturating_add(items.len() - limit);
+                *arrays = arrays.saturating_add(1);
+                items.truncate(limit);
+                for item in items.iter_mut() {
+                    truncate_long_strings(item, truncated_strings);
+                }
+            }
+            for item in items {
+                truncate_repetitive_arrays(item, limit, omitted, arrays, truncated_strings);
+            }
+        }
+        Value::Object(fields) => {
+            for field in fields.values_mut() {
+                truncate_repetitive_arrays(field, limit, omitted, arrays, truncated_strings);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn truncate_long_strings(value: &mut Value, truncated: &mut usize) {
+    match value {
+        Value::String(text) if text.chars().count() > MAX_TOOL_CONTEXT_STRING_CHARS => {
+            let prefix: String = text.chars().take(128).collect();
+            *text = format!("{prefix}… [truncated]");
+            *truncated = truncated.saturating_add(1);
+        }
+        Value::Array(items) => {
+            for item in items {
+                truncate_long_strings(item, truncated);
+            }
+        }
+        Value::Object(fields) => {
+            for field in fields.values_mut() {
+                truncate_long_strings(field, truncated);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn result_with_content(status: u16, block: ContentBlock) -> ProxyResponse {
     ProxyResponse {
         status,
@@ -1078,6 +1221,45 @@ pub(crate) fn body_failure(status: u16, message: &str) -> ProxyResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_repetitive_json_arrays_get_a_bounded_partial_result_hint() {
+        let items: Vec<_> = (0..400)
+            .map(|index| json!({"id":index,"description":"x".repeat(256)}))
+            .collect();
+        let mut response = result_with_content(
+            200,
+            ContentBlock::Json {
+                json: json!({"items":items}),
+            },
+        )
+        .result;
+        compact_tool_result(&mut response);
+        let Some(ContentBlock::Text { text }) = response.content.first() else {
+            panic!("large result should be compacted to text");
+        };
+        assert!(text.len() <= MAX_TOOL_CONTEXT_JSON);
+        assert!(text.contains("omitted 380 items"));
+        assert!(text.contains("partial result"));
+        assert!(!text.contains(&"x".repeat(256)));
+    }
+
+    #[test]
+    fn small_json_results_keep_their_structured_shape() {
+        let original = json!({"items":[{"id":1},{"id":2}]});
+        let mut response = result_with_content(
+            200,
+            ContentBlock::Json {
+                json: original.clone(),
+            },
+        )
+        .result;
+        compact_tool_result(&mut response);
+        assert!(
+            matches!(response.content.first(), Some(ContentBlock::Json { json }) if json == &original)
+        );
+    }
+
     #[test]
     fn credentials_are_canonical_sensitive_and_deterministic() {
         let auth = AuthContext {

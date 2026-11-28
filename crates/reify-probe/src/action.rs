@@ -1,7 +1,9 @@
 //! One bounded attempt to excite a safe discovery control in the current page.
 use crate::cdp::CdpClient;
 use reify_core::ReifyError;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashSet;
 use url::Url;
 
 /// The discovery action dispatched by the page inspection script.
@@ -9,6 +11,55 @@ use url::Url;
 pub struct ActionResult {
     /// Explicit search form destination, used to scope subsequent API capture.
     pub destination: Option<Url>,
+    /// Constraints from the exact safe GET form, when one was inspected.
+    pub form: Option<FormConstraints>,
+}
+
+/// Non-value constraints read from a visible, safe GET form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FormConstraints {
+    /// Exact form destination.
+    pub destination: Url,
+    /// Form method, currently only `GET` is admitted.
+    pub method: String,
+    /// Named input/select constraints, with live values excluded.
+    pub controls: Vec<FormControl>,
+}
+
+/// One safe string input or single-select control from a form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FormControl {
+    /// Upstream field name.
+    pub name: String,
+    /// `string` for text/search inputs; `enum` for a single select.
+    pub kind: String,
+    /// Whether the browser form requires a value.
+    pub required: bool,
+    /// HTML minimum string length, when declared.
+    pub min_length: Option<u64>,
+    /// HTML maximum string length, when declared.
+    pub max_length: Option<u64>,
+    /// Static enabled option values for single-select controls.
+    pub values: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawForm {
+    destination: String,
+    method: String,
+    controls: Vec<RawControl>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawControl {
+    name: String,
+    kind: String,
+    required: bool,
+    min_length: Option<u64>,
+    max_length: Option<u64>,
+    values: Option<Vec<String>>,
 }
 
 fn words(value: &str) -> impl Iterator<Item = &str> {
@@ -108,7 +159,57 @@ pub async fn excite(
                 && url.password().is_none()
         });
     tracing::debug!("dispatched one search excitation");
-    Ok(Some(ActionResult { destination }))
+    let form = serde_json::from_value::<RawForm>(value["form"].clone())
+        .ok()
+        .and_then(|raw| {
+            let form_destination = Url::parse(&raw.destination).ok()?;
+            if raw.method != "GET"
+                || destination.as_ref() != Some(&form_destination)
+                || raw.controls.is_empty()
+                || raw.controls.len() > 64
+            {
+                return None;
+            }
+            let mut names = HashSet::new();
+            let mut controls = Vec::with_capacity(raw.controls.len());
+            for control in raw.controls {
+                if control.name.is_empty()
+                    || control.name.len() > 128
+                    || !names.insert(control.name.clone())
+                {
+                    return None;
+                }
+                let values = match (control.kind.as_str(), control.values) {
+                    ("string", None) => None,
+                    ("enum", Some(values))
+                        if !values.is_empty()
+                            && values.len() <= 64
+                            && values.iter().all(|value| value.len() <= 256) =>
+                    {
+                        let unique: HashSet<_> = values.iter().collect();
+                        if unique.len() != values.len() {
+                            return None;
+                        }
+                        Some(values)
+                    }
+                    _ => return None,
+                };
+                controls.push(FormControl {
+                    name: control.name,
+                    kind: control.kind,
+                    required: control.required,
+                    min_length: control.min_length,
+                    max_length: control.max_length,
+                    values,
+                });
+            }
+            Some(FormConstraints {
+                destination: form_destination,
+                method: raw.method,
+                controls,
+            })
+        });
+    Ok(Some(ActionResult { destination, form }))
 }
 
 #[cfg(test)]

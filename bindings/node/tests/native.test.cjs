@@ -87,6 +87,26 @@ test('capture to synthesis to rendering to real in-process HTTP', async t => {
   assert.equal(client.closed, true)
 })
 
+test('prepared session reuses its compiled validator and pooled connection', async t => {
+  const { url, calls } = await fixture(t)
+  const frames = captures.replaceAll('http://127.0.0.1:1', url)
+  const output = JSON.parse(reify.synthesizeJson(url, frames, 'search items'))
+  const tool = output.tools[0]
+  const session = new reify.PreparedSession(JSON.stringify(tool))
+  try {
+    assert.equal(session.closed, false)
+    for (const q of ['prepared-one', 'prepared-two']) {
+      const response = await session.call(JSON.stringify({ q }))
+      assert.equal(response.status, 200)
+      assert.equal(JSON.parse(response.body.toString('utf8')).items[0].title, q)
+    }
+  } finally { session.close() }
+  assert.equal(session.closed, true)
+  assert.equal(calls.length, 2)
+  assert.equal(new Set(calls.map(call => call.port)).size, 1)
+  assert.throws(() => session.call('{"q":"closed"}'), errorCode('REIFY_EXECUTION'))
+})
+
 test('workflow compilation returns a native plan and refuses single-call rendering', () => {
   const output = JSON.parse(reify.synthesizeJson('http://127.0.0.1:1', captures))
   const tool = output.primary_tool_name

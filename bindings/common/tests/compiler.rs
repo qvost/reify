@@ -4,6 +4,11 @@ use reify_core::{
     domain::{AuthContext, CapturedFrame, CompiledTool, Target},
 };
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
 
 const CAPTURES: &str = include_str!("../../fixtures/captures.json");
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -72,6 +77,95 @@ fn synthesis_and_rendering_roundtrip_native_protocol_types() -> TestResult {
         json!({"url":"http://127.0.0.1:1/items?q=caf%C3%A9+%26+tea", "method":"GET", "body":null, "content_type":null})
     );
     assert!(api::render_request_json(&serde_json::to_string(&tools[0])?, r#"{"q":1}"#).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn prepared_session_reuses_validator_and_one_pooled_connection() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let host = format!("http://{}", listener.local_addr()?);
+    let base = format!("{host}/");
+    let server = tokio::spawn(async move {
+        async {
+            let (mut socket, _) = listener.accept().await?;
+            let mut request_lines = Vec::new();
+            for _ in 0..2 {
+                let mut request = Vec::new();
+                let mut byte = [0; 1];
+                while !request.ends_with(b"\r\n\r\n") {
+                    if socket.read(&mut byte).await? == 0 {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "connection closed before request headers",
+                        )
+                        .into());
+                    }
+                    request.push(byte[0]);
+                }
+                let request = String::from_utf8(request)?;
+                let line = request.lines().next().unwrap_or_default().to_owned();
+                let query = line
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|target| target.split_once("?q="))
+                    .map(|(_, q)| q.to_owned())
+                    .unwrap_or_default();
+                request_lines.push(line);
+                let body = format!("{{\"items\":[{{\"title\":\"{query}\"}}]}}");
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                socket.write_all(response.as_bytes()).await?;
+                socket.flush().await?;
+            }
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(request_lines)
+        }
+        .await
+    });
+
+    let captures = CAPTURES.replace("http://127.0.0.1:1", &host);
+    let catalog: Value = serde_json::from_str(&api::synthesize_json(
+        &base,
+        &captures,
+        Some("search items".into()),
+        None,
+    )?)?;
+    let tool_json = catalog["tools"][0].to_string();
+    let session = api::PreparedSession::new(
+        &tool_json,
+        api::TransportOptions {
+            timeout_ms: 3_000,
+            connect_timeout_ms: 1_000,
+            ..Default::default()
+        },
+    )?;
+
+    for query in ["prepared-one", "prepared-two"] {
+        let pending = session.prepare_call(&json!({"q":query}).to_string(), "[]")?;
+        let response = tokio::time::timeout(Duration::from_secs(4), pending.execute()).await??;
+        assert_eq!(response.status, 200);
+        let body: Value = serde_json::from_slice(&response.body)?;
+        assert_eq!(body["items"][0]["title"], query);
+    }
+    assert!(!session.is_closed());
+    session.close()?;
+    assert!(session.is_closed());
+    assert!(
+        session
+            .prepare_call(r#"{"q":"after-close"}"#, "[]")
+            .is_err()
+    );
+
+    let requests = tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .expect("server timeout")
+        .expect("server task")
+        .expect("fixture IO");
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with("GET /items?q=prepared-one HTTP/1.1"));
+    assert!(requests[1].starts_with("GET /items?q=prepared-two HTTP/1.1"));
     Ok(())
 }
 

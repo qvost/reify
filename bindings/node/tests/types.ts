@@ -1,4 +1,4 @@
-import { HttpClient, type HttpResponse, cacheKey, compileWorkflowJson, induceSchemaJson, normalizeTargetJson, renderRequestJson, synthesizeJson } from '..'
+import { HttpClient, PreparedSession, type HttpResponse, cacheKey, compileWorkflowJson, induceSchemaJson, normalizeTargetJson, renderRequestJson, synthesizeJson } from '..'
 
 const client = new HttpClient({ timeoutMs: 20_000, connectTimeoutMs: 5_000, maxResponseBytes: 1024 })
 const pending: Promise<HttpResponse> = client.request('POST', 'http://127.0.0.1:8080', '[]', Buffer.from('payload'))
@@ -18,3 +18,4 @@ client.request('POST', 'http://127.0.0.1', '[]', { arbitrary: 'object' })
 induceSchemaJson([{ id: 1 }])
 // @ts-expect-error constructor uses a named options object
 new HttpClient(20_000)
+new PreparedSession('{}', { timeoutMs: 20_000 })

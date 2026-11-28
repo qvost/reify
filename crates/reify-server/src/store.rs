@@ -78,6 +78,7 @@ impl CachedApp {
 pub struct PreparedApp {
     /// The exact immutable generation described by the prepared data.
     pub app: Arc<CachedApp>,
+    tool_indices: HashMap<String, usize>,
     pub(crate) exports: crate::exports::ExportCatalog,
     pub(crate) definitions: Vec<Box<serde_json::value::RawValue>>,
     pub(crate) renderers: Vec<Result<reify_synth::compiler::PreparedTool, String>>,
@@ -193,8 +194,15 @@ impl PreparedApp {
         };
         let headers = app.auth.to_headers().map_err(|e| e.to_string());
         let exports = crate::exports::ExportCatalog::new(&app).map_err(|e| e.to_string())?;
+        let tool_indices = app
+            .tools
+            .iter()
+            .enumerate()
+            .map(|(index, tool)| (tool.definition.name.clone(), index))
+            .collect();
         Ok(Self {
             exports,
+            tool_indices,
             app,
             definitions,
             renderers,
@@ -214,6 +222,11 @@ impl PreparedApp {
             })?
             .as_ref()
             .map_err(|e| reify_core::ReifyError::SchemaValidationError(e.clone()))
+    }
+
+    /// Resolve one advertised tool name without scanning the generation.
+    pub(crate) fn tool_index(&self, name: &str) -> Option<usize> {
+        self.tool_indices.get(name).copied()
     }
 }
 pub(crate) struct StoredApp {

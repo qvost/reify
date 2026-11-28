@@ -73,6 +73,27 @@ pub fn render_request_json(
     api::render_request_json(&tool_json, &arguments_json).map_err(|error| node_error(&env, error))
 }
 
+/// Prepared ordinary HTTP tool; reuses schema validation across renders.
+#[napi]
+pub struct PreparedPlan(api::PreparedPlan);
+
+#[napi]
+impl PreparedPlan {
+    #[napi(constructor)]
+    pub fn new(env: Env, tool_json: String) -> napi::Result<Self> {
+        api::PreparedPlan::new(&tool_json)
+            .map(Self)
+            .map_err(|error| node_error(&env, error))
+    }
+
+    #[napi]
+    pub fn render_request_json(&self, env: Env, arguments_json: String) -> napi::Result<String> {
+        self.0
+            .render_request_json(&arguments_json)
+            .map_err(|error| node_error(&env, error))
+    }
+}
+
 /// Raw response header. A list preserves duplicate fields; Buffer preserves bytes.
 #[napi(object)]
 pub struct HttpHeader {
@@ -184,6 +205,65 @@ impl HttpClient {
                 headers_json.as_deref().unwrap_or("[]"),
                 body.as_deref(),
             )
+            .map_err(|error| node_error(env, error))?;
+        env.spawn_future_with_callback(
+            async move { Ok(pending.execute().await) },
+            |env, response| {
+                response
+                    .map(HttpResponse::from)
+                    .map_err(|error| node_error(env, error))
+            },
+        )
+    }
+}
+
+/// Prepared HTTP tool with one reusable validator and pooled client.
+#[napi]
+pub struct PreparedSession(api::PreparedSession);
+
+#[napi]
+impl PreparedSession {
+    #[napi(constructor)]
+    pub fn new(
+        env: Env,
+        tool_json: String,
+        options: Option<HttpClientOptions>,
+    ) -> napi::Result<Self> {
+        let options = options.unwrap_or_default();
+        let defaults = TransportOptions::default();
+        let options = TransportOptions {
+            timeout_ms: option(options.timeout_ms, defaults.timeout_ms)
+                .map_err(|error| node_error(&env, error))?,
+            connect_timeout_ms: option(options.connect_timeout_ms, defaults.connect_timeout_ms)
+                .map_err(|error| node_error(&env, error))?,
+            max_response_bytes: option(options.max_response_bytes, defaults.max_response_bytes)
+                .map_err(|error| node_error(&env, error))?,
+        };
+        api::PreparedSession::new(&tool_json, options)
+            .map(Self)
+            .map_err(|error| node_error(&env, error))
+    }
+
+    #[napi(getter)]
+    pub fn closed(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    #[napi]
+    pub fn close(&self, env: Env) -> napi::Result<()> {
+        self.0.close().map_err(|error| node_error(&env, error))
+    }
+
+    #[napi]
+    pub fn call<'env>(
+        &self,
+        env: &'env Env,
+        arguments_json: String,
+        headers_json: Option<String>,
+    ) -> napi::Result<PromiseRaw<'env, HttpResponse>> {
+        let pending = self
+            .0
+            .prepare_call(&arguments_json, headers_json.as_deref().unwrap_or("[]"))
             .map_err(|error| node_error(env, error))?;
         env.spawn_future_with_callback(
             async move { Ok(pending.execute().await) },

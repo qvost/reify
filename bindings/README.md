@@ -29,6 +29,7 @@ therefore apply to both languages.
 | `synthesize_json` / `synthesizeJson` | Target URL, JSON array of captures, optional goal, optional full `AuthContext` JSON | `{tools, primary_tool_name, synthesis_duration_ms}` JSON |
 | `compile_workflow_json` / `compileWorkflowJson` | Recipe JSON, JSON array of compiled tools | Pinned compiled workflow JSON; no steps executed |
 | `render_request_json` / `renderRequestJson` | One compiled HTTP tool JSON, arguments JSON | `{url, method, body, content_type}` JSON |
+| `PreparedPlan(tool_json)` / `new PreparedPlan(toolJson)` | One compiled HTTP tool JSON | Reusable validator and request renderer; call `render_request_json(arguments_json)` / `renderRequestJson(argumentsJson)` for each invocation |
 
 Python defaults `frames_json` to `"[]"`; Node requires the string explicitly.
 Absent captures produce the engine's document tools. Rendering only accepts
@@ -49,6 +50,19 @@ headers = [] if request["content_type"] is None else [["content-type", request["
 body = None if request["body"] is None else request["body"].encode("utf-8")
 response = client.request(request["method"], request["url"], json.dumps(headers), body)
 ```
+
+For repeated calls, retain a prepared plan to avoid decoding the tool and
+rebuilding its JSON Schema validator on every render:
+
+```python
+plan = reify.PreparedPlan(json.dumps(tool))
+request = json.loads(plan.render_request_json(json.dumps(arguments)))
+```
+
+The prepared plan retains execution metadata and compiled validation state, but
+never retains arguments or credentials. Keep the `HttpClient` separately to
+reuse its connection pool; pass the rendered method, URL, headers and body to
+that client for each explicit network call.
 
 `CapturedFrame`, `CompiledTool`, and `AuthContext` formats are defined by
 [`reify-core`](../crates/reify-core/src/domain/mod.rs); recipes follow

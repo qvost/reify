@@ -106,6 +106,81 @@ fn render_request_json(py: Python<'_>, tool_json: &str, arguments_json: &str) ->
     detached(py, || api::render_request_json(tool_json, arguments_json))
 }
 
+/// Prepared ordinary HTTP tool; reuses schema validation across renders.
+#[pyclass(frozen, module = "reify._native")]
+struct PreparedPlan(api::PreparedPlan);
+
+#[pymethods]
+impl PreparedPlan {
+    #[new]
+    fn new(py: Python<'_>, tool_json: &str) -> PyResult<Self> {
+        detached(py, || api::PreparedPlan::new(tool_json)).map(Self)
+    }
+
+    fn render_request_json(&self, py: Python<'_>, arguments_json: &str) -> PyResult<String> {
+        detached(py, || self.0.render_request_json(arguments_json))
+    }
+}
+
+/// Prepared HTTP tool with one reusable validator and pooled client.
+#[pyclass(frozen, module = "reify._native")]
+struct PreparedSession(api::PreparedSession);
+
+#[pymethods]
+impl PreparedSession {
+    #[new]
+    #[pyo3(signature = (tool_json, *, timeout_ms=20_000, connect_timeout_ms=5_000, max_response_bytes=4_194_304))]
+    fn new(
+        py: Python<'_>,
+        tool_json: &str,
+        timeout_ms: u32,
+        connect_timeout_ms: u32,
+        max_response_bytes: u32,
+    ) -> PyResult<Self> {
+        detached(py, || {
+            api::PreparedSession::new(
+                tool_json,
+                api::TransportOptions {
+                    timeout_ms,
+                    connect_timeout_ms,
+                    max_response_bytes,
+                },
+            )
+        })
+        .map(Self)
+    }
+
+    #[getter]
+    fn closed(&self) -> bool {
+        check_process().is_err() || self.0.is_closed()
+    }
+
+    fn close(&self, py: Python<'_>) -> PyResult<()> {
+        check_process().map_err(|error| python_error(py, error))?;
+        self.0.close().map_err(|error| python_error(py, error))
+    }
+
+    #[pyo3(signature = (arguments_json, headers_json="[]"))]
+    fn call(
+        &self,
+        py: Python<'_>,
+        arguments_json: &str,
+        headers_json: &str,
+    ) -> PyResult<HttpResponse> {
+        check_process().map_err(|error| python_error(py, error))?;
+        let response = detached(py, || {
+            let pending = self.0.prepare_call(arguments_json, headers_json)?;
+            if tokio::runtime::Handle::try_current().is_ok() {
+                return Err(CoreError::ExecutionError(
+                    "cannot block a foreign Tokio runtime".into(),
+                ));
+            }
+            runtime()?.block_on(pending.execute())
+        })?;
+        Ok(python_response(py, response))
+    }
+}
+
 /// Complete wire response, preserving duplicate headers and binary bodies.
 #[pyclass(frozen, module = "reify._native")]
 struct HttpResponse {
@@ -171,16 +246,7 @@ impl HttpClient {
             }
             runtime()?.block_on(pending.execute())
         })?;
-        Ok(HttpResponse {
-            status: response.status,
-            protocol: response.protocol,
-            headers: response
-                .headers
-                .into_iter()
-                .map(|(name, value)| (name, PyBytes::new(py, &value).unbind()))
-                .collect(),
-            body: PyBytes::new(py, &response.body).unbind(),
-        })
+        Ok(python_response(py, response))
     }
 
     fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -198,6 +264,19 @@ impl HttpClient {
     }
 }
 
+fn python_response(py: Python<'_>, response: api::HttpResponse) -> HttpResponse {
+    HttpResponse {
+        status: response.status,
+        protocol: response.protocol,
+        headers: response
+            .headers
+            .into_iter()
+            .map(|(name, value)| (name, PyBytes::new(py, &value).unbind()))
+            .collect(),
+        body: PyBytes::new(py, &response.body).unbind(),
+    }
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let _ =
@@ -207,6 +286,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ReifyError", m.py().get_type::<ReifyError>())?;
     m.add_class::<HttpClient>()?;
     m.add_class::<HttpResponse>()?;
+    m.add_class::<PreparedPlan>()?;
+    m.add_class::<PreparedSession>()?;
     m.add_function(wrap_pyfunction!(normalize_target_json, m)?)?;
     m.add_function(wrap_pyfunction!(cache_key, m)?)?;
     m.add_function(wrap_pyfunction!(induce_schema_json, m)?)?;

@@ -305,22 +305,40 @@ fn replace(arguments: &mut Value, target: &str, value: &Value) -> Result<(), Rei
 
 /// Discoverable JSON Schema for explicit workflow authoring through MCP bootstrap.
 pub fn recipe_schema() -> Value {
-    let path = json!({"type":"string","minLength":1,"maxLength":1024,"description":"Singular JSONPath: $, .member, [index], or [\"quoted member\"]. No wildcards, filters, slices, or recursion."});
-    let name = json!({"type":"string","pattern":"^[A-Za-z_][A-Za-z0-9_]{0,63}$"});
-    let source = json!({"oneOf":[
-        {"type":"object","properties":{"from":{"const":"input"},"path":path},"required":["from","path"],"additionalProperties":false},
-        {"type":"object","properties":{"from":{"const":"step"},"step":name,"path":path},"required":["from","step","path"],"additionalProperties":false}
-    ]});
-    json!({"type":"object","properties":{
-        "name":name,"description":{"type":"string","minLength":1,"maxLength":4096},
-        "inputSchema":{"type":"object","description":"Object JSON Schema with explicit properties for this workflow's public arguments."},
-        "steps":{"type":"array","minItems":2,"maxItems":WorkflowSpec::MAX_STEPS,"items":{
-            "type":"object","properties":{"id":name,"tool":{"type":"string","minLength":1},
-                "arguments":{"type":"object","description":"Literal step arguments. Binding targets must already exist; use null as an unbound slot."},
-                "bindings":{"type":"array","maxItems":WorkflowSpec::MAX_BINDINGS,"items":{
-                    "type":"object","properties":{"target":{"type":"string","minLength":1,"maxLength":1024},"source":source},
-                    "required":["target","source"],"additionalProperties":false}}
-            },"required":["id","tool"],"additionalProperties":false}},
-        "output":source
-    },"required":["name","description","inputSchema","steps","output"],"additionalProperties":false})
+    // Reuse repeated sub-schemas rather than repeating the JSONPath, identifier,
+    // and source definitions in every step. This remains a complete strict
+    // schema; only its serialized representation is smaller.
+    json!({
+        "$id":"urn:reify:workflow-recipe",
+        "type":"object",
+        "$defs":{
+            "name":{"type":"string","pattern":"^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+            "path":{"type":"string","minLength":1,"maxLength":1024,"description":"Singular JSONPath: $, .member, [index], or [\"quoted member\"]. No wildcards, filters, slices, or recursion."},
+            "source":{"oneOf":[
+                {"type":"object","properties":{"from":{"const":"input"},"path":{"$ref":"#/$defs/path"}},"required":["from","path"],"additionalProperties":false},
+                {"type":"object","properties":{"from":{"const":"step"},"step":{"$ref":"#/$defs/name"},"path":{"$ref":"#/$defs/path"}},"required":["from","step","path"],"additionalProperties":false}
+            ]}
+        },
+        "properties":{
+            "name":{"$ref":"#/$defs/name"},
+            "description":{"type":"string","minLength":1,"maxLength":4096},
+            "inputSchema":{"type":"object","description":"Object schema with properties for workflow inputs."},
+            "steps":{"type":"array","minItems":2,"maxItems":WorkflowSpec::MAX_STEPS,"items":{
+                "type":"object","properties":{
+                    "id":{"$ref":"#/$defs/name"},
+                    "tool":{"type":"string","minLength":1},
+                    "arguments":{"type":"object","description":"Literal step arguments. Set each bound target to null."},
+                    "bindings":{"type":"array","maxItems":WorkflowSpec::MAX_BINDINGS,"items":{
+                        "type":"object","properties":{
+                            "target":{"type":"string","minLength":1,"maxLength":1024},
+                            "source":{"$ref":"#/$defs/source"}
+                        },"required":["target","source"],"additionalProperties":false
+                    }}
+                },"required":["id","tool"],"additionalProperties":false
+            }},
+            "output":{"$ref":"#/$defs/source"}
+        },
+        "required":["name","description","inputSchema","steps","output"],
+        "additionalProperties":false
+    })
 }

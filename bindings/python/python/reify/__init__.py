@@ -2,6 +2,8 @@
 from ._native import (
     HttpClient,
     HttpResponse,
+    PreparedPlan,
+    PreparedSession,
     ReifyError,
     __version__,
     cache_key,
@@ -13,7 +15,7 @@ from ._native import (
 )
 
 __all__ = [
-    "HttpClient", "HttpResponse", "ReifyError", "__version__", "cache_key",
+    "HttpClient", "HttpResponse", "PreparedPlan", "PreparedSession", "ReifyError", "__version__", "cache_key",
     "compile_workflow_json", "induce_schema_json", "normalize_target_json",
     "render_request_json", "synthesize_json",
 ]

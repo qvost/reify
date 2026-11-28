@@ -19,7 +19,53 @@ use reify_core::{
 };
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeSeq};
 use serde_json::{Value, json, value::RawValue};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
+
+const WORKFLOW_SCHEMA_URI: &str = "reify://schemas/workflow-recipe";
+struct WorkflowSchemaResource {
+    definition: ResourceDefinition,
+    text: String,
+}
+static WORKFLOW_SCHEMA_RESOURCE: LazyLock<Result<WorkflowSchemaResource, String>> =
+    LazyLock::new(|| {
+        let definition = ResourceDefinition {
+            uri: WORKFLOW_SCHEMA_URI.into(),
+            name: "workflow_recipe_schema".into(),
+            description: "Strict JSON Schema for explicit multi-step workflow recipes".into(),
+            mime_type: "application/schema+json".into(),
+        };
+        let text = serde_json::to_string(&reify_synth::workflow::recipe_schema())
+            .map_err(|error| error.to_string())?;
+        Ok(WorkflowSchemaResource { definition, text })
+    });
+
+fn workflow_schema_resource() -> Result<&'static WorkflowSchemaResource, ReifyError> {
+    WORKFLOW_SCHEMA_RESOURCE
+        .as_ref()
+        .map_err(|_| crate::failure("cannot prepare workflow schema resource"))
+}
+
+fn read_workflow_schema(id: Value, streaming: bool) -> Response {
+    let Ok(resource) = workflow_schema_resource() else {
+        return internal(id);
+    };
+    finish(
+        id,
+        &ReadResourceResult {
+            result_type: Complete::Complete,
+            contents: vec![ResourceContent {
+                uri: resource.definition.uri.clone(),
+                mime_type: Some(resource.definition.mime_type.clone()),
+                text: resource.text.clone(),
+            }],
+        },
+        streaming,
+        Duration::ZERO,
+    )
+}
 
 #[derive(Serialize)]
 #[serde(transparent)]
@@ -117,7 +163,12 @@ impl ExportCatalog {
                 ],
             })
             .collect();
-        let resources_json = serde_json::value::to_raw_value(&resources)?;
+        let resources_json = serde_json::value::to_raw_value(
+            &resources
+                .iter()
+                .map(|resource| resource.definition.clone())
+                .collect::<Vec<_>>(),
+        )?;
         let prompts_json = serde_json::value::to_raw_value(&prompts)?;
         Ok(Self {
             resources,
@@ -245,9 +296,12 @@ pub(crate) async fn handle(
                 return invalid(id, "Unknown pagination cursor");
             }
             let items = match request.method.as_str() {
-                "resources/list" => ListItems::Resources(Array(
-                    prepared.as_ref().map(|p| p.exports.resources_json.as_ref()),
-                )),
+                "resources/list" => {
+                    let resources = prepared
+                        .as_ref()
+                        .map(|prepared| prepared.exports.resources_json.as_ref());
+                    ListItems::Resources(Array(resources))
+                }
                 "prompts/list" => ListItems::Prompts(Array(
                     prepared.as_ref().map(|p| p.exports.prompts_json.as_ref()),
                 )),
@@ -320,14 +374,17 @@ pub(crate) async fn handle(
             )
         }
         "resources/read" => {
-            let Some(prepared) = prepared else {
-                return invalid(id, "Resources require a reify/mount token");
-            };
             let Some(params) = request.params.as_ref() else {
                 return invalid(id, "Missing resource parameters");
             };
             let Ok(params) = ReadResourceParams::deserialize(params) else {
                 return invalid(id, "Resource URI must be a string");
+            };
+            if params.uri == WORKFLOW_SCHEMA_URI {
+                return read_workflow_schema(id, streaming);
+            }
+            let Some(prepared) = prepared else {
+                return invalid(id, "Resources require a reify/mount token");
             };
             let Some(route) = prepared
                 .exports
@@ -418,6 +475,26 @@ async fn read(
 mod tests {
     use super::*;
     use reify_core::mcp::ListResourcesResult;
+
+    #[test]
+    fn workflow_schema_is_available_as_an_on_demand_global_resource() {
+        let resource = workflow_schema_resource().expect("workflow schema resource");
+        assert_eq!(resource.definition.uri, WORKFLOW_SCHEMA_URI);
+        assert_eq!(resource.definition.mime_type, "application/schema+json");
+        let schema: Value = serde_json::from_str(&resource.text).expect("JSON schema");
+        let recipe = json!({
+            "name":"two_reads",
+            "description":"Read then return the first result.",
+            "inputSchema":{"type":"object","properties":{}},
+            "steps":[{"id":"first","tool":"search"},{"id":"second","tool":"search"}],
+            "output":{"from":"step","step":"first","path":"$"}
+        });
+        assert!(jsonschema::is_valid(&schema, &recipe));
+        let mut invalid = recipe;
+        invalid["steps"][0]["unsupported"] = json!(true);
+        assert!(!jsonschema::is_valid(&schema, &invalid));
+        assert_eq!(resource.definition.uri, WORKFLOW_SCHEMA_URI);
+    }
 
     #[test]
     fn prepared_arrays_preserve_escaping_and_fresh_scalar_metadata() {

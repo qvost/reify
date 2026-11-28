@@ -5,8 +5,9 @@ use reify_core::{
     domain::{AuthContext, CompiledTool, ExecutionSpec, ToolKind, WebSocketSpec},
     mcp::{ToolDefinition, ToolMetadata},
 };
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use url::Url;
 
 fn invalid(message: impl Into<String>) -> ReifyError {
@@ -28,6 +29,93 @@ fn auth_keys(auth: &AuthContext) -> Vec<String> {
     );
     keys.into_iter().collect()
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FormControlHint {
+    name: String,
+    kind: String,
+    required: bool,
+    min_length: Option<u64>,
+    max_length: Option<u64>,
+    values: Option<Vec<String>>,
+}
+
+fn form_control_hints(cluster: &EndpointCluster<'_>) -> Option<BTreeMap<String, FormControlHint>> {
+    let mut selected: Option<BTreeMap<String, FormControlHint>> = None;
+    for frame in &cluster.frames {
+        let Some(serialized) = frame.response_headers.get("x-reify-form-controls") else {
+            continue;
+        };
+        if serialized.len() > 16 * 1024 {
+            return None;
+        }
+        let controls: Vec<FormControlHint> = serde_json::from_str(serialized).ok()?;
+        if controls.is_empty() || controls.len() > 64 {
+            return None;
+        }
+        let mut current = BTreeMap::new();
+        for control in controls {
+            if control.name.is_empty()
+                || control.name.len() > 128
+                || control.max_length.is_some_and(|max| max > 1_000_000)
+                || control.min_length.is_some_and(|min| min > 1_000_000)
+                || control
+                    .min_length
+                    .zip(control.max_length)
+                    .is_some_and(|(min, max)| min > max)
+            {
+                return None;
+            }
+            match control.kind.as_str() {
+                "string" if control.values.is_none() => {}
+                "enum"
+                    if control.values.as_ref().is_some_and(|values| {
+                        !values.is_empty()
+                            && values.len() <= 64
+                            && values.iter().all(|value| value.len() <= 256)
+                    }) => {}
+                _ => return None,
+            }
+            if current.insert(control.name.clone(), control).is_some() {
+                return None;
+            }
+        }
+        if selected
+            .as_ref()
+            .is_some_and(|existing| existing != &current)
+        {
+            return None;
+        }
+        selected = Some(current);
+    }
+    selected
+}
+
+fn schema_matches_form(schema: &Value, hint: &FormControlHint, samples: &[Value]) -> bool {
+    if samples.iter().any(|sample| {
+        let Some(value) = sample.as_str() else {
+            return true;
+        };
+        let length = value.chars().count() as u64;
+        hint.required && value.is_empty()
+            || hint.min_length.is_some_and(|min| length < min)
+            || hint.max_length.is_some_and(|max| length > max)
+            || hint
+                .values
+                .as_ref()
+                .is_some_and(|values| !values.iter().any(|option| option == value))
+    }) {
+        return false;
+    }
+    samples.iter().all(Value::is_string)
+        && (schema.is_object()
+            && (schema
+                .as_object()
+                .is_some_and(|properties| properties.is_empty())
+                || schema.get("type").and_then(Value::as_str) == Some("string")))
+}
+
 /// Compile one cluster. Path/query inputs are flat; the optional `body` input is
 /// the complete typed JSON document. A whole-string `{body}` preserves JSON types.
 pub fn compile(
@@ -122,9 +210,14 @@ pub(crate) fn compile_with_graphql_schema(
         properties.insert(key.clone(), schema::induce(values)?);
         required.insert(key.clone());
     }
+    let form_hints = form_control_hints(cluster).unwrap_or_default();
+    let mut upstream_names: BTreeSet<_> = cluster.query_parameters.keys().cloned().collect();
+    upstream_names.extend(form_hints.keys().cloned());
     let mut query_param_mappings = HashMap::new();
-    for (upstream, parameter) in &cluster.query_parameters {
-        let base = snake(upstream);
+    for upstream in upstream_names {
+        let parameter = cluster.query_parameters.get(&upstream);
+        let samples = parameter.map_or(&[][..], |parameter| parameter.samples.as_slice());
+        let base = snake(&upstream);
         let mut argument = base.clone();
         let mut index = 2;
         if used.contains(&argument) {
@@ -135,11 +228,45 @@ pub(crate) fn compile_with_graphql_schema(
             index += 1;
         }
         used.insert(argument.clone());
-        properties.insert(argument.clone(), schema::induce(&parameter.samples)?);
-        if parameter.required {
+        let inferred = schema::induce(samples)?;
+        let hint = form_hints
+            .get(&upstream)
+            .filter(|hint| schema_matches_form(&inferred, hint, samples));
+        let argument_schema = if let Some(hint) = hint {
+            let mut schema = json!({"type":"string"});
+            if let Some(minimum) = hint.min_length.filter(|minimum| *minimum > 0) {
+                schema["minLength"] = json!(minimum.max(u64::from(hint.required)));
+            } else if hint.required {
+                schema["minLength"] = json!(1);
+            }
+            if let Some(maximum) = hint.max_length {
+                schema["maxLength"] = json!(maximum);
+            }
+            if let Some(values) = &hint.values {
+                let values: Vec<_> = values
+                    .iter()
+                    .filter(|value| !hint.required || !value.is_empty())
+                    .collect();
+                if values.is_empty() {
+                    inferred
+                } else {
+                    schema["enum"] = json!(values);
+                    schema
+                }
+            } else {
+                schema
+            }
+        } else {
+            inferred
+        };
+        properties.insert(argument.clone(), argument_schema);
+        if hint.map_or_else(
+            || parameter.is_some_and(|parameter| parameter.required),
+            |hint| hint.required,
+        ) {
             required.insert(argument.clone());
         }
-        query_param_mappings.insert(argument, upstream.clone());
+        query_param_mappings.insert(argument, upstream);
     }
     let bodies: Vec<_> = cluster
         .frames
@@ -489,6 +616,84 @@ impl PreparedTool {
         }
         Ok(())
     }
+    /// Describe the first argument error without returning submitted values.
+    /// The path and expected constraint are bounded and derived from the schema.
+    pub fn validation_issue(&self, arguments: &Value) -> Option<(String, String)> {
+        let Some(error) = self.validator.iter_errors(arguments).next() else {
+            let args = arguments.as_object()?;
+            if let Some(key) = args.keys().find(|key| !self.properties.contains(*key)) {
+                return Some((pointer_property(key), "additionalProperties: false".into()));
+            }
+            if let Some(key) = self.required.iter().find(|key| !args.contains_key(*key)) {
+                return Some((pointer_property(key), "property is required".into()));
+            }
+            return None;
+        };
+        let mut path = error.instance_path().as_str().to_owned();
+        let property = match error.kind() {
+            jsonschema::error::ValidationErrorKind::Required {
+                property: Value::String(property),
+            } => Some(property.as_str()),
+            jsonschema::error::ValidationErrorKind::AdditionalProperties { unexpected } => {
+                unexpected.first().map(String::as_str)
+            }
+            _ => None,
+        };
+        if let Some(property) = property {
+            path.push_str(&pointer_property(property));
+        }
+        if path.chars().count() > 128 {
+            path = path.chars().take(128).collect();
+        }
+        let expected = match error.kind() {
+            jsonschema::error::ValidationErrorKind::Required { .. } => {
+                "property is required".into()
+            }
+            jsonschema::error::ValidationErrorKind::MinLength { limit } => {
+                format!("minLength >= {limit}")
+            }
+            jsonschema::error::ValidationErrorKind::MaxLength { limit } => {
+                format!("maxLength <= {limit}")
+            }
+            jsonschema::error::ValidationErrorKind::MinItems { limit } => {
+                format!("minItems >= {limit}")
+            }
+            jsonschema::error::ValidationErrorKind::MaxItems { limit } => {
+                format!("maxItems <= {limit}")
+            }
+            jsonschema::error::ValidationErrorKind::Minimum { limit } => {
+                format!("minimum >= {}", bounded_schema_scalar(limit))
+            }
+            jsonschema::error::ValidationErrorKind::Maximum { limit } => {
+                format!("maximum <= {}", bounded_schema_scalar(limit))
+            }
+            jsonschema::error::ValidationErrorKind::ExclusiveMinimum { limit } => {
+                format!("exclusiveMinimum > {}", bounded_schema_scalar(limit))
+            }
+            jsonschema::error::ValidationErrorKind::ExclusiveMaximum { limit } => {
+                format!("exclusiveMaximum < {}", bounded_schema_scalar(limit))
+            }
+            jsonschema::error::ValidationErrorKind::Enum { options } => safe_enum_hint(options)
+                .unwrap_or_else(|| "one of the values in the tool schema".into()),
+            jsonschema::error::ValidationErrorKind::Format { format } => {
+                format!("format {format}")
+            }
+            jsonschema::error::ValidationErrorKind::Pattern { .. }
+            | jsonschema::error::ValidationErrorKind::BacktrackLimitExceeded { .. }
+            | jsonschema::error::ValidationErrorKind::RegexEngineFailure { .. } => {
+                "the declared pattern".into()
+            }
+            jsonschema::error::ValidationErrorKind::Type { .. } => {
+                "the type declared in the tool schema".into()
+            }
+            jsonschema::error::ValidationErrorKind::AdditionalProperties { .. }
+            | jsonschema::error::ValidationErrorKind::UnevaluatedProperties { .. } => {
+                "additionalProperties: false".into()
+            }
+            _ => format!("the declared {} constraint", error.kind().keyword()),
+        };
+        Some((path, expected.chars().take(128).collect()))
+    }
     /// Validate and render without cloning the request body's JSON tree.
     pub fn render<'a>(
         &'a self,
@@ -602,6 +807,45 @@ impl PreparedTool {
         })
     }
 }
+
+fn pointer_property(property: &str) -> String {
+    format!("/{}", property.replace('~', "~0").replace('/', "~1"))
+}
+
+fn bounded_schema_scalar(value: &Value) -> String {
+    if value.is_number() {
+        serde_json::to_string(value)
+            .unwrap_or_else(|_| "declared bound".into())
+            .chars()
+            .take(32)
+            .collect()
+    } else {
+        "declared bound".into()
+    }
+}
+
+fn safe_enum_hint(options: &Value) -> Option<String> {
+    let values = options.as_array()?;
+    if values.is_empty() || values.len() > 8 {
+        return None;
+    }
+    let values = values
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<Vec<_>>>()?;
+    if values.iter().any(|value| {
+        value.is_empty()
+            || value.len() > 32
+            || !value.is_ascii()
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+    }) {
+        return None;
+    }
+    let rendered = serde_json::to_string(&values).ok()?;
+    Some(format!("allowed values: {rendered}"))
+}
 fn render_body_template(template: &Value, arguments: &Map<String, Value>) -> Value {
     match template {
         Value::String(value) if value.starts_with('{') && value.ends_with('}') => arguments
@@ -632,4 +876,127 @@ pub fn render(tool: &CompiledTool, arguments: &Value) -> Result<RenderedRequest,
         method: result.method.to_owned(),
         body: result.body.map(std::borrow::Cow::into_owned),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cluster::{EndpointCluster, QueryParameter};
+    use chrono::Utc;
+    use reify_core::domain::{CapturedFrame, ResourceType};
+    use std::collections::BTreeMap;
+    use uuid::Uuid;
+
+    fn captured_frame(form_controls: &str) -> CapturedFrame {
+        CapturedFrame {
+            id: Uuid::nil(),
+            url: Url::parse("https://example.test/api/search?q=initial&category=all")
+                .expect("fixture URL"),
+            method: "GET".into(),
+            request_headers: Default::default(),
+            request_body: None,
+            status_code: 200,
+            response_headers: HashMap::from([
+                ("content-type".into(), "application/json".into()),
+                ("x-reify-form-controls".into(), form_controls.into()),
+            ]),
+            response_body: Some(json!({"items":[]})),
+            timestamp: Utc::now(),
+            resource_type: ResourceType::Fetch,
+        }
+    }
+
+    fn search_cluster<'a>(frame: &'a CapturedFrame) -> EndpointCluster<'a> {
+        EndpointCluster {
+            origin: "https://example.test".into(),
+            method: "GET".into(),
+            path_template: "/api/search".into(),
+            operation: String::new(),
+            frames: vec![frame],
+            path_parameters: BTreeMap::new(),
+            query_parameters: BTreeMap::from([
+                (
+                    "q".into(),
+                    QueryParameter {
+                        required: true,
+                        samples: vec![json!("initial")],
+                    },
+                ),
+                (
+                    "category".into(),
+                    QueryParameter {
+                        required: true,
+                        samples: vec![json!("all")],
+                    },
+                ),
+            ]),
+        }
+    }
+
+    const CONTROLS: &str = r#"[
+        {"name":"q","kind":"string","required":true,"minLength":1,"maxLength":4096},
+        {"name":"category","kind":"enum","required":false,"values":["all","science","arts"]}
+    ]"#;
+
+    #[test]
+    fn exact_get_form_refines_requiredness_bounds_and_public_enums() {
+        let frame = captured_frame(CONTROLS);
+        let tool = compile(
+            &search_cluster(&frame),
+            &AuthContext::default(),
+            "search".into(),
+        )
+        .expect("compiled search tool");
+        let schema = &tool.definition.input_schema;
+        assert_eq!(schema["required"], json!(["q"]));
+        assert_eq!(schema["properties"]["q"]["minLength"], 1);
+        assert_eq!(schema["properties"]["q"]["maxLength"], 4096);
+        assert_eq!(
+            schema["properties"]["category"]["enum"],
+            json!(["all", "science", "arts"])
+        );
+
+        let prepared = PreparedTool::new(&tool).expect("prepared validator");
+        assert_eq!(
+            prepared.validation_issue(&json!({"q":"","category":"all"})),
+            Some(("/q".into(), "minLength >= 1".into()))
+        );
+        assert_eq!(
+            prepared.validation_issue(&json!({"q":"paper","category":"sports"})),
+            Some((
+                "/category".into(),
+                "allowed values: [\"all\",\"science\",\"arts\"]".into()
+            ))
+        );
+        let unknown = prepared
+            .validation_issue(&json!({"q":"paper","category":"all","secret":"never echo"}))
+            .expect("unknown field rejected");
+        assert_eq!(
+            unknown,
+            ("/secret".into(), "additionalProperties: false".into())
+        );
+        assert!(!format!("{unknown:?}").contains("never echo"));
+    }
+
+    #[test]
+    fn conflicting_form_options_are_discarded_for_that_parameter() {
+        let frame = captured_frame(CONTROLS);
+        let mut cluster = search_cluster(&frame);
+        cluster
+            .query_parameters
+            .get_mut("category")
+            .expect("category sample")
+            .samples = vec![json!("sports")];
+        let tool = compile(&cluster, &AuthContext::default(), "search".into())
+            .expect("compiled search tool");
+        assert_eq!(
+            tool.definition.input_schema["properties"]["category"]["type"],
+            "string"
+        );
+        assert!(
+            tool.definition.input_schema["properties"]["category"]
+                .get("enum")
+                .is_none()
+        );
+    }
 }

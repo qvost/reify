@@ -363,6 +363,26 @@ async fn reify_trial(
             serde_json::to_string(&listing["tools"])?,
             tokenizer,
         );
+        if context.tokens >= 280 {
+            return Err(failure(format!(
+                "bootstrap context regression: expected fewer than 280 tokens, found {}",
+                context.tokens
+            )));
+        }
+        let schema_score = report::classify(&schema, cases)?;
+        if schema_score.counts.correct() != schema_score.counts.total() {
+            let failures: Vec<_> = schema_score
+                .cases
+                .iter()
+                .filter(|case| case.expected_accept != case.actual_accept)
+                .map(|case| case.name.as_str())
+                .collect();
+            return Err(failure(format!(
+                "input schema classification regression: {} of {} cases failed: {failures:?}",
+                schema_score.counts.total() - schema_score.counts.correct(),
+                schema_score.counts.total()
+            )));
+        }
         let before = fixture.counts();
         let warmup = bounded(config, "MCP warmup", rpc.call(3, name, "warmup", mount)).await?;
         checked_value(&warmup, "warmup", Some("science"))?;
@@ -386,7 +406,7 @@ async fn reify_trial(
             cold_ns,
             warm,
             discovery_context: context,
-            schema_score: report::classify(&schema, cases)?,
+            schema_score,
             input_schema: schema,
             work: Work {
                 discovery_api_calls: cold_counts.api_successes,
