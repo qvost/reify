@@ -29,13 +29,13 @@ pub struct FormConstraints {
     pub controls: Vec<FormControl>,
 }
 
-/// One safe string input or single-select control from a form.
+/// One safe string input, single-select control, or static hidden default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormControl {
     /// Upstream field name.
     pub name: String,
-    /// `string` for text/search inputs; `enum` for a single select.
+    /// `string` for text/search inputs, `enum` for a single select, or `hidden` for a static default.
     pub kind: String,
     /// Whether the browser form requires a value.
     pub required: bool,
@@ -43,7 +43,7 @@ pub struct FormControl {
     pub min_length: Option<u64>,
     /// HTML maximum string length, when declared.
     pub max_length: Option<u64>,
-    /// Static enabled option values for single-select controls.
+    /// Static enabled options or the one validated hidden default.
     pub values: Option<Vec<String>>,
 }
 
@@ -64,6 +64,226 @@ struct RawControl {
     min_length: Option<u64>,
     max_length: Option<u64>,
     values: Option<Vec<String>>,
+}
+
+fn hidden_name_is_private(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "password",
+        "passwd",
+        "signature",
+        "email",
+        "tel",
+        "phone",
+        "address",
+        "account",
+        "user",
+        "customer",
+        "token",
+        "secret",
+        "csrf",
+        "xsrf",
+        "session",
+        "credential",
+        "cookie",
+        "payment",
+        "card",
+        "delete",
+        "checkout",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+        || name.replace(['_', '-'], "").contains("apikey")
+        || name
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| {
+                matches!(
+                    word,
+                    "auth"
+                        | "authorization"
+                        | "key"
+                        | "keys"
+                        | "sid"
+                        | "jwt"
+                        | "nonce"
+                        | "otp"
+                        | "pwd"
+                )
+            })
+}
+
+fn unsafe_form_text(value: &str) -> bool {
+    let mut separated = String::with_capacity(value.len());
+    let mut previous_lower = false;
+    for character in value.chars() {
+        if previous_lower && character.is_ascii_uppercase() {
+            separated.push(' ');
+        }
+        previous_lower = character.is_ascii_lowercase();
+        separated.push(character.to_ascii_lowercase());
+    }
+    let words: Vec<_> = separated
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .collect();
+    words.iter().any(|word| {
+        [
+            "delete",
+            "remove",
+            "create",
+            "update",
+            "send",
+            "checkout",
+            "pay",
+            "buy",
+            "logout",
+            "signout",
+            "purchase",
+            "reset",
+            "destroy",
+            "unsubscribe",
+        ]
+        .contains(word)
+    }) || words
+        .windows(2)
+        .any(|pair| pair == ["log", "out"] || pair == ["sign", "out"])
+}
+
+pub(crate) fn secret_like_value(value: &str) -> bool {
+    let lowercase = value.to_ascii_lowercase();
+    let parts: Vec<_> = lowercase
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect();
+    let uuid_like = {
+        let segments: Vec<_> = value.split('-').collect();
+        segments.len() == 5
+            && [8, 4, 4, 4, 12]
+                .iter()
+                .zip(segments)
+                .all(|(length, segment)| {
+                    segment.len() == *length && segment.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+    };
+    let jwt_like = {
+        let segments: Vec<_> = value.split('.').collect();
+        segments.len() == 3
+            && segments.iter().all(|segment| {
+                !segment.is_empty()
+                    && segment
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+            })
+    };
+    let credential_prefix = [
+        "bearer",
+        "basic",
+        "token",
+        "secret",
+        "csrf",
+        "xsrf",
+        "session",
+        "auth",
+        "sk-",
+        "sk_",
+        "ghp_",
+        "github_pat_",
+        "glpat-",
+        "xox",
+        "akia",
+        "eyj",
+    ]
+    .iter()
+    .any(|prefix| lowercase.starts_with(prefix));
+
+    uuid_like
+        || jwt_like
+        || credential_prefix
+        || value.len() >= 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || parts.iter().any(|part| {
+            matches!(
+                *part,
+                "secret" | "token" | "password" | "passwd" | "credential"
+            ) || part.len() >= 24
+                || part.len() >= 16 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
+pub(crate) fn safe_hidden_control(name: &str, value: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:[]-".contains(&byte))
+        && !hidden_name_is_private(name)
+        && !unsafe_form_text(name)
+        && !value.trim().is_empty()
+        && value.len() <= 64
+        && value.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphanumeric() || index > 0 && b"_.:-".contains(&byte)
+        })
+        && !hidden_name_is_private(value)
+        && !unsafe_form_text(value)
+        && !secret_like_value(value)
+}
+
+fn parse_form(value: &serde_json::Value, destination: Option<&Url>) -> Option<FormConstraints> {
+    let raw = serde_json::from_value::<RawForm>(value.clone()).ok()?;
+    let form_destination = Url::parse(&raw.destination).ok()?;
+    if raw.method != "GET"
+        || destination != Some(&form_destination)
+        || raw.controls.is_empty()
+        || raw.controls.len() > 64
+    {
+        return None;
+    }
+    let mut names = HashSet::new();
+    let mut controls = Vec::with_capacity(raw.controls.len());
+    for control in raw.controls {
+        if control.name.is_empty()
+            || control.name.len() > 128
+            || !control
+                .name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_.:[]-".contains(&byte))
+            || !names.insert(control.name.clone())
+        {
+            return None;
+        }
+        let values = match (control.kind.as_str(), control.values) {
+            ("string", None) => None,
+            ("enum", Some(values))
+                if !values.is_empty()
+                    && values.len() <= 64
+                    && values.iter().all(|value| value.len() <= 256)
+                    && values.iter().collect::<HashSet<_>>().len() == values.len() =>
+            {
+                Some(values)
+            }
+            ("hidden", Some(values))
+                if !control.required
+                    && control.min_length.is_none()
+                    && control.max_length.is_none()
+                    && values.len() == 1
+                    && safe_hidden_control(&control.name, &values[0]) =>
+            {
+                Some(values)
+            }
+            _ => return None,
+        };
+        controls.push(FormControl {
+            name: control.name,
+            kind: control.kind,
+            required: control.required,
+            min_length: control.min_length,
+            max_length: control.max_length,
+            values,
+        });
+    }
+    Some(FormConstraints {
+        destination: form_destination,
+        method: raw.method,
+        controls,
+    })
 }
 
 fn words(value: &str) -> impl Iterator<Item = &str> {
@@ -194,56 +414,7 @@ async fn excite_bounded(
                 && url.password().is_none()
         });
     tracing::debug!("dispatched bounded discovery excitation");
-    let form = serde_json::from_value::<RawForm>(value["form"].clone())
-        .ok()
-        .and_then(|raw| {
-            let form_destination = Url::parse(&raw.destination).ok()?;
-            if raw.method != "GET"
-                || destination.as_ref() != Some(&form_destination)
-                || raw.controls.is_empty()
-                || raw.controls.len() > 64
-            {
-                return None;
-            }
-            let mut names = HashSet::new();
-            let mut controls = Vec::with_capacity(raw.controls.len());
-            for control in raw.controls {
-                if control.name.is_empty()
-                    || control.name.len() > 128
-                    || !names.insert(control.name.clone())
-                {
-                    return None;
-                }
-                let values = match (control.kind.as_str(), control.values) {
-                    ("string", None) => None,
-                    ("enum", Some(values))
-                        if !values.is_empty()
-                            && values.len() <= 64
-                            && values.iter().all(|value| value.len() <= 256) =>
-                    {
-                        let unique: HashSet<_> = values.iter().collect();
-                        if unique.len() != values.len() {
-                            return None;
-                        }
-                        Some(values)
-                    }
-                    _ => return None,
-                };
-                controls.push(FormControl {
-                    name: control.name,
-                    kind: control.kind,
-                    required: control.required,
-                    min_length: control.min_length,
-                    max_length: control.max_length,
-                    values,
-                });
-            }
-            Some(FormConstraints {
-                destination: form_destination,
-                method: raw.method,
-                controls,
-            })
-        });
+    let form = parse_form(&value["form"], destination.as_ref());
     Ok(Some(ActionResult {
         destination,
         form,
@@ -264,5 +435,71 @@ mod tests {
         assert_eq!(probe_term(Some("find café stories")), "café stories");
         assert_eq!(probe_term(Some(&"猫".repeat(100))).chars().count(), 64);
         assert!(!probe_term(Some("find x');fetch('/bad');//")).contains(['\'', ';', '(', ')']));
+    }
+
+    #[test]
+    fn hidden_defaults_require_one_safe_static_identifier_value() {
+        let safe = |name: &str, value: &str| safe_hidden_control(name, value);
+        assert!(safe("searchtype", "all"));
+        assert!(safe("source", "header"));
+        for (name, value) in [
+            ("_csrf_token", "fixture"),
+            ("session_id", "fixture"),
+            ("source", "Bearer secret"),
+            ("source", "a1b2c3d4e5f6a1b2c3d4e5f6"),
+            ("source", "550e8400-e29b-41d4-a716-446655440000"),
+            ("source", "eyJhbGci.eyJzdWIi.signature"),
+            ("source", "delete/evil"),
+            ("source", "  "),
+            ("source", &"a".repeat(65)),
+        ] {
+            assert!(!safe(name, value), "{name}={value}");
+        }
+    }
+
+    #[test]
+    fn parsed_hidden_defaults_keep_unique_names_and_reject_malformed_hints() {
+        let destination = Url::parse("https://arxiv.org/search").unwrap();
+        let controls = json!({
+            "destination":"https://arxiv.org/search",
+            "method":"GET",
+            "controls":[
+                {"name":"query","kind":"string","required":false},
+                {"name":"searchtype","kind":"hidden","required":false,"values":["all"]}
+            ]
+        });
+        let parsed = parse_form(&controls, Some(&destination)).unwrap();
+        assert_eq!(parsed.controls[1].kind, "hidden");
+
+        for hidden in [
+            json!({"name":"searchtype","kind":"hidden","required":false}),
+            json!({"name":"searchtype","kind":"hidden","required":false,"values":[]}),
+            json!({"name":"searchtype","kind":"hidden","required":true,"values":["all"]}),
+            json!({"name":"searchtype","kind":"hidden","required":false,"minLength":1,"values":["all"]}),
+            json!({"name":"searchtype","kind":"hidden","required":false,"values":["all","title"]}),
+        ] {
+            let forged = json!({
+                "destination":"https://arxiv.org/search",
+                "method":"GET",
+                "controls":[
+                    {"name":"query","kind":"string","required":false},
+                    hidden
+                ]
+            });
+            assert!(
+                parse_form(&forged, Some(&destination)).is_none(),
+                "{forged}"
+            );
+        }
+
+        let duplicate = json!({
+            "destination":"https://arxiv.org/search",
+            "method":"GET",
+            "controls":[
+                {"name":"query","kind":"string","required":false},
+                {"name":"query","kind":"hidden","required":false,"values":["all"]}
+            ]
+        });
+        assert!(parse_form(&duplicate, Some(&destination)).is_none());
     }
 }

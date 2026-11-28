@@ -32,6 +32,26 @@
         element.matches("button, a, [role], [data-tab], input[type=submit], input[type=button]")
             ? (element.textContent || "") + " " + (element.value || "") : ""
     ].join(" ");
+    const secretLike = value => {
+        const lower = value.toLowerCase();
+        const parts = lower.split(/[^a-z0-9]+/).filter(Boolean);
+        return /^[a-f0-9]{16,}$/i.test(value) ||
+            /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value) ||
+            /^[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+$/i.test(value) ||
+            /^(?:bearer|basic|token|secret|csrf|xsrf|session|auth|sk-|sk_|ghp_|github_pat_|glpat-|xox|akia|eyj)/i.test(value) ||
+            parts.some(part => ["secret", "token", "password", "passwd", "credential"].includes(part) ||
+                part.length >= 24 || part.length >= 16 && /^[a-f0-9]+$/i.test(part));
+    };
+    const hiddenDefault = control => {
+        if (control.tagName !== "INPUT" || control.type !== "hidden" || !control.name ||
+            control.matches(":disabled")) return null;
+        const value = control.getAttribute("value");
+        const text = `${metadata(control)} ${value || ""}`;
+        if (value === null || value !== control.value || value.trim() === "" || value.length > 64 ||
+            !/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value) || forbidden.test(text) ||
+            unsafeText(text) || secretLike(value)) return null;
+        return value;
+    };
     const ancestors = element => {
         const chain = [];
         for (let node = element; node; node = node.assignedSlot || node.parentElement || node.getRootNode().host) {
@@ -85,7 +105,10 @@
         if (forbidden.test(metadata(form) + " " + form.textContent) ||
             unsafeText(metadata(form) + " " + form.textContent)) return false;
         const fields = formProperty(form, "elements");
-        if (fields.length > 64 || Array.from(fields).some(control => forbidden.test(metadata(control)) || unsafeText(metadata(control)))) return false;
+        if (fields.length > 64 || Array.from(fields).some(control =>
+            forbidden.test(metadata(control)) || unsafeText(metadata(control)) ||
+            control.matches("input[type=hidden]") && control.name && !control.matches(":disabled") &&
+                hiddenDefault(control) === null)) return false;
         const destination = new URL(formProperty(form, "action"), location.href);
         return ["http:", "https:"].includes(destination.protocol) && destination.origin === location.origin &&
             !destination.username && !destination.password && !unsafeText(destination.href) &&
@@ -151,8 +174,16 @@
     const formShape = form => {
         if (!form) return null;
         const controls = Array.from(formProperty(form, "elements")).filter(control =>
-            control.name && visible(control) && !forbidden.test(metadata(control))
+            control.name && (control.matches("input[type=hidden]")
+                ? !control.matches(":disabled") && hiddenDefault(control) !== null
+                : visible(control)) && !forbidden.test(metadata(control)) && !unsafeText(metadata(control))
         ).map(control => {
+            if (control.matches("input[type=hidden]")) {
+                return {
+                    name: control.name, kind: "hidden", required: false,
+                    minLength: null, maxLength: null, values: [hiddenDefault(control)]
+                };
+            }
             if (control.tagName === "INPUT" && ["search", "text"].includes(control.type)) {
                 return {
                     name: control.name, kind: "string", required: control.required,

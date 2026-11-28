@@ -7,6 +7,11 @@ use uuid::Uuid;
 
 const CONTROLS: &str =
     r#"[{"name":"query","kind":"string","required":true,"minLength":1,"maxLength":256}]"#;
+const HIDDEN_CONTROLS: &str = r#"[
+    {"name":"query","kind":"string","required":true,"minLength":1,"maxLength":256},
+    {"name":"searchtype","kind":"hidden","required":false,"values":["all"]},
+    {"name":"source","kind":"hidden","required":false,"values":["header"]}
+]"#;
 
 fn frame(path: &str, controls: Option<&str>) -> CapturedFrame {
     let mut headers = HashMap::from([("content-type".into(), "text/html".into())]);
@@ -43,7 +48,7 @@ fn primary(goal: &str, frame: &CapturedFrame) -> reify_core::domain::CompiledToo
 fn verified_search_form_promotes_topical_search_goals_and_keeps_the_naming_contract() {
     let frame = frame(
         "/search/?query=papers&searchtype=all&source=header",
-        Some(CONTROLS),
+        Some(HIDDEN_CONTROLS),
     );
     for goal in [
         "search papers",
@@ -56,10 +61,34 @@ fn verified_search_form_promotes_topical_search_goals_and_keeps_the_naming_contr
         assert_eq!(tool.execution_mode, ToolKind::DocumentReader);
         assert_eq!(tool.execution.query_param_mappings["query"], "query");
         assert_eq!(tool.definition.input_schema["required"], json!(["query"]));
+        assert_eq!(
+            tool.definition.input_schema["properties"]["searchtype"]["default"],
+            "all"
+        );
+        assert_eq!(
+            tool.definition.input_schema["properties"]["source"]["default"],
+            "header"
+        );
+        assert!(
+            !tool.definition.input_schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|name| name == "searchtype" || name == "source")
+        );
         let request = compiler::render(&tool, &json!({"query":"quantum gravity"})).unwrap();
         assert_eq!(
             request.url.as_str(),
-            "https://arxiv.org/search/?query=quantum+gravity"
+            "https://arxiv.org/search/?query=quantum+gravity&searchtype=all&source=header"
+        );
+        let overridden = compiler::render(
+            &tool,
+            &json!({"query":"quantum gravity", "searchtype":"title", "source":"tool"}),
+        )
+        .unwrap();
+        assert_eq!(
+            overridden.url.as_str(),
+            "https://arxiv.org/search/?query=quantum+gravity&searchtype=title&source=tool"
         );
     }
     assert_eq!(
@@ -134,6 +163,51 @@ fn fabricated_html_provenance_and_arbitrary_api_endpoints_cannot_bypass_topical_
             "read_document"
         );
     }
+}
+
+#[test]
+fn hidden_defaults_fail_closed_without_verified_html_and_matching_request_pairs() {
+    let controls = r#"[
+        {"name":"query","kind":"string","required":true,"minLength":1},
+        {"name":"searchtype","kind":"hidden","required":false,"values":["all"]}
+    ]"#;
+    let cases = [
+        frame("/search/?query=papers&searchtype=all", None),
+        frame("/search/?query=papers", Some(controls)),
+        frame(
+            "/search/?query=papers&searchtype=all&searchtype=all",
+            Some(controls),
+        ),
+    ];
+    for observed in cases {
+        let tool = primary("search arxiv research papers", &observed);
+        assert!(
+            !tool
+                .execution
+                .upstream_url_template
+                .contains("searchtype=all")
+        );
+        assert_ne!(
+            tool.definition.input_schema["properties"]["searchtype"]["default"],
+            "all"
+        );
+    }
+
+    let mut api = frame("/search/?query=papers&searchtype=all", Some(controls));
+    api.response_headers
+        .insert("content-type".into(), "application/json".into());
+    api.response_body = Some(json!({"items":[]}));
+    let tool = primary("search arxiv research papers", &api);
+    assert!(
+        !tool
+            .execution
+            .upstream_url_template
+            .contains("searchtype=all")
+    );
+    assert_ne!(
+        tool.definition.input_schema["properties"]["searchtype"]["default"],
+        "all"
+    );
 }
 
 #[test]

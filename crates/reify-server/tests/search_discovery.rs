@@ -4,7 +4,7 @@ mod environment;
 use axum::{
     Router,
     body::{Body, to_bytes},
-    extract::{Query, State},
+    extract::{Query, RawQuery, State},
     response::{Html, Redirect},
     routing::get,
 };
@@ -36,16 +36,24 @@ async fn chromium_reveal_canonical_search_synthesis_and_mcp_execution_use_a_fres
     }
     async fn search(
         State(requests): State<Arc<Mutex<Vec<String>>>>,
+        RawQuery(query_string): RawQuery,
         Query(query): Query<HashMap<String, String>>,
     ) -> Html<String> {
         let term = query.get("query").unwrap().clone();
-        requests.lock().unwrap().push(term.clone());
+        requests
+            .lock()
+            .unwrap()
+            .push(query_string.unwrap_or_default());
+        let searchtype = query
+            .get("searchtype")
+            .map(String::as_str)
+            .unwrap_or("help");
         Html(format!(
-            "<main><h1>Search results</h1><p>Research about {term}</p></main>"
+            "<main><h1>Search results</h1><p>Research about {term} in {searchtype}</p></main>"
         ))
     }
     let upstream = tokio::spawn(axum::serve(listener, Router::new()
-        .route("/", get(|| async { Html(r#"<button aria-controls="drawer" aria-expanded="false" onclick="this.setAttribute('aria-expanded','true');document.getElementById('drawer').hidden=false">Search</button><div id="drawer" hidden><form action="/search"><input type="search" name="query" required></form></div>"#) }))
+        .route("/", get(|| async { Html(r#"<button aria-controls="drawer" aria-expanded="false" onclick="this.setAttribute('aria-expanded','true');document.getElementById('drawer').hidden=false">Search</button><div id="drawer" hidden><form action="/search"><input type="search" name="query" required><input type="hidden" name="searchtype" value="all"><input type="hidden" name="source" value="header"></form></div>"#) }))
         .route("/search", get(canonical)).route("/search/", get(search)).with_state(requests.clone())).into_future());
     let server = ReifyServer::new(
         reify_probe::ProbeEngine::with_chromium(binary).into(),
@@ -61,16 +69,23 @@ async fn chromium_reveal_canonical_search_synthesis_and_mcp_execution_use_a_fres
     assert_eq!(tool.execution_mode, ToolKind::DocumentReader);
     assert_eq!(
         tool.execution.upstream_url_template,
-        format!("{base}/search/")
+        format!("{base}/search/?searchtype=all&source=header")
     );
     assert_eq!(tool.definition.input_schema["required"], json!(["query"]));
-    assert_eq!(*requests.lock().unwrap(), ["papers"]);
+    assert_eq!(
+        *requests.lock().unwrap(),
+        ["query=papers&searchtype=all&source=header"]
+    );
 
     for (method, extra) in [
         ("tools/list", json!({})),
         (
             "tools/call",
             json!({"name":"search_endpoint","arguments":{"query":"quantum gravity"}}),
+        ),
+        (
+            "tools/call",
+            json!({"name":"search_endpoint","arguments":{"query":"quantum gravity","searchtype":"title","source":"tool"}}),
         ),
     ] {
         let mut params = extra;
@@ -84,6 +99,10 @@ async fn chromium_reveal_canonical_search_synthesis_and_mcp_execution_use_a_fres
         if method == "tools/call" {
             request = request.header("mcp-name", "search_endpoint");
         }
+        let expected_searchtype = params["arguments"]["searchtype"]
+            .as_str()
+            .unwrap_or("all")
+            .to_owned();
         let response = server
             .router()
             .oneshot(
@@ -111,10 +130,22 @@ async fn chromium_reveal_canonical_search_synthesis_and_mcp_execution_use_a_fres
         } else {
             assert_ne!(body["result"]["isError"], true, "{body}");
             let text = body["result"]["content"][0]["text"].as_str().unwrap();
-            assert!(text.contains("Research about quantum gravity"), "{text}");
+            assert!(
+                text.contains(&format!(
+                    "Research about quantum gravity in {expected_searchtype}"
+                )),
+                "{text}"
+            );
             assert!(!text.contains("Research about papers"));
         }
     }
-    assert_eq!(*requests.lock().unwrap(), ["papers", "quantum gravity"]);
+    assert_eq!(
+        *requests.lock().unwrap(),
+        [
+            "query=papers&searchtype=all&source=header",
+            "query=quantum+gravity&searchtype=all&source=header",
+            "query=quantum+gravity&searchtype=title&source=tool",
+        ]
+    );
     upstream.abort();
 }

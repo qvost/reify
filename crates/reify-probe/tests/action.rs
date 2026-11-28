@@ -263,6 +263,86 @@ async fn html_get_search_submission_keeps_constraints_without_submitting_post_fo
 }
 
 #[tokio::test]
+async fn safe_hidden_search_defaults_are_captured_and_unsafe_values_block_submission() {
+    let Some(fixture) = Fixture::new(
+        r#"<form action="/search">
+            <input type="search" name="query">
+            <input type="hidden" name="searchtype" value="all">
+            <input type="hidden" name="source" value="header">
+        </form>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("search transformer")).await else {
+        return;
+    };
+    let frame = output
+        .frames
+        .iter()
+        .find(|frame| frame.url.path() == "/search")
+        .expect("the safe GET form should submit");
+    assert_eq!(
+        frame.url.query(),
+        Some("query=transformer&searchtype=all&source=header")
+    );
+    let controls: serde_json::Value =
+        serde_json::from_str(&frame.response_headers["x-reify-form-controls"]).unwrap();
+    for (name, value) in [("searchtype", "all"), ("source", "header")] {
+        let control = controls
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|control| control["name"] == name)
+            .unwrap();
+        assert_eq!(control["kind"], "hidden");
+        assert_eq!(control["required"], false);
+        assert_eq!(control["values"], json!([value]));
+    }
+
+    for (name, value) in [
+        ("_csrf_token", "fixture-private-value"),
+        ("session_id", "fixture-private-value"),
+        ("source", "Bearer secret"),
+        ("source", "a1b2c3d4e5f6a1b2c3d4e5f6"),
+        ("source", "delete/evil"),
+    ] {
+        let html = format!(
+            r#"<form action="/search">
+                <input type="search" name="query">
+                <input type="hidden" name="searchtype" value="all">
+                <input type="hidden" name="{name}" value="{value}">
+            </form>"#
+        );
+        let Some(fixture) = Fixture::new(html).await else {
+            return;
+        };
+        let Some(output) = fixture.probe(Some("search transformer")).await else {
+            return;
+        };
+        fixture.assert_no_unsafe_requests();
+        assert!(
+            fixture
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|path| !path.starts_with("/search")),
+            "unsafe hidden input reached the GET form: {name}={value}"
+        );
+        assert!(
+            output
+                .frames
+                .iter()
+                .all(|frame| frame.url.path() != "/search"),
+            "unsafe hidden input was captured: {name}={value}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn safe_get_form_navigation_waits_for_the_new_document_to_load() {
     let Some(fixture) = Fixture::new(
         r#"<form action="/results/delayed"><input type="search" name="q"></form>"#.into(),

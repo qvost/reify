@@ -1,6 +1,8 @@
 //! Request policy and per-request provenance for bounded, read-only discovery.
-use crate::action::{ActionResult, FormConstraints, FormControl};
-use std::collections::HashMap;
+use crate::action::{
+    ActionResult, FormConstraints, FormControl, safe_hidden_control, secret_like_value,
+};
+use std::collections::{HashMap, HashSet};
 use url::Url;
 
 /// This state exists only after the passive navigation has settled. The browser
@@ -108,7 +110,39 @@ fn safe_url(url: &Url) -> bool {
             url.path(),
             url.query().unwrap_or_default()
         ))
-        && !url.query_pairs().any(|(name, _)| private_name(&name))
+        && !url
+            .query_pairs()
+            .any(|(name, value)| private_name(&name) || secret_like_value(&value))
+}
+
+fn submitted_hidden_defaults(url: &Url, form: &FormConstraints) -> bool {
+    let mut names = HashSet::new();
+    form.controls.iter().all(|control| {
+        if !names.insert(control.name.as_str()) {
+            return false;
+        }
+        if control.kind != "hidden" {
+            return true;
+        }
+        let Some(value) = control
+            .values
+            .as_deref()
+            .filter(|values| values.len() == 1)
+            .and_then(|values| values.first())
+        else {
+            return false;
+        };
+        if !safe_hidden_control(&control.name, value) {
+            return false;
+        }
+        let mut pairs = url
+            .query_pairs()
+            .filter(|(name, _)| name.as_ref() == control.name);
+        pairs
+            .next()
+            .is_some_and(|(_, observed)| observed.as_ref() == value.as_str())
+            && pairs.next().is_none()
+    })
 }
 
 fn search_path(url: &Url) -> bool {
@@ -188,6 +222,7 @@ impl Discovery {
                             .iter()
                             .any(|control| control.kind == "string" && control.name == name)
                 })
+                || !submitted_hidden_defaults(url, form)
             {
                 return;
             }
@@ -272,6 +307,49 @@ mod tests {
                     max_length: None,
                     values: None,
                 }],
+            }),
+        });
+        discovery
+    }
+
+    fn selected_with_hidden_defaults() -> Discovery {
+        let page: Url = "https://arxiv.org/".parse().unwrap();
+        let destination: Url = "https://arxiv.org/search".parse().unwrap();
+        let mut discovery = Discovery::new(page.clone(), "papers".into());
+        discovery.select(&ActionResult {
+            destination: Some(destination.clone()),
+            page,
+            revealed: false,
+            search_input: true,
+            form: Some(FormConstraints {
+                destination,
+                method: "GET".into(),
+                controls: vec![
+                    FormControl {
+                        name: "query".into(),
+                        kind: "string".into(),
+                        required: true,
+                        min_length: None,
+                        max_length: None,
+                        values: None,
+                    },
+                    FormControl {
+                        name: "searchtype".into(),
+                        kind: "hidden".into(),
+                        required: false,
+                        min_length: None,
+                        max_length: None,
+                        values: Some(vec!["all".into()]),
+                    },
+                    FormControl {
+                        name: "source".into(),
+                        kind: "hidden".into(),
+                        required: false,
+                        min_length: None,
+                        max_length: None,
+                        values: Some(vec!["header".into()]),
+                    },
+                ],
             }),
         });
         discovery
@@ -363,6 +441,51 @@ mod tests {
                 !discovery.allows(&url.parse().unwrap(), method, None),
                 "{method} {url}"
             );
+        }
+    }
+
+    #[test]
+    fn hidden_defaults_are_bound_to_exactly_one_submitted_query_pair() {
+        let valid: Url = "https://arxiv.org/search?query=papers&searchtype=all&source=header"
+            .parse()
+            .unwrap();
+        let mut discovery = selected_with_hidden_defaults();
+        discovery.request("search", &valid, "GET", false);
+        let controls = discovery.controls("search", &valid).unwrap();
+        assert_eq!(
+            controls
+                .controls
+                .iter()
+                .filter(|control| control.kind == "hidden")
+                .count(),
+            2
+        );
+
+        for query in [
+            "query=papers&source=header",
+            "query=papers&searchtype=title&source=header",
+            "query=papers&searchtype=all&searchtype=all&source=header",
+            "query=papers&searchtype=all&source=header&source=header",
+        ] {
+            let url: Url = format!("https://arxiv.org/search?{query}").parse().unwrap();
+            let mut discovery = selected_with_hidden_defaults();
+            discovery.request("search", &url, "GET", false);
+            assert!(discovery.controls("search", &url).is_none(), "{query}");
+        }
+    }
+
+    #[test]
+    fn query_values_that_look_like_credentials_are_not_captured() {
+        for value in [
+            "Bearer+secret",
+            "a1b2c3d4e5f6a1b2c3d4e5f6",
+            "550e8400-e29b-41d4-a716-446655440000",
+            "eyJhbGci.eyJzdWI.signature",
+        ] {
+            let url: Url = format!("https://arxiv.org/search?query=papers&source={value}")
+                .parse()
+                .unwrap();
+            assert!(!safe_url(&url), "{value}");
         }
     }
 }
