@@ -116,6 +116,111 @@ fn schema_matches_form(schema: &Value, hint: &FormControlHint, samples: &[Value]
                 || schema.get("type").and_then(Value::as_str) == Some("string")))
 }
 
+fn observed_query_hint(name: &str, samples: &[Value], auth: &AuthContext) -> Option<String> {
+    let name = snake(name);
+    if name.split('_').any(|word| {
+        matches!(
+            word,
+            "auth"
+                | "authorization"
+                | "key"
+                | "keys"
+                | "apikey"
+                | "sid"
+                | "jwt"
+                | "nonce"
+                | "otp"
+                | "pwd"
+        )
+    }) || [
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "cookie",
+        "session",
+        "csrf",
+        "xsrf",
+        "signature",
+        "credential",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+    {
+        return None;
+    }
+    let credentials: Vec<_> = auth
+        .cookies
+        .values()
+        .chain(auth.csrf_tokens.values())
+        .chain(auth.custom_headers.values())
+        .map(String::as_str)
+        .chain(
+            auth.authorization_header
+                .iter()
+                .flat_map(|header| header.split_whitespace()),
+        )
+        .filter(|value| !value.is_empty())
+        .collect();
+    let examples: BTreeSet<_> = samples
+        .iter()
+        .flat_map(|sample| {
+            sample
+                .as_array()
+                .map_or(std::slice::from_ref(sample), Vec::as_slice)
+        })
+        .filter_map(Value::as_str)
+        .filter(|value| {
+            // Reject full credential-like samples before formatting; truncation
+            // could otherwise publish the beginning of a secret.
+            if credentials
+                .iter()
+                .any(|credential| value.contains(credential))
+                || value.is_empty()
+                || value.len() > 64
+                || uuid::Uuid::parse_str(value).is_ok()
+            {
+                return false;
+            }
+            let lowercase = value.to_ascii_lowercase();
+            ![
+                "bearer",
+                "basic",
+                "sk-",
+                "sk_",
+                "ghp_",
+                "github_pat_",
+                "glpat-",
+                "xox",
+                "akia",
+                "eyj",
+            ]
+            .iter()
+            .any(|prefix| lowercase.starts_with(prefix))
+                && !lowercase
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|part| {
+                        matches!(
+                            part,
+                            "secret" | "token" | "password" | "passwd" | "credential"
+                        ) || part.len() >= 24
+                            || part.len() >= 16 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.:,-".contains(&byte))
+        })
+        .collect();
+    if examples.is_empty() {
+        return None;
+    }
+    let examples: Vec<_> = examples.into_iter().take(3).collect();
+    Some(format!(
+        "Observed examples: {}. Other values may be valid.",
+        serde_json::to_string(&examples).ok()?
+    ))
+}
+
 /// Compile one cluster. Path/query inputs are flat; the optional `body` input is
 /// the complete typed JSON document. A whole-string `{body}` preserves JSON types.
 pub fn compile(
@@ -212,6 +317,11 @@ pub(crate) fn compile_with_graphql_schema(
         required.insert(key.clone());
     }
     let form_hints = form_control_hints(cluster).unwrap_or_default();
+    let repeated_observations = cluster
+        .frames
+        .iter()
+        .skip(1)
+        .any(|frame| frame.id != cluster.frames[0].id);
     let mut upstream_names: BTreeSet<_> = cluster.query_parameters.keys().cloned().collect();
     upstream_names.extend(form_hints.keys().cloned());
     let mut query_param_mappings = HashMap::new();
@@ -233,18 +343,22 @@ pub(crate) fn compile_with_graphql_schema(
         let hint = form_hints
             .get(&upstream)
             .filter(|hint| schema_matches_form(&inferred, hint, samples));
+        let parameter_required = hint.map_or_else(
+            || repeated_observations && parameter.is_some_and(|parameter| parameter.required),
+            |hint| hint.required,
+        );
         if let Some(parameter) = parameter
             && !prune::keep_parameter(
                 goal,
                 &upstream,
                 parameter,
-                hint.map_or(parameter.required, |hint| hint.required),
+                parameter_required,
                 hint.is_some(),
             )
         {
             continue;
         }
-        let argument_schema = if let Some(hint) = hint {
+        let mut argument_schema = if let Some(hint) = hint {
             let mut schema = json!({"type":"string"});
             if let Some(minimum) = hint.min_length.filter(|minimum| *minimum > 0) {
                 schema["minLength"] = json!(minimum.max(u64::from(hint.required)));
@@ -271,11 +385,15 @@ pub(crate) fn compile_with_graphql_schema(
         } else {
             inferred
         };
+        if !parameter_required
+            && hint.is_none()
+            && argument_schema.get("enum").is_none()
+            && let Some(description) = observed_query_hint(&upstream, samples, auth)
+        {
+            argument_schema["description"] = json!(description);
+        }
         properties.insert(argument.clone(), argument_schema);
-        if hint.map_or_else(
-            || parameter.is_some_and(|parameter| parameter.required),
-            |hint| hint.required,
-        ) {
+        if parameter_required {
             required.insert(argument.clone());
         }
         query_param_mappings.insert(argument, upstream);
@@ -353,6 +471,14 @@ pub(crate) fn compile_with_graphql_schema(
         ToolKind::WebSocketSubscription
     } else if stream {
         ToolKind::StreamSubscription
+    } else if cluster.method.eq_ignore_ascii_case("GET")
+        && cluster.frames.iter().all(|frame| !frame.is_json_response())
+        && cluster
+            .frames
+            .iter()
+            .any(|frame| frame.response_headers.contains_key("x-reify-form-controls"))
+    {
+        ToolKind::DocumentReader
     } else {
         ToolKind::WireRpc
     };
@@ -381,6 +507,9 @@ pub(crate) fn compile_with_graphql_schema(
         },
         description: {
             let mut description = prune::description(cluster);
+            if execution_mode == ToolKind::DocumentReader {
+                description.push_str(" Extracts HTML search results as Markdown.");
+            }
             if execution_mode.is_mutating(&cluster.method) {
                 description.push_str(" Mutates upstream state.");
             }
@@ -738,16 +867,24 @@ impl PreparedTool {
             .ok_or_else(|| invalid("tool arguments must be an object"))?;
         let mut template = self.template.clone();
         let mut encoder = None;
-        while matches!(
+        while (matches!(
             self.execution_mode,
             ToolKind::WireRpc | ToolKind::StreamSubscription | ToolKind::WebSocketSubscription
-        ) && let Some(start) = template.find('{')
+        ) || self.execution_mode == ToolKind::DocumentReader && !self.required.is_empty())
+            && let Some(start) = template.find('{')
         {
             let end = template[start..]
                 .find('}')
                 .map(|n| n + start)
                 .ok_or_else(|| invalid("unclosed path argument"))?;
             let key = &template[start + 1..end];
+            // Static document URLs may contain literal braces. Only compiled
+            // path inputs, which are required, participate in interpolation.
+            if self.execution_mode == ToolKind::DocumentReader
+                && !self.required.iter().any(|argument| argument == key)
+            {
+                break;
+            }
             let value = match args.get(key) {
                 Some(Value::String(value)) => value.clone(),
                 Some(Value::Number(value)) => value.to_string(),

@@ -11,6 +11,11 @@ use std::{collections::BTreeSet, sync::OnceLock};
 const ACTIONS: &[&str] = &[
     "search", "get", "list", "book", "create", "update", "delete", "cancel",
 ];
+const READ_ACTIONS: &[&str] = &["search", "get", "list", "inspect"];
+const MUTATING_ACTIONS: &[&str] = &[
+    "create", "add", "update", "delete", "remove", "book", "post", "submit", "cancel", "save",
+    "edit", "patch", "put",
+];
 fn keywords(goal: &str) -> BTreeSet<String> {
     stems(goal)
         .into_iter()
@@ -137,6 +142,12 @@ pub fn score(
     }
     let observed = stems(&vocabulary);
     let path = stems(&cluster.path_template);
+    // Match verb tokens before singularization so "posts" and "books" remain
+    // resource names rather than mutation instructions.
+    let mutating_goal = tokens(goal.unwrap_or(""))
+        .iter()
+        .any(|word| MUTATING_ACTIONS.contains(&word.as_str()));
+    let goal = keywords(goal.unwrap_or(""));
     let noise = [
         "config",
         "configuration",
@@ -149,10 +160,23 @@ pub fn score(
         "tracking",
         "metric",
         "ping",
+        "metadata",
+        "manifest",
+        "flag",
+        "sentry",
+        "stats",
     ]
     .iter()
-    .any(|word| path.contains(*word));
-    let goal = keywords(goal.unwrap_or(""));
+    .any(|word| {
+        let word = stem(word);
+        path.contains(&word) && !goal.contains(&word)
+    });
+    let read_only = READ_ACTIONS.iter().any(|word| goal.contains(*word)) && !mutating_goal;
+    let mutation_penalty = if read_only && reify_core::domain::is_mutating_method(&cluster.method) {
+        1000
+    } else {
+        0
+    };
     let topical: BTreeSet<_> = goal
         .iter()
         .filter(|t| !ACTIONS.contains(&t.as_str()))
@@ -168,7 +192,8 @@ pub fn score(
     });
     Ok(EndpointScore {
         score: overlap * 100 + topical_overlap * 50 + if rich { 30 } else { 0 }
-            - if noise { 1000 } else { 0 },
+            - if noise { 1000 } else { 0 }
+            - mutation_penalty,
         relevant: goal.is_empty()
             || if topical.is_empty() {
                 overlap > 0

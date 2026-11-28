@@ -61,9 +61,21 @@ impl SynthEngine {
     ) -> Result<SynthOutput, ReifyError> {
         let start = Instant::now();
         Target::new(target.url.as_str(), target.goal.clone())?;
-        // A navigation may finish on a different origin. Document tools must
-        // never replay the original page credentials to that redirect target.
-        let page_url = if final_url.origin() == target.url.origin() {
+        // Only HTTPS www/apex aliases with the same effective port may change
+        // origin. Unrelated navigation targets must not receive page credentials.
+        let www_canonical = target.url.scheme() == "https"
+            && final_url.scheme() == "https"
+            && target.url.port_or_known_default() == final_url.port_or_known_default()
+            && final_url.username().is_empty()
+            && final_url.password().is_none()
+            && target
+                .url
+                .domain()
+                .zip(final_url.domain())
+                .is_some_and(|(a, b)| {
+                    a.strip_prefix("www.").unwrap_or(a) == b.strip_prefix("www.").unwrap_or(b)
+                });
+        let page_url = if final_url.origin() == target.url.origin() || www_canonical {
             final_url
         } else {
             &target.url
@@ -94,6 +106,8 @@ impl SynthEngine {
                     && (f.is_websocket()
                         || f.is_json_response()
                         || f.is_graphql()
+                        || (f.method.eq_ignore_ascii_case("GET")
+                            && f.response_headers.contains_key("x-reify-form-controls"))
                         || f.response_headers
                             .get("x-reify-stream")
                             .is_some_and(|kind| kind == "sse")
@@ -107,6 +121,7 @@ impl SynthEngine {
         crate::openapi::prepare_clusters(&mut clusters, &openapi);
         let selected = prune::select(&clusters, scope.goal.as_deref())?;
         let mut tools = Vec::new();
+        let mut workflow_sources = Vec::new();
         let mut names = BTreeSet::new();
         for cluster in selected {
             let base = prune::tool_name(cluster);
@@ -128,10 +143,38 @@ impl SynthEngine {
                 scope.goal.as_deref(),
             )?;
             crate::openapi::enrich(&mut tool, cluster, &openapi)?;
+            // A captured workflow needs explicit query inputs to preserve the
+            // observed request's intent, even when the endpoint allows omission.
+            let mut workflow_source = tool.clone();
+            for (argument, upstream) in &tool.execution.query_param_mappings {
+                if cluster.query_parameters.contains_key(upstream)
+                    && let Some(required) =
+                        workflow_source.definition.input_schema["required"].as_array_mut()
+                    && !required.contains(&json!(argument))
+                {
+                    required.push(json!(argument));
+                }
+            }
+            workflow_sources.push(workflow_source);
             tools.push(tool);
         }
         if !tools.is_empty() {
-            tools.extend(crate::workflow::synthesize_captured(frames, &tools)?);
+            let mut workflows = crate::workflow::synthesize_captured(frames, &workflow_sources)?;
+            // Keep endpoint requiredness unchanged in the pinned source tools;
+            // the workflow's explicit bindings define its own input contract.
+            for workflow in &mut workflows {
+                if let Some(pipeline) = &mut workflow.execution.pipeline {
+                    for step in &mut pipeline.steps {
+                        if let Some(source) = tools
+                            .iter()
+                            .find(|tool| tool.definition.name == step.tool.definition.name)
+                        {
+                            step.tool = source.clone();
+                        }
+                    }
+                }
+            }
+            tools.extend(workflows);
         }
         if tools.is_empty() {
             tools = synthesize_document_tools(page_url).into();

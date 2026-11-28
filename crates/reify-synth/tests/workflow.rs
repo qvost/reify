@@ -170,8 +170,20 @@ fn capture_synthesis_binds_sequential_rest_values_without_replaying_samples() {
         pipeline.steps[2].bindings
     );
     let serialized = serde_json::to_string(workflow).unwrap();
-    for captured in ["731", "SFO", "Ada", "Lovelace", "12A"] {
+    for captured in ["731", "Ada", "Lovelace", "12A"] {
         assert!(!serialized.contains(captured));
+    }
+    let origin = &pipeline.steps[0].tool.definition.input_schema["properties"]["origin"];
+    assert!(origin["description"].as_str().unwrap().contains("SFO"));
+    assert!(origin.get("enum").is_none());
+    assert!(origin.get("default").is_none());
+    for step in &pipeline.steps {
+        let execution = serde_json::to_string(&step.tool.execution).unwrap();
+        let arguments = serde_json::to_string(&step.arguments).unwrap();
+        for captured in ["731", "SFO", "SEA", "2026-12-15", "Ada", "Lovelace", "12A"] {
+            assert!(!execution.contains(captured));
+            assert!(!arguments.contains(captured));
+        }
     }
 
     let prepared = PreparedTool::new(workflow).unwrap();
