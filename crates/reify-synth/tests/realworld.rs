@@ -120,7 +120,7 @@ fn explicit_mutating_verbs_disable_the_read_only_penalty() {
 }
 
 #[test]
-fn operational_paths_are_excluded_unless_the_goal_names_them() {
+fn operational_paths_remain_excluded_when_real_resources_exist_even_if_goal_names_them() {
     for path in [
         "site_metadata",
         "metadata",
@@ -153,11 +153,65 @@ fn operational_paths_are_excluded_unless_the_goal_names_them() {
         );
         let goal = format!("inspect {path}");
         assert!(
-            !prune::score(operational, Some(&goal)).unwrap().noise,
+            prune::score(operational, Some(&goal)).unwrap().noise,
             "{path}"
         );
-        assert_eq!(prune::select(&clusters, Some(&goal)).unwrap().len(), 1);
+        assert!(prune::select(&clusters, Some(&goal)).unwrap().is_empty());
     }
+}
+
+#[test]
+fn named_operational_paths_are_pruned_from_small_captures_with_real_resources() {
+    let frames = [
+        frame("https://crates.io/api/v1/site_metadata", "GET"),
+        frame("https://crates.io/api/v1/manifest", "GET"),
+        frame("https://crates.io/api/v1/analytics", "GET"),
+        frame("https://crates.io/api/v1/crates/serde", "GET"),
+    ];
+    let clusters = cluster_frames(&frames);
+    let goal = "inspect site metadata manifest analytics for serde crate";
+    let selected = prune::select(&clusters, Some(goal)).unwrap();
+
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].path_template, "/api/v1/crates/serde");
+    for noise_path in ["site_metadata", "manifest", "analytics"] {
+        let noise = clusters
+            .iter()
+            .find(|cluster| cluster.path_template.ends_with(noise_path))
+            .unwrap();
+        assert!(
+            prune::score(noise, Some(goal)).unwrap().noise,
+            "{noise_path}"
+        );
+    }
+}
+
+#[test]
+fn a_matching_operational_path_is_kept_when_it_is_the_only_captured_endpoint() {
+    let frames = [frame("https://crates.io/api/v1/analytics", "GET")];
+    let clusters = cluster_frames(&frames);
+    let goal = "inspect analytics";
+
+    let score = prune::score(&clusters[0], Some(goal)).unwrap();
+    assert!(score.noise);
+    assert!(score.relevant);
+
+    let selected = prune::select(&clusters, Some(goal)).unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].path_template, "/api/v1/analytics");
+    assert!(
+        prune::select(&clusters, Some("search crates"))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(prune::select(&clusters, None).unwrap().is_empty());
+
+    let target = Target::new("https://crates.io", Some(goal.into())).unwrap();
+    let output = SynthEngine
+        .synthesize(&target, &frames, &AuthContext::default())
+        .unwrap();
+    assert_eq!(output.tools.len(), 1);
+    assert_eq!(output.tools[0].definition.name, "get_analytics");
 }
 
 #[test]
