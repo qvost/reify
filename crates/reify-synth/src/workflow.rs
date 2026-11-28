@@ -301,7 +301,7 @@ fn dependencies(
                 continue;
             };
             let mut response = Vec::new();
-            collect_response_leaves(body, "$".into(), Vec::new(), &mut response)?;
+            collect_response_leaves(body, "$".into(), Vec::new(), 0, &mut response)?;
             matches.extend(response.into_iter().filter_map(|leaf| {
                 let score = relationship_score(&leaf.names, &field.names);
                 (same_observed_value(&leaf.value, &field.value) && score > 0)
@@ -331,8 +331,14 @@ fn collect_response_leaves(
     value: &Value,
     path: String,
     names: Vec<String>,
+    depth: usize,
     output: &mut Vec<ResponseLeaf>,
 ) -> Result<(), ReifyError> {
+    // An unrelated response branch outside JSONPath's addressable bounds must
+    // not invalidate the ordinary tools or prevent a valid captured dependency.
+    if path.len() > 1024 || depth > 64 {
+        return Ok(());
+    }
     match value {
         Value::Object(object) => {
             for (key, value) in object {
@@ -342,13 +348,20 @@ fn collect_response_leaves(
                     value,
                     format!("{}{}", path, json_path_member(key)),
                     child_names,
+                    depth + 1,
                     output,
                 )?;
             }
         }
         Value::Array(values) => {
             for (index, value) in values.iter().enumerate() {
-                collect_response_leaves(value, format!("{path}[{index}]"), names.clone(), output)?;
+                collect_response_leaves(
+                    value,
+                    format!("{path}[{index}]"),
+                    names.clone(),
+                    depth + 1,
+                    output,
+                )?;
             }
         }
         Value::Null | Value::Bool(_) => {}
@@ -628,12 +641,7 @@ fn build_step_arguments(
     let mut input_properties = Map::new();
     let mut input_required = Vec::new();
     let mut argument_names: BTreeSet<String> = required.iter().map(|name| (*name).into()).collect();
-    argument_names.extend(
-        dependencies
-            .keys()
-            .filter(|path| path.len() == 1)
-            .filter_map(|path| path.first().cloned()),
-    );
+    argument_names.extend(dependencies.keys().filter_map(|path| path.first().cloned()));
     for name in argument_names {
         let Some(argument_schema) = properties.get(&name) else {
             return Ok(None);

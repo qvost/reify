@@ -96,6 +96,95 @@ fn declared_static_paths_do_not_merge_with_different_observed_ids() {
 }
 
 #[test]
+fn workflow_inference_ignores_unaddressable_unrelated_response_fields() {
+    let mut deep = json!("unrelated");
+    for _ in 0..65 {
+        deep = json!([deep]);
+    }
+    for metadata in [json!({("x".repeat(1025)):"unrelated"}), deep] {
+        let frames = [
+            frame(
+                "https://example.com/search",
+                json!({"id":7,"metadata":metadata}),
+            ),
+            frame("https://example.com/items/7", json!({"ok":true})),
+        ];
+        let output = SynthEngine
+            .synthesize(
+                &Target::new("https://example.com", None).unwrap(),
+                &frames,
+                &AuthContext::default(),
+            )
+            .expect("unrelated metadata must not reject otherwise valid tools");
+        assert_eq!(
+            output
+                .tools
+                .iter()
+                .filter(|tool| tool.execution_mode == ToolKind::WireRpc)
+                .count(),
+            2
+        );
+        assert!(
+            output
+                .tools
+                .iter()
+                .any(|tool| tool.execution_mode == ToolKind::Workflow)
+        );
+    }
+}
+
+#[test]
+fn captured_workflow_preserves_dependencies_inside_optional_request_bodies() {
+    let timestamp = chrono::Utc::now();
+    let mut search = frame("https://example.com/search", json!({"id":"a"}));
+    search.timestamp = timestamp;
+    let mut write = frame("https://example.com/items", json!({"id":"b"}));
+    write.timestamp = timestamp + chrono::Duration::seconds(1);
+    write.method = "POST".into();
+    write
+        .request_headers
+        .insert("content-type".into(), "application/json".into());
+    write.request_body = Some(json!({"parent_id":"a","title":"captured title"}));
+    let mut no_body = write.clone();
+    no_body.timestamp = timestamp + chrono::Duration::seconds(2);
+    no_body.request_body = None;
+    no_body.response_body = Some(json!({"id":"c"}));
+    let output = SynthEngine
+        .synthesize(
+            &Target::new("https://example.com", None).unwrap(),
+            &[search, write, no_body],
+            &AuthContext::default(),
+        )
+        .unwrap();
+    let workflow = output
+        .tools
+        .iter()
+        .find(|tool| tool.execution_mode == ToolKind::Workflow)
+        .expect("captured dependency creates a workflow");
+    let pipeline = workflow.execution.pipeline.as_ref().unwrap();
+    assert!(
+        pipeline.steps[1]
+            .bindings
+            .iter()
+            .any(|binding| binding.target == "/body/parent_id"),
+        "the captured body dependency must not disappear from the workflow"
+    );
+    let prepared = reify_synth::compiler::PreparedTool::new(workflow).unwrap();
+    let pipeline = prepared.pipeline().unwrap();
+    let arguments = pipeline
+        .arguments(
+            1,
+            &json!({"create_items":{"body":{"title":"live title"}}}),
+            &[json!({"id":"live-id"})],
+        )
+        .unwrap();
+    assert_eq!(
+        arguments,
+        json!({"body":{"parent_id":"live-id","title":"live title"}})
+    );
+}
+
+#[test]
 fn ordinary_rest_query_parameters_are_not_graphql_documents() {
     let frames = [
         frame(
