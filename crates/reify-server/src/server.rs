@@ -7,6 +7,7 @@ use crate::{
     proxy::UpstreamProxy,
     store::{CachedApp, PreparedApp, ServerStore, StoredApp},
 };
+use reify_core::profiles::local::LocalProfileCache;
 use reify_core::profiles::registry::ProfileCatalog;
 use reify_core::tenant::{MAX_TENANTS, TenantContext, TenantId, TenantTokens};
 use reify_core::{ReifyError, cache::CacheKey, domain::Target};
@@ -26,6 +27,10 @@ use tokio::sync::Semaphore;
 /// Injectable asynchronous compiler boundary; production and fixture builders use
 /// the same mount and healing paths. No external mocking runtime is required.
 pub trait AppBuilder: Send + Sync + 'static {
+    /// Optional public-plan persistence. Disabled builders perform no disk I/O.
+    fn local_profile_cache(&self) -> Option<LocalProfileCache> {
+        None
+    }
     /// Compile within a tenant boundary. The default accepts only the default
     /// namespace. Override for named tenants and bind all private state and
     /// companion/browser access to `tenant`, including forced live rebuilds.
@@ -81,6 +86,7 @@ pub struct BrowserAppBuilder {
     slots: Arc<Semaphore>,
     profiles_enabled: bool,
     community_profiles: Arc<ProfileCatalog>,
+    local_profiles: Option<LocalProfileCache>,
 }
 impl BrowserAppBuilder {
     /// Limit live build pipelines to two across bootstrap and recovery.
@@ -93,11 +99,17 @@ impl BrowserAppBuilder {
             slots: Arc::new(Semaphore::new(2)),
             profiles_enabled: true,
             community_profiles: Arc::default(),
+            local_profiles: LocalProfileCache::user_cache(),
         }
     }
     /// Enable or bypass all profile catalogs for every cache miss.
     pub fn with_profiles(mut self, enabled: bool) -> Self {
         self.profiles_enabled = enabled;
+        self
+    }
+    /// Override the dedicated cache directory/policy, or disable disk persistence.
+    pub fn with_local_profile_cache(mut self, cache: Option<LocalProfileCache>) -> Self {
+        self.local_profiles = cache;
         self
     }
     /// Supply an explicitly verified offline community catalog. Embedded plans
@@ -108,6 +120,11 @@ impl BrowserAppBuilder {
     }
 }
 impl AppBuilder for BrowserAppBuilder {
+    fn local_profile_cache(&self) -> Option<LocalProfileCache> {
+        self.profiles_enabled
+            .then(|| self.local_profiles.clone())
+            .flatten()
+    }
     fn build_for_tenant(
         &self,
         tenant: TenantContext,
@@ -116,12 +133,17 @@ impl AppBuilder for BrowserAppBuilder {
         telemetry: Option<ReifyTelemetry>,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         Box::pin(async move {
+            let local_profiles = (tenant.namespace() == &TenantId::default()
+                && tenant.bearer_token().is_none())
+            .then(|| self.local_profiles.clone())
+            .flatten();
             let scoped = Self {
                 probe: Arc::new(self.probe.for_tenant(tenant)),
                 synth: self.synth.clone(),
                 slots: self.slots.clone(),
                 profiles_enabled: self.profiles_enabled,
                 community_profiles: self.community_profiles.clone(),
+                local_profiles,
             };
             if fresh {
                 scoped.build_live_with_telemetry(target, telemetry).await
@@ -143,6 +165,11 @@ impl AppBuilder for BrowserAppBuilder {
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         Box::pin(async move {
             if self.profiles_enabled {
+                if let Some(cache) = self.local_profile_cache()
+                    && let Some(app) = crate::store::load_local_profile(&cache, target.clone())
+                {
+                    return Ok(app);
+                }
                 if let Some((_, app)) = prewarmed_app(target.clone())? {
                     return Ok(app);
                 }
@@ -165,6 +192,9 @@ impl AppBuilder for BrowserAppBuilder {
         telemetry: Option<ReifyTelemetry>,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         Box::pin(async move {
+            if let Some(cache) = self.local_profile_cache() {
+                cache.invalidate(CacheKey::from_target(&target));
+            }
             let permit = self
                 .slots
                 .clone()
@@ -338,6 +368,17 @@ impl State {
         document_key: CacheKey,
         domain_key: CacheKey,
     ) -> Result<MountedGeneration, ReifyError> {
+        if fresh {
+            self.store.invalidate_local(&target);
+        } else if let Some(entry) = self.store.restore_local(&target).await? {
+            let key = entry.app().key();
+            return Ok(MountedGeneration {
+                key,
+                token: self.tokens.issue(key),
+                entry,
+                cache_hit: true,
+            });
+        }
         let requested = target.clone();
         let telemetry = self.telemetry.clone();
         let built = self
@@ -456,8 +497,17 @@ impl AppBuilder for TenantBuilder {
         &self,
         target: Target,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
-        self.inner
-            .build_for_tenant(self.tenant.clone(), target, true, None)
+        Box::pin(async move {
+            if self.tenant.namespace() == &TenantId::default()
+                && self.tenant.bearer_token().is_none()
+                && let Some(cache) = self.inner.local_profile_cache()
+            {
+                cache.invalidate(CacheKey::from_target(&target));
+            }
+            self.inner
+                .build_for_tenant(self.tenant.clone(), target, true, None)
+                .await
+        })
     }
 }
 fn tenant_healing(
@@ -488,6 +538,7 @@ impl ReifyServer {
     /// The supplied store belongs to the default tenant. Tenant-aware builders
     /// must keep any private state isolated via `AppBuilder::build_for_tenant`.
     pub fn with_builder_and_store(builder: Arc<dyn AppBuilder>, store: ServerStore) -> Self {
+        let store = store.with_local_profile_cache(builder.local_profile_cache());
         let healing = tenant_healing(&store, &builder, TenantContext::default());
         Self {
             state: Arc::new(State {
@@ -526,6 +577,7 @@ impl ReifyServer {
         let state = Arc::get_mut(&mut self.state)
             .ok_or_else(|| failure("configure tenant tokens before sharing the server"))?;
         state.tenant = tokens.context_for(&TenantId::default());
+        state.store = state.store.clone().with_local_profile_cache(None);
         state.healing = tenant_healing(&state.store, &state.builder, state.tenant.clone());
         self.tenant_tokens = Some(Arc::new(tokens));
         Ok(self)

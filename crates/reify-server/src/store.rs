@@ -3,6 +3,7 @@ use reify_core::{
     ReifyError,
     cache::CacheKey,
     domain::{AuthContext, CompiledTool, Target},
+    profiles::local::LocalProfileCache,
 };
 use std::{
     collections::HashMap,
@@ -10,7 +11,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
-use tokio::sync::{OwnedSemaphorePermit, RwLock, Semaphore};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 
 const DEFAULT_CAPACITY: usize = 1_024;
 const DEFAULT_PREPARATIONS: usize = 4;
@@ -72,6 +73,70 @@ impl CachedApp {
         }
         Ok(())
     }
+}
+
+pub(crate) fn load_local_profile(cache: &LocalProfileCache, target: Target) -> Option<CachedApp> {
+    let started = Instant::now();
+    let profile = cache.load(&target)?;
+    let app = CachedApp {
+        target,
+        tools: profile.tools,
+        auth: AuthContext::default(),
+        created_at: started,
+        ttl: profile.ttl,
+    };
+    if app.valid_for(app.key())
+        && app
+            .tools
+            .iter()
+            .all(|tool| reify_synth::compiler::PreparedTool::new(tool).is_ok())
+        && crate::exports::ExportCatalog::new(&app).is_ok()
+        && !app.remaining().is_zero()
+    {
+        Some(app)
+    } else {
+        cache.invalidate(app.key());
+        None
+    }
+}
+
+// Credentials can also occur in schema samples or endpoint paths. Reject the
+// entire plan if any captured secret appears there, including URL/JSON encoding.
+fn contains_credentials(app: &CachedApp) -> bool {
+    fn contains(value: &serde_json::Value, secret: &str) -> bool {
+        match value {
+            serde_json::Value::String(text) => {
+                text.contains(secret)
+                    || url::form_urlencoded::parse(format!("v={text}").as_bytes())
+                        .any(|(_, decoded)| decoded.contains(secret))
+            }
+            serde_json::Value::Array(values) => values.iter().any(|value| contains(value, secret)),
+            serde_json::Value::Object(values) => values
+                .iter()
+                .any(|(key, value)| key.contains(secret) || contains(value, secret)),
+            serde_json::Value::Null => false,
+            _ => value.to_string().contains(secret),
+        }
+    }
+    let Ok(tools) = serde_json::to_value(&app.tools) else {
+        return true;
+    };
+    app.auth
+        .cookies
+        .values()
+        .chain(app.auth.csrf_tokens.values())
+        .chain(app.auth.custom_headers.values())
+        .chain(app.auth.authorization_header.iter())
+        .flat_map(|value| {
+            [
+                value.as_str(),
+                value
+                    .split_once(' ')
+                    .map_or(value.as_str(), |(_, token)| token),
+            ]
+        })
+        .filter(|secret| !secret.is_empty())
+        .any(|secret| contains(&tools, secret))
 }
 /// Generation-bound runtime data. Validators and wire definitions are prepared
 /// once outside the map lock; no process-wide cache can retain old credentials.
@@ -270,12 +335,15 @@ struct PreparedCandidate {
 #[derive(Clone, Copy)]
 enum Publication<'a> {
     TrustedPreload,
+    Restoration,
     Compilation { superseded: Option<CacheKey> },
     Recovery { expected: &'a Arc<CachedApp> },
 }
 
 struct StoreInner {
     entries: RwLock<HashMap<CacheKey, Arc<StoredApp>>>,
+    publication: Mutex<()>,
+    local_profiles: std::sync::RwLock<Option<LocalProfileCache>>,
     capacity: usize,
     preparation: Arc<Semaphore>,
 }
@@ -297,12 +365,60 @@ impl ServerStore {
     pub fn new() -> Self {
         Self::default()
     }
+    pub(crate) fn with_local_profile_cache(self, cache: Option<LocalProfileCache>) -> Self {
+        if let Ok(mut configured) = self.inner.local_profiles.write() {
+            *configured = cache;
+        }
+        self
+    }
+
+    fn local_profile_cache(&self) -> Option<LocalProfileCache> {
+        self.inner.local_profiles.read().ok()?.clone()
+    }
+
+    pub(crate) fn invalidate_local(&self, target: &Target) {
+        if let Some(cache) = self.local_profile_cache() {
+            cache.invalidate(CacheKey::from_target(target));
+        }
+    }
+
+    pub(crate) async fn restore_local(
+        &self,
+        target: &Target,
+    ) -> Result<Option<Arc<StoredApp>>, ReifyError> {
+        let Some(app) = self
+            .local_profile_cache()
+            .as_ref()
+            .and_then(|cache| load_local_profile(cache, target.clone()))
+        else {
+            return Ok(None);
+        };
+        let key = app.key();
+        let candidate = self.prepare(app).await?;
+        if !candidate.entry.prepared.as_ref().is_ok_and(|prepared| {
+            prepared.renderers.iter().all(Result::is_ok)
+                && prepared.mirrors.iter().all(Result::is_ok)
+        }) {
+            self.invalidate_local(target);
+            return Ok(None);
+        }
+        if self
+            .publish(key, &candidate, Publication::Restoration)
+            .await?
+        {
+            Ok(Some(candidate.entry.clone()))
+        } else {
+            Ok(self.inner.entries.read().await.get(&key).cloned())
+        }
+    }
     /// Separate generation ownership while sharing the gateway's finite physical
     /// preparation admission. No credential-bearing entries cross this boundary.
     pub(crate) fn partition(&self) -> Self {
         Self {
             inner: Arc::new(StoreInner {
                 entries: RwLock::new(HashMap::new()),
+                publication: Mutex::new(()),
+                local_profiles: std::sync::RwLock::new(None),
                 capacity: self.inner.capacity,
                 preparation: self.inner.preparation.clone(),
             }),
@@ -328,6 +444,8 @@ impl ServerStore {
         Self {
             inner: Arc::new(StoreInner {
                 entries: RwLock::new(HashMap::new()),
+                publication: Mutex::new(()),
+                local_profiles: std::sync::RwLock::new(None),
                 capacity,
                 preparation: Arc::new(Semaphore::new(preparations)),
             }),
@@ -490,14 +608,22 @@ impl ServerStore {
         publication: Publication<'_>,
     ) -> Result<bool, ReifyError> {
         let (superseded, expected) = match publication {
-            Publication::TrustedPreload => (None, None),
+            Publication::TrustedPreload | Publication::Restoration => (None, None),
             Publication::Compilation { superseded } => (superseded, None),
             Publication::Recovery { expected } => (None, Some(expected)),
         };
         // Keep a reference to retired generations until after unlocking: dropping
         // their validator/schema graphs can otherwise stall every cache reader.
         let mut retired = Vec::new();
+        let _publication = self.inner.publication.lock().await;
         let mut entries = self.inner.entries.write().await;
+        if matches!(publication, Publication::Restoration)
+            && entries
+                .get(&key)
+                .is_some_and(|entry| !entry.app.remaining().is_zero())
+        {
+            return Ok(false);
+        }
         if expected.is_some_and(|expected| {
             !entries
                 .get(&key)
@@ -539,12 +665,36 @@ impl ServerStore {
         }
         drop(entries);
         drop(retired);
+        if !matches!(publication, Publication::Restoration)
+            && let Some(cache) = self.local_profile_cache()
+        {
+            if let Some(key) = superseded {
+                cache.invalidate(key);
+            }
+            let app = candidate.entry.app();
+            if !matches!(publication, Publication::TrustedPreload)
+                && app.valid_for(key)
+                && !contains_credentials(app)
+                && candidate.entry.prepared.as_ref().is_ok_and(|prepared| {
+                    prepared.renderers.iter().all(Result::is_ok)
+                        && prepared.mirrors.iter().all(Result::is_ok)
+                })
+            {
+                cache.replace(key, &app.target, &app.tools, app.remaining());
+            } else {
+                cache.invalidate(key);
+            }
+        }
         Ok(true)
     }
     /// Remove a generation so in-flight healers cannot resurrect it.
     pub async fn invalidate(&self, key: &CacheKey) {
+        let _publication = self.inner.publication.lock().await;
         let previous = self.inner.entries.write().await.remove(key);
         drop(previous);
+        if let Some(cache) = self.local_profile_cache() {
+            cache.invalidate(*key);
+        }
     }
     /// Replace only the expected installed generation; newer writes win. Obsolete
     /// writes return `Ok(false)`; capacity/worker failure or an expired result
@@ -563,6 +713,8 @@ impl ServerStore {
         {
             return Ok(false);
         }
+        // Drift has invalidated this plan even if rebuilding/preparation fails.
+        self.invalidate_local(&expected.target);
         app.ensure_fresh()?;
         let candidate = self.prepare(app).await?;
         self.publish(key, &candidate, Publication::Recovery { expected })
