@@ -70,11 +70,14 @@ impl SynthEngine {
         };
         let scope = Target::from_url(page_url.clone(), target.goal.clone())?;
         let discovered = crate::graphql::discover(frames, &scope.url)?;
+        let openapi = crate::openapi::discover(frames, &scope.url)?;
         let scoped: Vec<_> = frames
             .iter()
             .chain(discovered.iter())
+            .chain(openapi.iter().map(|candidate| &candidate.frame))
             .filter(|f| {
                 if f.is_ssr_projection()
+                    || crate::openapi::is_document(f)
                     || f.response_body
                         .as_ref()
                         .is_some_and(|body| body.pointer("/data/__schema").is_some())
@@ -101,7 +104,8 @@ impl SynthEngine {
                                 .is_some()))
             })
             .collect();
-        let clusters = cluster::cluster_refs(scoped);
+        let mut clusters = cluster::cluster_refs(scoped);
+        crate::openapi::prepare_clusters(&mut clusters, &openapi);
         let selected = prune::select(&clusters, scope.goal.as_deref())?;
         let mut tools = Vec::new();
         let mut names = BTreeSet::new();
@@ -117,13 +121,15 @@ impl SynthEngine {
                 .frames
                 .first()
                 .and_then(|frame| crate::graphql::schema_for(frames, frame));
-            tools.push(compiler::compile_with_graphql_schema(
+            let mut tool = compiler::compile_with_graphql_schema(
                 cluster,
                 auth,
                 name,
                 graphql_schema,
                 scope.goal.as_deref(),
-            )?);
+            )?;
+            crate::openapi::enrich(&mut tool, cluster, &openapi)?;
+            tools.push(tool);
         }
         if !tools.is_empty() {
             tools.extend(crate::workflow::synthesize_captured(frames, &tools)?);

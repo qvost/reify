@@ -16,6 +16,7 @@ pub mod cluster;
 pub mod compiler;
 pub mod engine;
 mod graphql;
+mod openapi;
 pub mod prune;
 pub mod schema;
 mod words;
