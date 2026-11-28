@@ -132,6 +132,40 @@ pub async fn run_watch_with_catalog<F>(
 where
     F: Future<Output = ()>,
 {
+    run_watch_with_catalog_and_timeout(
+        url,
+        goal,
+        interval,
+        once,
+        webhook,
+        fresh,
+        color,
+        probe,
+        community_profiles,
+        PROBE_TIMEOUT,
+        shutdown,
+    )
+    .await
+}
+
+/// Run a canary with a catalog and an explicit browser capture deadline.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_watch_with_catalog_and_timeout<F>(
+    url: Url,
+    goal: Option<String>,
+    interval: u64,
+    once: bool,
+    webhook: Option<Url>,
+    fresh: bool,
+    color: Color,
+    probe: ProbeEngine,
+    community_profiles: Arc<ProfileCatalog>,
+    timeout: Duration,
+    shutdown: F,
+) -> Result<(), ReifyError>
+where
+    F: Future<Output = ()>,
+{
     let color = ui::use_color(color);
     if !(5..=86_400).contains(&interval) {
         return Err(ReifyError::ExecutionError(
@@ -144,7 +178,7 @@ where
     tokio::pin!(shutdown);
 
     let initial = tokio::select! {
-        result = compile_generation(&target, fresh, &probe, &synth, &community_profiles) => result?,
+        result = compile_generation(&target, fresh, &probe, &synth, &community_profiles, timeout) => result?,
         _ = &mut shutdown => {
             ui::write_watch(&ui::watch_line("[STOPPED]", "Shutdown requested.", color))?;
             return Ok(());
@@ -170,7 +204,7 @@ where
         }
 
         let refreshed = tokio::select! {
-            result = compile_generation(&target, fresh, &probe, &synth, &community_profiles) => result,
+            result = compile_generation(&target, fresh, &probe, &synth, &community_profiles, timeout) => result,
             _ = &mut shutdown => {
                 ui::write_watch(&ui::watch_line("[STOPPED]", "Shutdown requested.", color))?;
                 return Ok(());
@@ -270,6 +304,7 @@ async fn compile_generation(
     probe: &ProbeEngine,
     synth: &SynthEngine,
     community_profiles: &ProfileCatalog,
+    timeout: Duration,
 ) -> Result<Generation, ReifyError> {
     if !fresh && let Some((profile, app)) = reify_server::prewarmed_app(target.clone())? {
         return generation(app.tools, Vec::new(), None, &target.url, Some(profile));
@@ -280,7 +315,7 @@ async fn compile_generation(
         return generation(app.tools, Vec::new(), None, &target.url, Some("community"));
     }
 
-    let output = probe.probe(target, PROBE_TIMEOUT).await?;
+    let output = probe.probe(target, timeout).await?;
     let final_url = output.final_url;
     let documents = output.documents;
     let synthesis_target = target.clone();
@@ -613,15 +648,29 @@ mod tests {
         let catalog = ProfileCatalog::new([profile]).unwrap();
         let probe = ProbeEngine::with_chromium("/missing/community-watch-chromium");
         let target = Target::new("https://catalog.example", Some("search".into())).unwrap();
-        let generation = compile_generation(&target, false, &probe, &SynthEngine::new(), &catalog)
-            .await
-            .unwrap();
+        let generation = compile_generation(
+            &target,
+            false,
+            &probe,
+            &SynthEngine::new(),
+            &catalog,
+            PROBE_TIMEOUT,
+        )
+        .await
+        .unwrap();
         assert!(generation.profile.is_some());
         assert_eq!(generation.tools[0].definition.name, "search_items");
         assert!(
-            compile_generation(&target, true, &probe, &SynthEngine::new(), &catalog)
-                .await
-                .is_err()
+            compile_generation(
+                &target,
+                true,
+                &probe,
+                &SynthEngine::new(),
+                &catalog,
+                PROBE_TIMEOUT
+            )
+            .await
+            .is_err()
         );
         let past = now - chrono::Duration::hours(2);
         let payload = registry_fixture::payload(domain, origin, past);
@@ -630,9 +679,16 @@ mod tests {
             .unwrap();
         let expired = ProfileCatalog::new([expired]).unwrap();
         assert!(
-            compile_generation(&target, false, &probe, &SynthEngine::new(), &expired)
-                .await
-                .is_err()
+            compile_generation(
+                &target,
+                false,
+                &probe,
+                &SynthEngine::new(),
+                &expired,
+                PROBE_TIMEOUT
+            )
+            .await
+            .is_err()
         );
     }
 

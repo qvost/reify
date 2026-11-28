@@ -437,7 +437,7 @@ where
             once,
             webhook,
         }) => {
-            watch::run_watch_with_catalog(
+            watch::run_watch_with_catalog_and_timeout(
                 url,
                 goal,
                 interval,
@@ -447,6 +447,7 @@ where
                 cli.color,
                 (*probe).clone(),
                 community_profiles,
+                timeout,
                 wait_for_shutdown(stop),
             )
             .await?;
