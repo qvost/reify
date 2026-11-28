@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    future::Future,
     path::{Path as FsPath, PathBuf},
     sync::{
         Arc, Mutex,
@@ -172,7 +173,7 @@ async fn ssr_feed(
             "items":[{"id":"post-1","title":"Hydration boundaries"},{"id":"post-2","title":"Cursor pagination"}],
             "nextCursor":"cursor-2",
             "cursor":"initial",
-            "hydration":{"buildId":"corpus-build-17","route":"/feed","locale":"en"}
+            "hydration":{"buildId":"corpus-build-17","page":"/feed","query":{"locale":"en"},"props":{"pageProps":{"hydrated":true}}}
         }))
     }
 }
@@ -659,16 +660,15 @@ async fn run_reify_task(
             task_value(trial.fixture.kind, &[first, second])?
         }
         FixtureKind::DriftHealV1 => {
-            let old = find_tool(&trial.tools, "/api/legacy")?;
-            let current = find_tool(&trial.tools, "/api/current").ok();
-            let tool = current.as_ref().unwrap_or(&old);
+            let tool = find_tool(&trial.tools, "/api/current")
+                .or_else(|_| find_tool(&trial.tools, "/api/legacy"))?;
             let output = call_tool(
                 &trial.rpc,
                 config,
                 id,
                 &trial.mount,
-                tool,
-                body_args(tool, ""),
+                &tool,
+                body_args(&tool, ""),
             )
             .await?;
             (output.value, output.context)
@@ -751,6 +751,18 @@ async fn browser_task(
     }
     let context = serde_json::to_string(&value)?;
     Ok((value.clone(), context, canonical_hash(&value)?))
+}
+
+async fn measure_task<T>(
+    config: &Configuration,
+    task: impl Future<Output = Result<T, CliError>>,
+) -> Result<(T, u64), CliError> {
+    config.pace().await;
+    let started = Instant::now();
+    let value = task.await?;
+    let elapsed = u64::try_from(started.elapsed().as_nanos())
+        .map_err(|_| failure("corpus duration exceeds report range"))?;
+    Ok((value, elapsed))
 }
 
 #[derive(Serialize)]
@@ -890,7 +902,9 @@ async fn run_fixture(
         } else {
             ["browser", "reify"]
         };
-        let reify = mount(kind, probe, config, tokenizer).await?;
+        let reify_start = reify_ns.len();
+        let browser_start = browser_ns.len();
+        let mut reify = mount(kind, probe, config, tokenizer).await?;
         let browser_fixture = Fixture::start(kind).await?;
         let browser = bounded(
             config,
@@ -929,51 +943,61 @@ async fn run_fixture(
                 recovered_endpoint: "/api/current",
             });
             let browser_value = browser_task(&browser, config, kind).await?;
-            reify_hashes.push(hash);
-            browser_hashes.push(browser_value.2);
-            reify_values.push(serde_json::to_value(&reify_hashes)?);
-            browser_values.push(serde_json::to_value(&browser_hashes)?);
-            reify_ns.push(1);
-            browser_ns.push(1);
-        } else {
-            for call in 0..config.warm_calls {
-                config.pace().await;
-                let started = Instant::now();
-                let reify_value = run_reify_task(&reify, config, &mut reify_id).await?;
-                let elapsed = u64::try_from(started.elapsed().as_nanos())
-                    .map_err(|_| failure("corpus duration exceeds report range"))?;
-                let browser_started = Instant::now();
-                let browser_value = browser_task(&browser, config, kind).await?;
-                let browser_elapsed = u64::try_from(browser_started.elapsed().as_nanos())
-                    .map_err(|_| failure("corpus browser duration exceeds report range"))?;
-                if reify_value.2 != browser_value.2 && kind != FixtureKind::SsrHydrationV1 {
-                    return Err(failure(format!(
-                        "{} output parity failed on warm call {call}",
-                        kind.id()
-                    )));
-                }
-                reify_hashes.push(reify_value.2);
-                browser_hashes.push(browser_value.2);
-                reify_ns.push(elapsed);
-                browser_ns.push(browser_elapsed);
-                reify_post = tokenizer.encode_ordinary(&reify_value.1).len();
-                browser_post = tokenizer.encode_ordinary(&browser_value.1).len();
-                if kind == FixtureKind::StreamSseV1 {
-                    streamed = Some(StreamReport {
-                        content_type: "text/event-stream",
-                        events: 3,
-                        complete_result: true,
-                    });
-                }
+            if !failed || hash != browser_value.2 {
+                return Err(failure(
+                    "corpus drift recovery did not verify a failed call and equal retry",
+                ));
             }
-            reify_values.push(serde_json::to_value(&reify_hashes)?);
-            browser_values.push(serde_json::to_value(&browser_hashes)?);
+            let listing = reify
+                .rpc
+                .request(reify_id, "tools/list", json!({}), Some(&reify.mount))
+                .await?;
+            reify_id = reify_id.saturating_add(1);
+            reify.tools = listing["tools"]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| failure("corpus healed listing returned no tools"))?;
         }
+        for call in 0..config.warm_calls {
+            let reify_task = measure_task(config, run_reify_task(&reify, config, &mut reify_id));
+            let browser_task = measure_task(config, browser_task(&browser, config, kind));
+            let ((reify_value, elapsed), (browser_value, browser_elapsed)) = if order[0] == "reify"
+            {
+                let reify_value = reify_task.await?;
+                let browser_value = browser_task.await?;
+                (reify_value, browser_value)
+            } else {
+                let browser_value = browser_task.await?;
+                let reify_value = reify_task.await?;
+                (reify_value, browser_value)
+            };
+            if reify_value.2 != browser_value.2 {
+                return Err(failure(format!(
+                    "{} output parity failed on warm call {call}",
+                    kind.id()
+                )));
+            }
+            reify_hashes.push(reify_value.2);
+            browser_hashes.push(browser_value.2);
+            reify_ns.push(elapsed);
+            browser_ns.push(browser_elapsed);
+            reify_post = tokenizer.encode_ordinary(&reify_value.1).len();
+            browser_post = tokenizer.encode_ordinary(&browser_value.1).len();
+            if kind == FixtureKind::StreamSseV1 {
+                streamed = Some(StreamReport {
+                    content_type: "text/event-stream",
+                    events: 3,
+                    complete_result: true,
+                });
+            }
+        }
+        reify_values.push(serde_json::to_value(&reify_hashes)?);
+        browser_values.push(serde_json::to_value(&browser_hashes)?);
         trials.push(CorpusTrial {
             iteration,
             order,
-            reify_warm_ns: reify_ns.clone(),
-            scripted_chromium_warm_ns: browser_ns.clone(),
+            reify_warm_ns: reify_ns[reify_start..].to_vec(),
+            scripted_chromium_warm_ns: browser_ns[browser_start..].to_vec(),
             output_hashes: Pair {
                 reify: reify_hashes,
                 scripted_chromium: browser_hashes,
@@ -987,11 +1011,11 @@ async fn run_fixture(
                 scripted_chromium: browser_post,
             },
         });
-        let _ = reify.serving.close().await;
-        let _ = reify.fixture.server.close().await;
-        let _ = browser_fixture.server.close().await;
+        reify.serving.close().await?;
+        reify.fixture.server.close().await?;
+        browser_fixture.server.close().await?;
     }
-    let output_parity = reify_values == browser_values || kind == FixtureKind::SsrHydrationV1;
+    let output_parity = reify_values == browser_values;
     let task_completion = Pair {
         reify: true,
         scripted_chromium: true,
@@ -1133,5 +1157,41 @@ mod tests {
         let body = STREAM_HTML;
         assert!(body.contains("window.runTask"));
         assert!(body.contains("events"));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires actual installed Chromium; audits corpus measurements and output parity"]
+    async fn chromium_corpus_reports_measured_equal_outputs_and_independent_trials() {
+        let args = BenchArgs {
+            suite: crate::args::BenchSuite::Corpus,
+            iterations: 2,
+            warm_calls: 2,
+            pace_ms: 100,
+            format: BenchFormat::Json,
+            output_dir: None,
+        };
+        let output = run(&args, None, Duration::from_secs(30)).await.unwrap();
+        let report: Value = serde_json::from_str(&output).unwrap();
+        for fixture in report["fixtures"].as_array().unwrap() {
+            let name = fixture["fixture"].as_str().unwrap();
+            assert_eq!(fixture["output_parity"], true, "{name}");
+            for lane in ["reify", "scripted_chromium"] {
+                assert_eq!(fixture["warm_latency_ns"][lane]["count"], 4, "{name}");
+            }
+            for trial in fixture["trials"].as_array().unwrap() {
+                assert_eq!(
+                    trial["output_hashes"]["reify"], trial["output_hashes"]["scripted_chromium"],
+                    "{name} claimed parity for unequal output"
+                );
+                for field in ["reify_warm_ns", "scripted_chromium_warm_ns"] {
+                    let samples = trial[field].as_array().unwrap();
+                    assert_eq!(samples.len(), 2, "{name} contains another trial's samples");
+                    assert!(
+                        samples.iter().all(|sample| sample.as_u64().unwrap() > 1),
+                        "{name} contains fabricated latency"
+                    );
+                }
+            }
+        }
     }
 }
