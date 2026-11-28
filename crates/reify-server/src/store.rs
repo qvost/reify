@@ -103,17 +103,18 @@ pub(crate) fn load_local_profile(cache: &LocalProfileCache, target: Target) -> O
 // Credentials can also occur in schema samples or endpoint paths. Reject the
 // entire plan if any captured secret appears there, including URL/JSON encoding.
 fn contains_credentials(app: &CachedApp) -> bool {
+    fn contains_text(text: &str, secret: &str) -> bool {
+        text.contains(secret)
+            || url::form_urlencoded::parse(text.as_bytes())
+                .any(|(key, value)| key.contains(secret) || value.contains(secret))
+    }
     fn contains(value: &serde_json::Value, secret: &str) -> bool {
         match value {
-            serde_json::Value::String(text) => {
-                text.contains(secret)
-                    || url::form_urlencoded::parse(format!("v={text}").as_bytes())
-                        .any(|(_, decoded)| decoded.contains(secret))
-            }
+            serde_json::Value::String(text) => contains_text(text, secret),
             serde_json::Value::Array(values) => values.iter().any(|value| contains(value, secret)),
             serde_json::Value::Object(values) => values
                 .iter()
-                .any(|(key, value)| key.contains(secret) || contains(value, secret)),
+                .any(|(key, value)| contains_text(key, secret) || contains(value, secret)),
             serde_json::Value::Null => false,
             _ => value.to_string().contains(secret),
         }

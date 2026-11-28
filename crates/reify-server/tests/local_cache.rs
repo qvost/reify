@@ -501,6 +501,38 @@ async fn secrets_embedded_in_templates_or_schema_samples_are_rejected() {
 }
 
 #[tokio::test]
+async fn url_encoded_credentials_in_schema_keys_and_text_are_not_persisted() {
+    let directory = Directory::new();
+    let builder = CapturedBuilder::new(directory.cache());
+    for encoded_key in [true, false] {
+        let server = ReifyServer::with_builder(builder.clone());
+        let first = server.mount_fresh(target()).await.unwrap();
+        let mut updated = compiled(target(), 2);
+        updated
+            .auth
+            .cookies
+            .insert("session".into(), "private/value".into());
+        if encoded_key {
+            updated.tools[0].definition.input_schema["properties"]["private%2Fvalue"] =
+                json!({"type":"string"});
+        } else {
+            updated.tools[0].definition.description = "description&private%2Fvalue=sample".into();
+        }
+        assert!(
+            server
+                .store()
+                .replace_if_current(first.key, &first.app, updated)
+                .await
+                .unwrap()
+        );
+        assert!(
+            directory.entries().is_empty(),
+            "persisted a URL-encoded credential with encoded_key={encoded_key}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn eviction_removes_oldest_entries_and_restart_never_extends_expiry() {
     let directory = Directory::new();
     let cache = directory
