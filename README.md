@@ -80,6 +80,16 @@ documents, observe API exchanges, or infer tools from browser interactions.
 Sites with unsupported protocols, anti-automation measures, or unobserved
 operations may not produce a usable tool.
 
+GraphQL discovery keeps observed operations and skips introspection-generated
+duplicates for the same endpoint, operation kind, and root field. Static document
+discovery adds `inspect_page`, which returns Markdown, links, and contact points
+from one fetch.
+
+For repeated browser-backed discovery, start the gateway with
+`reify serve --warm-browser`. This opt-in warm standby Chromium pool reuses one
+process and gives each probe a fresh incognito context. Browser-backed probes run
+one at a time; the process is recycled after 100 probes or 60 seconds idle.
+
 Diagnostic captures can contain sensitive headers and bodies. Use the
 [Chrome companion](extension/README.md) and [local bridge](crates/reify-bridge/README.md)
 to share a browser session explicitly. A website cookie does not become an API
@@ -103,27 +113,33 @@ required, and a failed sample stops the run. The [benchmark guide](BENCHMARKS.md
 defines the timing boundaries, baseline, tokenizer, held-out schema cases, and
 evidence format.
 
-The following Sprint #3 release verification comes from that guide (November 28,
-2026, Linux x86-64, 16 logical CPUs, `HeadlessChrome/156.0.8078.4`, Fat-LTO
-executable SHA-256 `3a4be58e...`). Both suites ran cleanly with zero errors:
+The following Sprint #4 release verification comes from that guide (November 28,
+2026, merged commit `bf7ddc3`, Linux x86-64, 16 logical CPUs,
+`HeadlessChrome/156.0.8078.4`). Both suites used 100 ms pacing outside timing and
+ran cleanly with zero errors:
 
 **1. `catalog-v1` (5 alternating trials, 100 timed warm calls per side):**
 
 | Metric | Reify HTTP MCP | Scripted Chromium and DOM constraints |
 | --- | ---: | ---: |
-| Cold readiness p50 | 1592.339 ms | 82.992 ms |
-| Warm dispatch p50 / p95 | 0.627 ms / 0.840 ms | 2.475 ms / 3.062 ms |
+| Cold readiness p50 / p95 | 1595.617 ms / 1600.572 ms | 90.782 ms / 100.342 ms |
+| Warm dispatch p50 / p95 | 0.710 ms / 0.889 ms | 2.905 ms / 3.424 ms |
 | Discovery context, `cl100k_base` tokens | 269 | 536 |
 | Input classification | 100.0% (100/100) | 100.0% (100/100) |
+| Errors | 0 | 0 |
 
 **2. `multi-app-v1` (`--suite multi-app`, 3 alternating trials × 10 warm tasks per app):**
 
-| Fixture | Output match | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
-| --- | :---: | ---: | ---: | ---: | ---: |
-| `shop-v1` (REST + array compaction + mutation) | true | 2589 | 79177 | 3.599 / 5.062 | 12.378 / 16.949 |
-| `tracker-v1` (GraphQL introspection + query + mutation) | true | 1470 | 170 | 0.930 / 1.374 | 2.786 / 3.870 |
-| `booking-v1` (Multi-step flight booking workflow) | true | 823 | 342 | 1.384 / 2.255 | 3.956 / 4.533 |
-| `docs-v1` (Static HTML + Cloudflare XOR email) | true | 668 | 686 | 1.554 / 2.083 | 1.015 / 1.415 |
+| Fixture | Output match | Complete (Reify / DOM) | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
+| --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
+| `shop-v1` (REST + array compaction + mutation) | true | true / true | 3 / 3 | 2780 | 79177 | 3.766 / 5.066 | 13.550 / 16.803 |
+| `tracker-v1` (GraphQL introspection + query + mutation) | true | true / true | 2 / 2 | 800 | 170 | 1.182 / 1.451 | 3.080 / 4.083 |
+| `booking-v1` (Multi-step flight booking workflow) | true | true / true | 1 / 3 | 1118 | 342 | 0.956 / 1.252 | 4.460 / 5.463 |
+| `docs-v1` (Static HTML + Cloudflare XOR email) | true | true / true | 1 / 3 | 742 | 686 | 1.084 / 1.290 | 1.355 / 1.746 |
+
+Round trips count Reify tool calls versus scripted Chromium task steps. The
+booking macro executes three upstream requests in one tool call; `inspect_page`
+retrieves document text, links, and contacts in one call and one fetch.
 
 Cold Reify readiness includes live Chromium discovery, compilation, and mounting.
 Browser readiness does not compile an MCP server. Warm calls verify complete results
@@ -140,6 +156,11 @@ The implemented capabilities have separate contracts and executable examples:
 | Multi-step JSON API workflows | [Workflows](WORKFLOWS.md): typed JSONPath extraction, sequential calls, one deadline, and partial-progress results |
 | Native Python and TypeScript APIs | [Bindings](bindings/README.md): in-process core, synthesis, workflow, and transport functions |
 | Signed community profiles | [Community profiles](COMMUNITY_PROFILES.md): `reify pull`, scoped Ed25519 trust, expiry, revisions, and offline loading |
+
+Discovery automatically synthesizes multi-step workflow macros when adjacent
+successful REST exchanges reuse response values in later request fields with
+related names. These `workflow_*` tools bind intermediate results and expose the
+remaining inputs in one typed tool call.
 
 Workflow execution is sequential and fail-fast. Earlier upstream writes cannot
 be rolled back. Registries and trusted signing keys require explicit local

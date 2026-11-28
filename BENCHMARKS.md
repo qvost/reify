@@ -268,7 +268,7 @@ and report.rs. Composite digests prefix each file with its UTF-8 byte length as
 an eight-byte little-endian integer. These identify the harness and fixture;
 they are not substitutes for hashing the complete executable.
 
-## Latest local verification run — 2026-11-28
+## Earlier local verification run — 2026-11-28
 
 After the workflow-schema resource, compact bootstrap, input-validation,
 repetitive-result, prepared-binding and request-lookup changes, the optimized
@@ -349,3 +349,70 @@ env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
 | `docs-v1` | true | true / true | 668 (377 disc + 291 post) | 686 (376 disc + 310 post) | 1.554 / 2.083 | 1.015 / 1.415 |
 
 On `shop-v1`, Reify compacts the 96-review response array automatically before returning MCP content while verifying normalized output hash equality against Chromium's full extraction (which renders all uncompacted results into DOM and returns raw JSON). All four fixtures achieved 100% task completion and 100% output hash equality across every timed sample with zero errors.
+
+## Sprint #4 multi-app & catalog release run, 2026-11-28
+
+The release binary at merged Sprint #4 commit `bf7ddc3` completed both suites on
+Linux x86-64 with 16 logical CPUs and `HeadlessChrome/156.0.8078.4`. Both suites
+used 100 ms pacing outside timing and completed with zero errors. The run
+configurations were:
+
+```sh
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --iterations 5 --warm-calls 20 --pace-ms 100 \
+  --format json --output-dir /tmp/reify-merged-catalog
+
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --suite multi-app --iterations 3 --warm-calls 10 \
+  --pace-ms 100 --format json --output-dir /tmp/reify-merged-multiapp
+```
+
+### `catalog-v1` (5 trials × 20 calls = 100 timed calls per side)
+
+| Metric | Reify HTTP MCP | Chromium form / DOM constraints |
+| --- | ---: | ---: |
+| Cold p50 / p95 (ms) | 1595.617 / 1600.572 | 90.782 / 100.342 |
+| Warm p50 / p95 (ms) | 0.710 / 0.889 | 2.905 / 3.424 |
+| Discovery context tokens (`cl100k_base`) | 269 | 536 |
+| Input classification | 100.0% (100/100) | 100.0% (100/100) |
+| Errors | 0 | 0 |
+
+Each schema score repeats the same 20 labelled inputs across five trials. These
+are 100 classifications, not 100 unique cases. Cold operations still measure
+different work and do not support a cold speed comparison.
+
+### `multi-app-v1` (3 alternating trials × 10 warm tasks per fixture = 120 timed tasks per side)
+
+| Fixture | Output match | Complete (Reify / DOM) | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
+| --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
+| `shop-v1` | true | true / true | 3 / 3 | 2780 (838 disc + 1942 post) | 79177 (39632 disc + 39545 post) | 3.766 / 5.066 | 13.550 / 16.803 |
+| `tracker-v1` | true | true / true | 2 / 2 | 800 (749 disc + 51 post) | 170 (115 disc + 55 post) | 1.182 / 1.451 | 3.080 / 4.083 |
+| `booking-v1` | true | true / true | 1 / 3 | 1118 (1065 disc + 53 post) | 342 (234 disc + 108 post) | 0.956 / 1.252 | 4.460 / 5.463 |
+| `docs-v1` | true | true / true | 1 / 3 | 742 (432 disc + 310 post) | 686 (376 disc + 310 post) | 1.084 / 1.290 | 1.355 / 1.746 |
+
+All four fixtures completed every timed task with matching normalized output
+hashes. Round trips count Reify tool calls versus scripted Chromium task steps,
+not upstream request counts. The auto-synthesized booking workflow makes three
+upstream requests within one tool call. The static-document `inspect_page` tool
+returns Markdown, links, and contact points from one fetch. GraphQL discovery
+deduplicates observed operations against introspection-generated candidates.
+
+Reify token totals combine compact `tools/list` discovery context (`disc`) and
+post-call MCP content (`post`). The DOM side combines rendered body HTML with
+script/style nodes removed and raw returned JSON/extraction output. `shop-v1`
+uses the same bounded repetitive-array compaction and normalized equality checks
+described above. These representations convey different information; counts are
+not complete agent token bills.
+
+Warm timings cover task execution after discovery. Performance of the opt-in
+warm standby Chromium pool is outside these measurements. Enable it with
+`reify serve --warm-browser`. The catalog timing boundaries and multi-app scope
+notes above still apply. These controlled loopback fixtures make no external
+internet or LLM calls and do not establish a global ranking or a general website
+speedup.
+
+The raw samples, contexts, hashes, work counters, and same-run Markdown reports
+are in `/tmp/reify-merged-catalog/` and `/tmp/reify-merged-multiapp/`. These are
+local verification artifacts, not checked-in evidence. Use new output directories
+when reproducing the runs. The historical measurements above remain separate
+observations; differences alone do not establish a causal performance gain.
