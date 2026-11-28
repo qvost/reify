@@ -15,6 +15,7 @@ pub mod action;
 pub mod auth;
 pub mod cdp;
 mod crawl;
+mod discovery;
 pub mod engine;
 pub mod filter;
 mod metadata;

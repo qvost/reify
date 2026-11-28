@@ -1,5 +1,22 @@
-({ term, goal }) => {
-    const forbidden = /password|email|tel|phone|address|account|user|customer|token|secret|payment|card|delete|checkout/i;
+({ term, goal, inputOnly = false, expectedPage = null }) => {
+    const page = location.href;
+    if (expectedPage !== null && page !== expectedPage) return { acted: false };
+    // Count every visited element, including nodes in open shadow roots. An
+    // incomplete scan cannot establish that a control is safe to activate.
+    const elements = [], roots = [{ root: document, depth: 0 }];
+    for (let i = 0; i < roots.length; i++) {
+        const { root, depth } = roots[i];
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (elements.length >= 8192) return { acted: false };
+            elements.push(node);
+            if (node.shadowRoot) {
+                if (depth >= 8 || roots.length >= 256) return { acted: false };
+                roots.push({ root: node.shadowRoot, depth: depth + 1 });
+            }
+        }
+    }
+    const forbidden = /password|passwd|signature|email|tel|phone|address|account|user|customer|token|secret|csrf|xsrf|session|credential|cookie|api[-_]?key|payment|card|delete|checkout|(?:^|[\W_])(?:auth|authorization|key|keys|sid|jwt|nonce|otp|pwd)(?:$|[\W_])/i;
     const destructive = /(?:^|[^a-z0-9])(delete|remove|create|update|send|checkout|pay|buy|logout|signout|purchase|reset|destroy|unsubscribe|log\s*out|sign\s*out)(?:$|[^a-z0-9])/i;
     const unsafeText = text => {
         try { text = decodeURIComponent(text); } catch { return true; }
@@ -15,10 +32,23 @@
         element.matches("button, a, [role], [data-tab], input[type=submit], input[type=button]")
             ? (element.textContent || "") + " " + (element.value || "") : ""
     ].join(" ");
-    const visible = element => element.isConnected && !element.matches(":disabled") && !element.readOnly &&
-        !element.closest("[hidden], [inert], [aria-hidden=true], [aria-disabled=true]") &&
-        getComputedStyle(element).visibility !== "hidden" && element.getClientRects().length > 0;
-    const formOf = element => element.form || element.closest("form");
+    const ancestors = element => {
+        const chain = [];
+        for (let node = element; node; node = node.assignedSlot || node.parentElement || node.getRootNode().host) {
+            if (chain.length >= 128) return null;
+            chain.push(node);
+        }
+        return chain;
+    };
+    const visible = element => {
+        const chain = ancestors(element);
+        return element.isConnected && !element.matches(":disabled") && !element.readOnly && chain &&
+            chain.every(node => !node.matches('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"], dialog:not([open])') &&
+                !["hidden", "collapse"].includes(getComputedStyle(node).visibility) && getComputedStyle(node).display !== "none") &&
+            element.getClientRects().length > 0;
+    };
+    const closest = (element, selector) => ancestors(element)?.find(node => node.matches(selector)) || null;
+    const formOf = element => element.form || closest(element, "form");
     // Named controls can shadow native form properties such as action/method.
     const formProperty = (form, name) => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name).get.call(form);
     const safeUrl = href => {
@@ -30,32 +60,48 @@
     };
     const safe = element => {
         if (!visible(element) || forbidden.test(metadata(element)) || unsafeText(metadata(element))) return false;
+        const chain = ancestors(element);
+        for (const host of chain.filter(node => node.shadowRoot)) {
+            if (forbidden.test(metadata(host)) || unsafeText(metadata(host)) ||
+                (host.hasAttribute("action") && !safeUrl(host.getAttribute("action"))) ||
+                (host.hasAttribute("formaction") && !safeUrl(host.getAttribute("formaction"))) ||
+                ["method", "formmethod"].some(name => host.hasAttribute(name) && host.getAttribute(name).toLowerCase() !== "get") ||
+                ["target", "formtarget"].some(name => host.hasAttribute(name) && !["", "_self"].includes(host.getAttribute(name)))) return false;
+            const walker = document.createTreeWalker(host.shadowRoot, NodeFilter.SHOW_ELEMENT);
+            let count = 0;
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                if (++count > 1024) return false;
+                if (node.matches("input") && (forbidden.test(metadata(node)) || unsafeText(metadata(node)))) return false;
+            }
+        }
         if (element.type === "reset" || element.hasAttribute("download")) return false;
         if (element.hasAttribute("href") && (!safeUrl(element.getAttribute("href")) ||
             (element.target && element.target !== "_self"))) return false;
         if (element.hasAttribute("formmethod") && element.formMethod.toLowerCase() !== "get") return false;
         if (element.hasAttribute("formtarget") && element.formTarget !== "_self") return false;
+        if (element.hasAttribute("formaction") && !safeUrl(element.formAction)) return false;
         const form = formOf(element);
         if (!form) return !/(?:^|\W)submit(?:$|\W)/i.test(metadata(element));
         if (forbidden.test(metadata(form) + " " + form.textContent) ||
             unsafeText(metadata(form) + " " + form.textContent)) return false;
-        if (Array.from(formProperty(form, "elements")).some(control => forbidden.test(metadata(control)) || unsafeText(metadata(control)))) return false;
-        if (element.hasAttribute("formaction") && !safeUrl(element.formAction)) return false;
+        const fields = formProperty(form, "elements");
+        if (fields.length > 64 || Array.from(fields).some(control => forbidden.test(metadata(control)) || unsafeText(metadata(control)))) return false;
         const destination = new URL(formProperty(form, "action"), location.href);
-        return ["http:", "https:"].includes(destination.protocol) &&
+        return ["http:", "https:"].includes(destination.protocol) && destination.origin === location.origin &&
             !destination.username && !destination.password && !unsafeText(destination.href) &&
             formProperty(form, "method").toLowerCase() === "get" &&
             (!formProperty(form, "target") || formProperty(form, "target") === "_self");
     };
-    const controls = Array.from(document.querySelectorAll(
+    const controls = elements.filter(element => element.matches(
         'button, a[href], input[type=button], input[type=submit], [role=tab], [role=button], [data-tab], [aria-controls]'
     )).slice(0, 512);
     const tab = element => {
-        const panel = document.getElementById(element.getAttribute("aria-controls") || "");
+        const panel = element.getRootNode().getElementById(element.getAttribute("aria-controls") || "");
         return element.getAttribute("role") === "tab" || element.hasAttribute("data-tab") ||
             (panel && element.matches('button, a, [role=button]'));
     };
-    const inactive = element => element.getAttribute("aria-selected") !== "true" &&
+    const inactive = element => element.getAttribute("aria-expanded") !== "true" &&
+        element.getAttribute("aria-selected") !== "true" &&
         element.getAttribute("data-state") !== "active" &&
         !element.classList.contains("active") && !element.classList.contains("is-active");
     const label = element => [element.textContent || "", element.getAttribute("aria-label") || "",
@@ -64,7 +110,7 @@
         if (tab(element) || element.hasAttribute("aria-current")) return false;
         const text = (element.getAttribute("aria-label") || element.textContent ||
             element.getAttribute("title") || element.getAttribute("value") || "").trim();
-        const context = element.closest('nav, [role=navigation], [class*=pagination], [class*=pager], [id*=pagination]');
+        const context = closest(element, 'nav, [role=navigation], [class*=pagination], [class*=pager], [id*=pagination]');
         const pageContext = context && /paginat|pager|pages/i.test([
             context.id, context.className, context.getAttribute("aria-label") || ""
         ].join(" "));
@@ -79,11 +125,11 @@
     const matches = element => keywords.some(word => label(element).toLowerCase()
         .split(/[^\p{L}\p{N}]+/u).includes(word));
     const activate = (elements, predicate) => {
-        const page = location.origin + location.pathname + location.search;
+        const page = location.href;
         const pending = elements.map(element => ({element, form: formOf(element),
             action: formOf(element) ? formProperty(formOf(element), "action") : null, href: element.getAttribute("href")}));
         const next = () => {
-            if (location.origin + location.pathname + location.search !== page) return;
+            if (location.href !== page) return;
             const item = pending.shift();
             if (!item) return;
             const {element, form, action, href} = item;
@@ -94,13 +140,13 @@
             if (pending.length) setTimeout(next, 50);
         };
         setTimeout(next, 0);
-        return { acted: true };
+        return { acted: true, reveal: elements.length === 1 && discovery.test(metadata(elements[0])), page };
     };
     const tabs = controls.filter(element => tab(element) && inactive(element) && safe(element));
     const pages = controls.filter(element => pagination(element) && safe(element));
     const matchedTabs = tabs.filter(matches);
-    if (matchedTabs.length) return activate(matchedTabs.slice(0, 3), element => tab(element) && inactive(element));
-    if (/\b(?:load|more|next|paginat\w*)\b/i.test(goal || "") && pages.length)
+    if (!inputOnly && matchedTabs.length) return activate(matchedTabs.slice(0, 3), element => tab(element) && inactive(element));
+    if (!inputOnly && /\b(?:load|more|next|paginat\w*)\b/i.test(goal || "") && pages.length)
         return activate([pages.find(matches) || pages[0]], pagination);
     const formShape = form => {
         if (!form) return null;
@@ -117,7 +163,7 @@
             if (control.tagName === "SELECT" && control.type === "select-one") {
                 if (!publicChoice.test(metadata(control))) return null;
                 const values = Array.from(control.options)
-                    .filter(option => !option.disabled && !option.closest("optgroup[disabled]"))
+                    .filter(option => !option.disabled && !closest(option, "optgroup[disabled]"))
                     .map(option => option.value);
                 if (values.length > 64 || values.some(value =>
                     value.length > 64 || (value !== "" && !/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(value)))) return null;
@@ -129,7 +175,7 @@
             new Set(controls.map(control => control.name)).size !== controls.length) return null;
         return { destination: formProperty(form, "action"), method: formProperty(form, "method").toUpperCase(), controls };
     };
-    const inputs = Array.from(document.querySelectorAll("input"));
+    const inputs = elements.filter(element => element.tagName === "INPUT");
     const input = inputs.find(element =>
         (element.type === "search" || (element.type === "text" && discovery.test(metadata(element)))) &&
         safe(element));
@@ -138,7 +184,7 @@
         const destination = form ? formProperty(form, "action") : null;
         const stillSafe = () => input.form === form && safe(input) &&
             (!form || formProperty(form, "action") === destination);
-        const result = { acted: true, destination, form: formShape(form) };
+        const result = { acted: true, page, searchInput: true, destination, form: formShape(form) };
         input.focus();
         if (!stillSafe()) return result;
         // Use the native setter so controlled inputs observe the subsequent event.
@@ -147,7 +193,7 @@
         if (!stillSafe()) return result;
         input.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
         if (stillSafe()) {
-            const options = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+            const options = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true };
             const enter = input.dispatchEvent(new KeyboardEvent("keydown", options));
             if (stillSafe()) input.dispatchEvent(new KeyboardEvent("keyup", options));
             // Synthetic Enter has no browser default action. Submit only a checked
@@ -160,14 +206,15 @@
         }
         return result;
     }
+    if (inputOnly) return { acted: false };
     const button = controls
         .find(element => ["button", "submit"].includes(element.type) &&
-            discovery.test(metadata(element)) && safe(element) &&
+            discovery.test(metadata(element)) && element.getAttribute("aria-expanded") !== "true" && safe(element) &&
             (!element.form || !element.getAttribute("formaction")));
     if (button) {
         const destination = button.form ? formProperty(button.form, "action") : null;
         setTimeout(() => { if (safe(button)) button.click(); }, 0);
-        return { acted: true, destination, form: formShape(button.form) };
+        return { acted: true, page, reveal: !button.form, destination, form: formShape(button.form) };
     }
     if (tabs.length) return activate(tabs.slice(0, 3), element => tab(element) && inactive(element));
     if (pages.length) return activate([pages[0]], pagination);

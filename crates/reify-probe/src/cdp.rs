@@ -211,6 +211,7 @@ impl CdpClient {
     }
     pub(crate) async fn discover_for_probe(port: u16) -> Result<Self, ReifyError> {
         const METHODS: &[&str] = &[
+            "Fetch.requestPaused",
             "Page.loadEventFired",
             "Network.requestWillBeSent",
             "Network.responseReceived",

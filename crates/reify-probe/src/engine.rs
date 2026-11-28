@@ -33,6 +33,8 @@ type PendingBody = ((u64, String), CapturedFrame);
 #[cfg(test)]
 mod metadata_tests;
 #[cfg(test)]
+mod search_tests;
+#[cfg(test)]
 mod tenant_tests;
 /// Bounded DOM snapshot captured after browser execution for CSR fallback.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -382,25 +384,75 @@ impl ProbeEngine {
                 .goal
                 .as_deref()
                 .is_some_and(|goal| !capture.matches_goal(goal));
-        if needs_action
-            && let Some(action) = action::excite(cdp, &session, target.goal.as_deref()).await?
-        {
-            capture.discovery_scope = action.destination;
-            capture.discovery_form = action.form.filter(|form| {
-                form.method == "GET" && form.destination.origin() == target.url.origin()
-            });
-            let previous = capture.completed.len();
-            capture
-                .observe(
-                    cdp,
-                    &session,
-                    &target.url,
-                    events,
-                    Some(tokio::time::Instant::now() + Duration::from_millis(750)),
+        if needs_action {
+            let page = cdp
+                .command(
+                    "Runtime.evaluate",
+                    json!({"expression":"location.href","returnByValue":true}),
+                    Some(&session),
                 )
                 .await?;
-            if capture.completed.len() == previous {
-                tracing::debug!("search excitation produced no additional API frames");
+            let page = page["result"]["value"]
+                .as_str()
+                .and_then(|s| Url::parse(s).ok())
+                .ok_or_else(|| failure("discovery", "missing page URL"))?;
+            capture.discovery = Some(crate::discovery::Discovery::new(
+                page,
+                action::probe_term(target.goal.as_deref()),
+            ));
+            // Event handlers are untrusted too. Pause their requests before any
+            // bytes leave the browser, not merely before retaining a capture.
+            cdp.command(
+                "Fetch.enable",
+                json!({"patterns":[{"urlPattern":"*","requestStage":"Request"}]}),
+                Some(&session),
+            )
+            .await?;
+            cdp.command(
+                "Network.setBlockedURLs",
+                json!({"urls":["ws://*", "wss://*"]}),
+                Some(&session),
+            )
+            .await?;
+            if let Some(first) = action::excite(cdp, &session, target.goal.as_deref()).await? {
+                if let Some(discovery) = &mut capture.discovery {
+                    discovery.select(&first);
+                }
+                let previous = capture.completed.len();
+                let navigations = capture.document_requests;
+                // Both passes share this deadline and the outer probe timeout.
+                let deadline = tokio::time::Instant::now() + Duration::from_millis(750);
+                capture
+                    .observe(cdp, &session, &target.url, events, Some(deadline))
+                    .await?;
+                if first.revealed
+                    && !first.search_input
+                    && first.destination.is_none()
+                    && !capture.completed[previous..].iter().any(|(_, frame)| {
+                        frame.response_headers.contains_key("x-reify-form-controls")
+                            || crate::discovery::search_response(&frame.url)
+                    })
+                    && !capture
+                        .pending
+                        .values()
+                        .any(|(_, frame)| crate::discovery::search_response(&frame.url))
+                    && capture.document_requests == navigations
+                    && tokio::time::Instant::now() < deadline
+                    && let Some(second) = action::excite_after_reveal(
+                        cdp,
+                        &session,
+                        target.goal.as_deref(),
+                        &first.page,
+                    )
+                    .await?
+                {
+                    if let Some(discovery) = &mut capture.discovery {
+                        discovery.select(&second);
+                    }
+                    capture
+                        .observe(cdp, &session, &target.url, events, Some(deadline))
+                        .await?;
+                }
             }
         }
         let page = cdp.command("Runtime.evaluate", json!({"expression":"(()=>{const root=document.documentElement;let html='';if(root){const clone=root.cloneNode(true);clone.querySelectorAll('script,style,template,svg').forEach(n=>n.remove());clone.querySelectorAll('input').forEach(n=>n.removeAttribute('value'));html=clone.outerHTML.slice(0,524288);}return {url:location.href,title:document.title,links:Array.from(document.querySelectorAll('a[href]')).slice(0,512).map(a=>a.href),html};})()","returnByValue":true}), Some(&session)).await?;
@@ -481,8 +533,8 @@ struct Capture {
     completed: Vec<(u64, CapturedFrame)>,
     auth: AuthExtractor,
     next: u64,
-    discovery_scope: Option<Url>,
-    discovery_form: Option<action::FormConstraints>,
+    discovery: Option<crate::discovery::Discovery>,
+    document_requests: u64,
 }
 impl Capture {
     fn has_pending_requests(&self) -> bool {
@@ -538,17 +590,37 @@ impl Capture {
     ) -> Result<(), ReifyError> {
         let mut bodies = FuturesUnordered::new();
         let mut loaded = deadline.is_some();
+        let mut navigated = false;
         let mut last_activity = tokio::time::Instant::now();
         loop {
             let quiet = last_activity + NETWORK_QUIET_WINDOW;
+            // The short action window bounds XHR/debounce observation. A started
+            // document navigation needs a separate finite allowance so its
+            // canonical redirects and HTML can finish while Fetch stays guarded.
+            let effective_deadline = deadline.map(|deadline| {
+                if !loaded {
+                    deadline + Duration::from_secs(4)
+                } else if navigated {
+                    deadline.max(quiet).min(deadline + Duration::from_secs(4))
+                } else {
+                    deadline
+                }
+            });
             tokio::select! {
                 biased;
                 _ = async {
-                    match deadline {
+                    match effective_deadline {
                         Some(deadline) => tokio::time::sleep_until(deadline).await,
                         None => std::future::pending().await,
                     }
-                } => break,
+                } => {
+                    if !loaded {
+                        // Do not leave a paused navigation blocking the final
+                        // Runtime inspection after the finite allowance expires.
+                        cdp.command("Page.stopLoading", json!({}), Some(session)).await?;
+                    }
+                    break;
+                },
                 Some((sequence, frame, response)) = bodies.next(), if !bodies.is_empty() => {
                     let mut frame: CapturedFrame = frame;
                     if let Ok(response) = response { frame.response_body = crate::protocol::decode_response(&response, &frame.response_headers).ok(); }
@@ -560,9 +632,29 @@ impl Capture {
                 event = events.recv() => {
                     let mut event = event.ok_or_else(|| failure("CDP events", "socket closed or event queue overflowed"))?;
                     if event.session_id.as_deref() != Some(session) { continue; }
+                    if event.method == "Fetch.requestPaused" {
+                        let request = &event.params["request"];
+                        let allowed = request["url"].as_str().and_then(|url| Url::parse(url).ok())
+                            .filter(|url| self.discovery.as_ref().is_some_and(|discovery| discovery.allows(url, request["method"].as_str().unwrap_or(""), event.params["networkId"].as_str())));
+                        let mut params = json!({"requestId":event.params["requestId"]});
+                        let method = if let Some(url) = allowed {
+                            if url.scheme() == "http" && self.discovery.as_ref().is_some_and(|discovery| discovery.page.scheme() == "https") {
+                                // Never forward credentials through an HTTP
+                                // canonicalization hop, even on the same host.
+                                params["headers"] = json!([]);
+                            }
+                            "Fetch.continueRequest"
+                        } else {
+                            params["errorReason"] = json!("BlockedByClient");
+                            "Fetch.failRequest"
+                        };
+                        cdp.command(method, params, Some(session)).await?;
+                        last_activity = tokio::time::Instant::now();
+                        continue;
+                    }
                     // A form/link action can start another document. Its scripts
                     // must finish loading before this observation can settle.
-                    if event.method == "Network.requestWillBeSent" && event.params["type"] == "Document" { loaded = false; }
+                    if event.method == "Network.requestWillBeSent" && event.params["type"] == "Document" { loaded = false; navigated = true; self.document_requests = self.document_requests.saturating_add(1); }
                     if event.method == "Page.loadEventFired" { loaded = true; last_activity = tokio::time::Instant::now(); }
                     let was_pending=self.has_pending_requests();
                     if let Some((sequence, frame)) = self.event(&mut event, target)? {
@@ -587,7 +679,7 @@ impl Capture {
         if event.method.starts_with("Network.webSocket") {
             self.websockets.event(
                 event,
-                (self.discovery_scope.as_ref().unwrap_or(target), target),
+                (target, target),
                 &mut self.auth,
                 &mut self.completed,
                 &mut self.next,
@@ -642,6 +734,7 @@ impl Capture {
                     Some("Fetch") => ResourceType::Fetch,
                     _ => ResourceType::Other,
                 };
+                let redirected = p.get("redirectResponse").is_some();
                 let r = p
                     .get_mut("request")
                     .and_then(Value::as_object_mut)
@@ -652,11 +745,23 @@ impl Capture {
                         .ok_or_else(metadata::invalid)?,
                 )
                 .map_err(|_| metadata::invalid())?;
+                let method = match r.get_mut("method").map(Value::take) {
+                    Some(Value::String(method)) => method,
+                    _ => return Err(metadata::invalid()),
+                };
+                if let Some(discovery) = &mut self.discovery {
+                    // Invalidate provenance before scoping, including redirects
+                    // that leave the origin and subsequently return to it.
+                    discovery.request(&id, &url, &method, redirected);
+                    if !discovery.allows(&url, &method, Some(&id)) {
+                        return Ok(None);
+                    }
+                }
                 if !(filter::is_first_party(target, &url)
                     || self
-                        .discovery_scope
+                        .discovery
                         .as_ref()
-                        .is_some_and(|scope| filter::is_first_party(scope, &url)))
+                        .is_some_and(|discovery| discovery.page.origin() == url.origin()))
                     || filter::is_noise(&url, "")
                 {
                     return Ok(None);
@@ -684,10 +789,6 @@ impl Capture {
                             .ok()
                             .flatten()
                     };
-                let method = match r.get_mut("method").map(Value::take) {
-                    Some(Value::String(method)) => method,
-                    _ => return Err(metadata::invalid()),
-                };
                 self.auth.observe_headers(&request_headers, true);
                 if reify_core::domain::is_mutating_method(&method)
                     && had_body
@@ -731,13 +832,11 @@ impl Capture {
                 frame.status_code = status;
                 frame.response_headers = response_headers;
                 if (200..300).contains(&status)
-                    && self.discovery_form.as_ref().is_some_and(|form| {
-                        form.destination.origin() == frame.url.origin()
-                            && form.destination.path() == frame.url.path()
-                            && form.method.eq_ignore_ascii_case(&frame.method)
-                    })
-                    && let Some(form) = &self.discovery_form
-                    && form.method.eq_ignore_ascii_case("GET")
+                    && frame.method == "GET"
+                    && let Some(form) = self
+                        .discovery
+                        .as_ref()
+                        .and_then(|discovery| discovery.controls(&id, &frame.url))
                     && let Ok(controls) = serde_json::to_string(&form.controls)
                     && controls.len() <= 16 * 1024
                 {
@@ -780,8 +879,14 @@ impl Capture {
             }
             "Network.loadingFailed" => {
                 self.pending.remove(&id);
+                if let Some(discovery) = &mut self.discovery {
+                    discovery.finish(&id);
+                }
             }
             "Network.loadingFinished" => {
+                if let Some(discovery) = &mut self.discovery {
+                    discovery.finish(&id);
+                }
                 let Some((sequence, frame)) = self.pending.remove(&id) else {
                     return Ok(None);
                 };
@@ -968,7 +1073,7 @@ mod tests {
     }
 
     #[test]
-    fn capture_accepts_only_original_or_declared_search_hosts() {
+    fn discovery_does_not_widen_capture_to_a_declared_cross_origin_form() {
         let target = Url::parse("https://example.com").unwrap();
         let mut capture = Capture::default();
         let request = |url: &str| {
@@ -988,14 +1093,17 @@ mod tests {
             )
             .unwrap();
         assert!(capture.pending.is_empty());
-        capture.discovery_scope = Some(Url::parse("https://search.example.org").unwrap());
+        capture.discovery = Some(crate::discovery::Discovery::new(
+            target.clone(),
+            "papers".into(),
+        ));
         capture
             .event(
                 &mut request("https://search.example.org/api/search"),
                 &target,
             )
             .unwrap();
-        assert_eq!(capture.pending.len(), 1);
+        assert!(capture.pending.is_empty());
         capture
             .event(
                 &mut request("https://search.example.org.evil.com/api/search"),
@@ -1008,8 +1116,13 @@ mod tests {
     #[test]
     fn successful_get_form_html_is_completed_without_reading_its_body() {
         let target = Url::parse("https://example.com").unwrap();
-        let mut capture = Capture {
-            discovery_form: Some(action::FormConstraints {
+        let mut discovery = crate::discovery::Discovery::new(target.clone(), "books".into());
+        discovery.select(&action::ActionResult {
+            page: target.clone(),
+            revealed: false,
+            search_input: true,
+            destination: Some(Url::parse("https://example.com/search").unwrap()),
+            form: Some(action::FormConstraints {
                 destination: Url::parse("https://example.com/search").unwrap(),
                 method: "GET".into(),
                 controls: vec![action::FormControl {
@@ -1021,6 +1134,9 @@ mod tests {
                     values: None,
                 }],
             }),
+        });
+        let mut capture = Capture {
+            discovery: Some(discovery),
             ..Capture::default()
         };
         capture

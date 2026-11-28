@@ -147,6 +147,19 @@ pub fn score(
     let mutating_goal = tokens(goal.unwrap_or(""))
         .iter()
         .any(|word| MUTATING_ACTIONS.contains(&word.as_str()));
+    let search_goal = !mutating_goal
+        && tokens(goal.unwrap_or("")).iter().any(|word| {
+            matches!(
+                word.as_str(),
+                "search" | "searching" | "find" | "query" | "lookup"
+            )
+        });
+    let verified_search = search_goal
+        && !cluster.frames.is_empty()
+        && cluster
+            .frames
+            .iter()
+            .all(|frame| crate::compiler::is_verified_search(frame));
     let goal = keywords(goal.unwrap_or(""));
     let noise = [
         "config",
@@ -191,10 +204,14 @@ pub fn score(
                 .is_some_and(|b| b.is_array() || b.is_object())
     });
     Ok(EndpointScore {
-        score: overlap * 100 + topical_overlap * 50 + if rich { 30 } else { 0 }
+        score: overlap * 100
+            + topical_overlap * 50
+            + if rich { 30 } else { 0 }
+            + if verified_search { 200 } else { 0 }
             - if noise { 1000 } else { 0 }
             - mutation_penalty,
-        relevant: goal.is_empty()
+        relevant: verified_search
+            || goal.is_empty()
             || if topical.is_empty() {
                 overlap > 0
             } else {

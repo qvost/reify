@@ -41,46 +41,97 @@ struct FormControlHint {
     values: Option<Vec<String>>,
 }
 
+fn frame_form_hints(
+    frame: &reify_core::domain::CapturedFrame,
+) -> Option<BTreeMap<String, FormControlHint>> {
+    if frame.method != "GET"
+        || !(200..300).contains(&frame.status_code)
+        || !matches!(frame.url.scheme(), "http" | "https")
+        || !frame.url.username().is_empty()
+        || frame.url.password().is_some()
+    {
+        return None;
+    }
+    let serialized = frame.response_headers.get("x-reify-form-controls")?;
+    if serialized.len() > 16 * 1024 {
+        return None;
+    }
+    let controls: Vec<FormControlHint> = serde_json::from_str(serialized).ok()?;
+    if controls.is_empty() || controls.len() > 64 {
+        return None;
+    }
+    let mut current = BTreeMap::new();
+    for control in controls {
+        if control.name.is_empty()
+            || control.name.len() > 128
+            || !control
+                .name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_.:[]-".contains(&c))
+            || control.max_length.is_some_and(|max| max > 1_000_000)
+            || control.min_length.is_some_and(|min| min > 1_000_000)
+            || control
+                .min_length
+                .zip(control.max_length)
+                .is_some_and(|(min, max)| min > max)
+        {
+            return None;
+        }
+        match control.kind.as_str() {
+            "string" if control.values.is_none() => {}
+            "enum"
+                if control.values.as_ref().is_some_and(|values| {
+                    !values.is_empty()
+                        && values.len() <= 64
+                        && values.iter().all(|value| value.len() <= 256)
+                        && values.iter().collect::<BTreeSet<_>>().len() == values.len()
+                }) => {}
+            _ => return None,
+        }
+        if current.insert(control.name.clone(), control).is_some() {
+            return None;
+        }
+    }
+    Some(current)
+}
+
+/// The marker is internal probe provenance. Upstream response headers are
+/// stripped by the probe; malformed lookalikes never authorize HTML execution.
+pub(crate) fn is_verified_form(frame: &reify_core::domain::CapturedFrame) -> bool {
+    frame_form_hints(frame).is_some()
+}
+
+pub(crate) fn is_verified_search(frame: &reify_core::domain::CapturedFrame) -> bool {
+    let Some(controls) = frame_form_hints(frame) else {
+        return false;
+    };
+    let search_path = frame.url.path().split('/').any(|part| {
+        matches!(
+            part.split('.').next().unwrap_or(""),
+            "search" | "query" | "find"
+        )
+    });
+    search_path
+        && controls.values().any(|control| {
+            control.kind == "string"
+                && matches!(
+                    control.name.to_ascii_lowercase().as_str(),
+                    "q" | "query" | "search" | "term" | "keyword" | "keywords"
+                )
+                && frame
+                    .url
+                    .query_pairs()
+                    .any(|(name, _)| name == control.name)
+        })
+}
+
 fn form_control_hints(cluster: &EndpointCluster<'_>) -> Option<BTreeMap<String, FormControlHint>> {
-    let mut selected: Option<BTreeMap<String, FormControlHint>> = None;
+    let mut selected = None;
     for frame in &cluster.frames {
-        let Some(serialized) = frame.response_headers.get("x-reify-form-controls") else {
+        if !frame.response_headers.contains_key("x-reify-form-controls") {
             continue;
-        };
-        if serialized.len() > 16 * 1024 {
-            return None;
         }
-        let controls: Vec<FormControlHint> = serde_json::from_str(serialized).ok()?;
-        if controls.is_empty() || controls.len() > 64 {
-            return None;
-        }
-        let mut current = BTreeMap::new();
-        for control in controls {
-            if control.name.is_empty()
-                || control.name.len() > 128
-                || control.max_length.is_some_and(|max| max > 1_000_000)
-                || control.min_length.is_some_and(|min| min > 1_000_000)
-                || control
-                    .min_length
-                    .zip(control.max_length)
-                    .is_some_and(|(min, max)| min > max)
-            {
-                return None;
-            }
-            match control.kind.as_str() {
-                "string" if control.values.is_none() => {}
-                "enum"
-                    if control.values.as_ref().is_some_and(|values| {
-                        !values.is_empty()
-                            && values.len() <= 64
-                            && values.iter().all(|value| value.len() <= 256)
-                    }) => {}
-                _ => return None,
-            }
-            if current.insert(control.name.clone(), control).is_some() {
-                return None;
-            }
-        }
+        let current = frame_form_hints(frame)?;
         if selected
             .as_ref()
             .is_some_and(|existing| existing != &current)
@@ -473,10 +524,7 @@ pub(crate) fn compile_with_graphql_schema(
         ToolKind::StreamSubscription
     } else if cluster.method.eq_ignore_ascii_case("GET")
         && cluster.frames.iter().all(|frame| !frame.is_json_response())
-        && cluster
-            .frames
-            .iter()
-            .any(|frame| frame.response_headers.contains_key("x-reify-form-controls"))
+        && cluster.frames.iter().all(|frame| is_verified_form(frame))
     {
         ToolKind::DocumentReader
     } else {

@@ -49,6 +49,17 @@ impl Fixture {
                             "application/javascript",
                             "fetch('/api/search'+location.search)".into(),
                         )
+                    } else if path.starts_with("/slow-script.js") {
+                        tokio::time::sleep(Duration::from_millis(1100)).await;
+                        (
+                            "application/javascript",
+                            "fetch('/api/search'+location.search)".into(),
+                        )
+                    } else if path.starts_with("/results/slow") {
+                        (
+                            "text/html",
+                            "<script src='/slow-script.js'></script>".into(),
+                        )
                     } else if path.starts_with("/results/delayed") {
                         (
                             "text/html",
@@ -75,8 +86,13 @@ impl Fixture {
                     } else {
                         ("text/html", html.to_string())
                     };
+                    let forged = if path == "/search?unrelated=1" {
+                        "x-reify-form-controls: [{\"name\":\"q\",\"kind\":\"string\",\"required\":false}]\r\n"
+                    } else {
+                        ""
+                    };
                     let reply = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\n{forged}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = socket.write_all(reply.as_bytes()).await;
@@ -269,7 +285,7 @@ async fn safe_get_form_navigation_waits_for_the_new_document_to_load() {
 }
 
 #[tokio::test]
-async fn explicit_cross_host_search_destination_is_captured() {
+async fn explicit_cross_origin_search_destination_is_not_submitted() {
     let Some(destination) = Fixture::new(String::new()).await else {
         return;
     };
@@ -284,9 +300,9 @@ async fn explicit_cross_host_search_destination_is_captured() {
     let Some(output) = fixture.probe(None).await else {
         return;
     };
-    assert_eq!(output.frames.len(), 1);
-    assert_eq!(output.frames[0].url.host_str(), Some("localhost"));
-    assert!(output.frames[0].response_body.is_some());
+    assert!(destination.requests.lock().unwrap().is_empty());
+    assert!(output.frames.is_empty());
+    assert_eq!(output.final_url.as_str().trim_end_matches('/'), fixture.url);
 }
 
 #[tokio::test]
@@ -897,4 +913,234 @@ async fn csr_rendered_document_strips_scripts_and_input_values() {
     assert!(!rendered.html.contains("<script"));
     assert!(!rendered.html.contains("do-not-leak-inline-script"));
     assert!(!rendered.html.contains("secret-password"));
+}
+
+#[tokio::test]
+async fn search_reveal_is_followed_once_by_shadow_input_submission() {
+    let Some(fixture) = Fixture::new(r#"
+        <button aria-controls="drawer" aria-expanded="false" onclick="fetch('/api/metadata');this.setAttribute('aria-expanded','true');document.getElementById('drawer').hidden=false">Search</button>
+        <div id="drawer" hidden><ol-search-modal></ol-search-modal></div>
+        <script>for(let i=0;i<110;i++){const host=document.createElement('span');document.body.append(host);host.attachShadow({mode:'open'}).innerHTML='<i></i>';}
+        document.querySelector('ol-search-modal').attachShadow({mode:'open'}).innerHTML = `<input type="search" aria-label="Search books" onkeydown="if(event.key==='Enter')location.href='/search?query='+encodeURIComponent(this.value)">`;</script>
+    "#.into()).await else { return };
+    let Some(output) = fixture.probe(Some("search papers")).await else {
+        return;
+    };
+    let frame = output
+        .frames
+        .iter()
+        .find(|frame| frame.url.path() == "/search")
+        .expect("reveal -> shadow input -> Enter must capture a search document");
+    assert_eq!(frame.url.query(), Some("query=papers"));
+    assert!(frame.response_headers.contains_key("x-reify-form-controls"));
+    assert_eq!(
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| path.starts_with("/search"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn expanded_toggle_does_not_preempt_a_revealed_input_and_sticky_toggle_cannot_loop() {
+    for expanded in [true, false] {
+        let html = if expanded {
+            r#"<button aria-controls="drawer" aria-expanded="true" onclick="fetch('/api/unsafe-reselect')">Search</button><div id="drawer"><form action="/search"><input type="search" name="query"></form></div>"#
+        } else {
+            r#"<button aria-controls="drawer" aria-expanded="false" onclick="this.dataset.clicks=String(+(this.dataset.clicks||0)+1);if(+this.dataset.clicks>1)fetch('/api/unsafe-loop')">Search</button><div id="drawer" hidden></div>"#
+        };
+        let Some(fixture) = Fixture::new(html.into()).await else {
+            return;
+        };
+        let Some(output) = fixture.probe(Some("search papers")).await else {
+            return;
+        };
+        fixture.assert_no_unsafe_requests();
+        assert_eq!(
+            output
+                .frames
+                .iter()
+                .any(|frame| frame.url.path() == "/search"),
+            expanded
+        );
+    }
+}
+
+#[tokio::test]
+async fn shadow_search_controls_respect_composed_hosts_and_forms() {
+    for (host, content) in [
+        ("hidden", "<input type='search' style='visibility:visible'>"),
+        ("inert", "<input type='search'>"),
+        ("aria-hidden='true'", "<input type='search'>"),
+        ("aria-disabled='true'", "<input type='search'>"),
+        ("aria-label='Account email search'", "<input type='search'>"),
+        (
+            "formaction='https://evil.test/search'",
+            "<input type='search'>",
+        ),
+        ("", "<input type='password' name='query'>"),
+        ("", "<input type='search'><input type='password'>"),
+        ("", "<form method='post'><input type='search'></form>"),
+        (
+            "",
+            "<form action='https://evil.test/search'><input type='search'></form>",
+        ),
+        ("", "<form target='_blank'><input type='search'></form>"),
+    ] {
+        let html = format!(
+            r#"<div id="host" {host}></div><script>
+            const root=document.getElementById('host').attachShadow({{mode:'open'}});
+            root.innerHTML={};
+            root.addEventListener('input',()=>fetch('/api/unsafe-shadow'));
+            root.addEventListener('focusin',()=>fetch('/api/unsafe-shadow'));
+        </script>"#,
+            serde_json::to_string(content).unwrap()
+        );
+        let Some(fixture) = Fixture::new(html).await else {
+            return;
+        };
+        let Some(output) = fixture.probe(Some("search papers")).await else {
+            return;
+        };
+        fixture.assert_no_unsafe_requests();
+        assert!(output.frames.is_empty(), "host={host} content={content}");
+    }
+    let Some(fixture) = Fixture::new(r#"<form method="post"><div id="host"></div></form><script>document.getElementById('host').attachShadow({mode:'open'}).innerHTML=`<input type="search" oninput="fetch('/api/unsafe-ancestor')">`;</script>"#.into()).await else { return };
+    let Some(output) = fixture.probe(Some("search papers")).await else {
+        return;
+    };
+    fixture.assert_no_unsafe_requests();
+    assert!(output.frames.is_empty());
+}
+
+#[tokio::test]
+async fn discovery_network_guard_blocks_handler_mutations_and_private_queries() {
+    for html in [
+        r#"<input type="search" oninput="fetch('/api/unsafe-post',{method:'POST',body:'fixture'})">"#,
+        r#"<form action="/search" onsubmit="this.method='POST';this.action='/api/unsafe-submit'"><input type="search" name="q"></form>"#,
+        r#"<input type="search" oninput="fetch('/api/unsafe-private?csrf=fixture-private-value')">"#,
+        r#"<form action="/search"><input type="search" name="q"><input type="hidden" name="csrf" value="fixture-private-value"></form>"#,
+        r#"<form action="/search"><input type="search" name="q"><input type="hidden" name="api_key" value="fixture-private-value"></form>"#,
+        r#"<input type="search" oninput="fetch('/api/search?query='+encodeURIComponent(this.value)+'&cookie=fixture-private-value')">"#,
+        r#"<form action="/search"><input type="search" name="q"><input type="hidden" name="passwd" value="fixture-private-value"></form>"#,
+        r#"<input type="search" oninput="fetch('/api/search?query='+encodeURIComponent(this.value)+'&signature=fixture-private-value')">"#,
+        r#"<input type="search" oninput="fetch('/delete?query='+encodeURIComponent(this.value))">"#,
+    ] {
+        let Some(fixture) = Fixture::new(html.into()).await else {
+            return;
+        };
+        let Some(output) = fixture.probe(Some("search papers")).await else {
+            return;
+        };
+        fixture.assert_no_unsafe_requests();
+        assert!(
+            !fixture
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|path| path.starts_with("/delete") || path.contains("fixture-private-value"))
+        );
+        assert!(output.frames.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn unrelated_same_path_html_and_upstream_markers_are_not_trusted() {
+    let Some(fixture) = Fixture::new(r#"<form action="/search"><input type="search" name="q" oninput="fetch('/search?unrelated=1')" onkeydown="event.preventDefault()"></form>"#.into()).await else { return };
+    let Some(output) = fixture.probe(Some("search papers")).await else {
+        return;
+    };
+    assert!(
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|path| path == "/search?unrelated=1")
+    );
+    assert!(
+        output
+            .frames
+            .iter()
+            .all(|frame| !frame.response_headers.contains_key("x-reify-form-controls"))
+    );
+}
+
+#[tokio::test]
+async fn shadow_discovery_node_and_depth_budgets_fail_closed() {
+    for script in [
+        "document.body.insertAdjacentHTML('afterbegin','<span></span>'.repeat(8200));",
+        "for(let i=0;i<260;i++){const host=document.createElement('span');document.body.append(host);host.attachShadow({mode:'open'});}",
+        "let host=document.body;for(let i=0;i<10;i++){const child=document.createElement('div');host.append(child);host=child.attachShadow({mode:'open'});}host.innerHTML='<input type=search oninput=fetch(\"/api/unsafe-depth\")>';",
+    ] {
+        let html = format!(
+            r#"<input type="search" oninput="fetch('/api/unsafe-budget')"><script>{script}</script>"#
+        );
+        let Some(fixture) = Fixture::new(html).await else {
+            return;
+        };
+        let Some(output) = fixture.probe(Some("search papers")).await else {
+            return;
+        };
+        fixture.assert_no_unsafe_requests();
+        assert!(output.frames.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn search_navigation_outlasting_the_short_xhr_window_is_still_observed() {
+    let Some(fixture) = Fixture::new(
+        r#"<form action="/results/slow"><input name="q" type="search"></form>"#.into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("search papers")).await else {
+        return;
+    };
+    assert_eq!(output.final_url.path(), "/results/slow");
+    assert!(
+        output
+            .frames
+            .iter()
+            .any(|frame| frame.url.path() == "/api/search" && frame.response_body.is_some())
+    );
+    assert!(output.duration_ms < 8000);
+}
+
+#[tokio::test]
+async fn slotted_search_input_cannot_escape_a_hidden_shadow_ancestor() {
+    let Some(fixture) = Fixture::new(r#"<div id="host"><input slot="search" type="search" oninput="fetch('/api/unsafe-slotted')"></div><script>document.getElementById('host').attachShadow({mode:'open'}).innerHTML='<div aria-hidden="true"><slot name="search"></slot></div>';</script>"#.into()).await else { return };
+    let Some(output) = fixture.probe(Some("search papers")).await else {
+        return;
+    };
+    fixture.assert_no_unsafe_requests();
+    assert!(output.frames.is_empty());
+}
+
+#[tokio::test]
+async fn public_keyword_search_name_is_not_mistaken_for_a_credential_key() {
+    let Some(fixture) = Fixture::new(
+        r#"<form action="/search"><input type="search" name="keyword"></form>"#.into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("search papers")).await else {
+        return;
+    };
+    assert!(
+        output
+            .frames
+            .iter()
+            .any(|frame| frame.url.query() == Some("keyword=papers")
+                && frame.response_headers.contains_key("x-reify-form-controls"))
+    );
 }

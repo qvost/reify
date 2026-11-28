@@ -87,6 +87,21 @@ impl SynthEngine {
             .iter()
             .chain(discovered.iter())
             .filter(|f| {
+                // A REST input named `query` also matches the broad GraphQL
+                // transport heuristic. It must never authorize unmarked HTML.
+                // Supported observed mutation bodies retain their existing path.
+                let supported_mutation = reify_core::domain::is_mutating_method(&f.method)
+                    && f.request_body.is_some()
+                    && reify_core::domain::BodyEncoding::from_headers(&f.request_headers).is_some();
+                let html = f.response_headers.iter().any(|(name, value)| {
+                    let mime = value.split(';').next().unwrap_or("").trim();
+                    name.eq_ignore_ascii_case("content-type")
+                        && (mime.eq_ignore_ascii_case("text/html")
+                            || mime.eq_ignore_ascii_case("application/xhtml+xml"))
+                });
+                if html && !compiler::is_verified_form(f) && !supported_mutation {
+                    return false;
+                }
                 if f.is_ssr_projection()
                     || crate::openapi::is_document(f)
                     || f.response_body
@@ -106,15 +121,11 @@ impl SynthEngine {
                     && (f.is_websocket()
                         || f.is_json_response()
                         || f.is_graphql()
-                        || (f.method.eq_ignore_ascii_case("GET")
-                            && f.response_headers.contains_key("x-reify-form-controls"))
+                        || compiler::is_verified_form(f)
                         || f.response_headers
                             .get("x-reify-stream")
                             .is_some_and(|kind| kind == "sse")
-                        || (reify_core::domain::is_mutating_method(&f.method)
-                            && f.request_body.is_some()
-                            && reify_core::domain::BodyEncoding::from_headers(&f.request_headers)
-                                .is_some()))
+                        || supported_mutation)
             })
             .collect();
         let mut clusters = cluster::cluster_refs(scoped);

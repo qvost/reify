@@ -13,6 +13,9 @@ pub struct ActionResult {
     pub destination: Option<Url>,
     /// Constraints from the exact safe GET form, when one was inspected.
     pub form: Option<FormConstraints>,
+    pub(crate) page: Url,
+    pub(crate) revealed: bool,
+    pub(crate) search_input: bool,
 }
 
 /// Non-value constraints read from a visible, safe GET form.
@@ -94,7 +97,7 @@ pub fn is_interactive(goal: Option<&str>) -> bool {
     })
 }
 
-fn probe_term(goal: Option<&str>) -> String {
+pub(crate) fn probe_term(goal: Option<&str>) -> String {
     let term = words(goal.unwrap_or_default())
         .filter(|word| {
             ![
@@ -135,10 +138,31 @@ pub async fn excite(
     session: &str,
     goal: Option<&str>,
 ) -> Result<Option<ActionResult>, ReifyError> {
+    excite_bounded(cdp, session, goal, None).await
+}
+
+/// The second pass may fill a newly revealed input, but never click another
+/// reveal toggle, tab, or pagination control. A navigation invalidates the pass.
+pub(crate) async fn excite_after_reveal(
+    cdp: &CdpClient,
+    session: &str,
+    goal: Option<&str>,
+    page: &Url,
+) -> Result<Option<ActionResult>, ReifyError> {
+    excite_bounded(cdp, session, goal, Some(page)).await
+}
+
+async fn excite_bounded(
+    cdp: &CdpClient,
+    session: &str,
+    goal: Option<&str>,
+    expected_page: Option<&Url>,
+) -> Result<Option<ActionResult>, ReifyError> {
     let expression = format!(
         "({})({})",
         include_str!("action.js"),
-        json!({"term": probe_term(goal), "goal": goal.map(|goal| goal.chars().take(256).collect::<String>())})
+        json!({"term": probe_term(goal), "goal": goal.map(|goal| goal.chars().take(256).collect::<String>()),
+            "inputOnly": expected_page.is_some(), "expectedPage": expected_page.map(Url::as_str)})
     );
     let response = cdp
         .command(
@@ -158,6 +182,9 @@ pub async fn excite(
         tracing::debug!("discovery excitation skipped: no safe discovery control");
         return Ok(None);
     }
+    let Some(page) = value["page"].as_str().and_then(|s| Url::parse(s).ok()) else {
+        return Ok(None);
+    };
     let destination = value["destination"]
         .as_str()
         .and_then(|s| Url::parse(s).ok())
@@ -217,7 +244,13 @@ pub async fn excite(
                 controls,
             })
         });
-    Ok(Some(ActionResult { destination, form }))
+    Ok(Some(ActionResult {
+        destination,
+        form,
+        page,
+        revealed: value["reveal"].as_bool() == Some(true),
+        search_input: value["searchInput"].as_bool() == Some(true),
+    }))
 }
 
 #[cfg(test)]
