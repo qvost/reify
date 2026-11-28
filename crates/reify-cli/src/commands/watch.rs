@@ -587,7 +587,7 @@ async fn notify_webhook(
         .json(&payload)
         .send()
         .await
-        .map_err(|error| ReifyError::ExecutionError(format!("webhook request failed: {error}")))?;
+        .map_err(|_| ReifyError::ExecutionError("webhook request failed".into()))?;
     if !response.status().is_success() {
         return Err(ReifyError::ExecutionError(format!(
             "webhook returned HTTP {}",
@@ -630,6 +630,36 @@ mod tests {
     use serde_json::json;
     use std::collections::HashMap;
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn failed_webhook_requests_do_not_disclose_the_webhook_url() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let webhook = Url::parse(&format!(
+            "http://{}/alert?token=audit-webhook-secret",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let peer = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            drop(stream);
+        });
+        let error = notify_webhook(
+            &http_client().unwrap(),
+            &webhook,
+            &Url::parse("https://example.test/").unwrap(),
+            "before",
+            "after",
+            &[],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        peer.await.unwrap();
+
+        assert!(error.contains("webhook request failed"));
+        assert!(!error.contains("audit-webhook-secret"), "{error}");
+        assert!(!error.contains(webhook.as_str()), "{error}");
+    }
 
     #[tokio::test]
     async fn community_generations_recheck_expiry_and_fresh_bypasses_the_catalog() {
