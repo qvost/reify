@@ -401,6 +401,98 @@ async fn safe_search_button_is_clicked_once() {
 }
 
 #[tokio::test]
+async fn custom_search_openers_are_activated_once() {
+    for (html, expected_path) in [
+        (
+            r#"<div role="button" onclick="fetch('/api/search')">Search</div>"#,
+            "/api/search",
+        ),
+        (
+            r#"<a role="button" href="/search?query=books" onclick="event.preventDefault();fetch('/api/search')">Search books</a>"#,
+            "/api/search",
+        ),
+        (
+            r#"<search-trigger role="button" onclick="fetch('/api/custom-search')">Search</search-trigger>"#,
+            "/api/custom-search",
+        ),
+        (
+            r#"<form action="/search"><div role="button" onclick="fetch('/api/search')">Search</div></form>"#,
+            "/api/search",
+        ),
+    ] {
+        let Some(fixture) = Fixture::new(html.into()).await else {
+            return;
+        };
+        let Some(output) = fixture.probe(None).await else {
+            return;
+        };
+        assert!(
+            output
+                .frames
+                .iter()
+                .any(|frame| frame.url.path() == expected_path),
+            "safe search opener did not run: {html}; final_url={}; requests={:?}",
+            output.final_url,
+            fixture.requests.lock().unwrap()
+        );
+        assert_eq!(
+            fixture
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|path| path.starts_with(expected_path))
+                .count(),
+            1,
+            "safe search opener should run once: {html}"
+        );
+        fixture.assert_no_unsafe_requests();
+    }
+}
+
+#[tokio::test]
+async fn custom_search_openers_keep_existing_safety_guards() {
+    for html in [
+        r#"<div role="button" onclick="fetch('/api/unsafe-post',{method:'POST',body:'fixture'})">Search</div>"#,
+        r#"<div role="button" onclick="fetch('/api/delete')">Search and Delete</div>"#,
+        r#"<div role="button" aria-expanded="true" onclick="fetch('/api/unsafe-expanded')">Search</div>"#,
+        r#"<div role="button" onclick="fetch('/api/logout')">Search and Logout</div>"#,
+        r#"<x-search hidden></x-search><script>const root=document.querySelector('x-search').attachShadow({mode:'open'});const button=document.createElement('div');button.setAttribute('role','button');button.onclick=()=>fetch('/api/unsafe-hidden');button.textContent='Search';root.append(button);</script>"#,
+        r#"<a role="button" href="https://evil.test/search">Search</a>"#,
+        r#"<form method="post" action="/unsafe-submit"><div role="button" onclick="fetch('/api/unsafe-form')">Search</div></form>"#,
+        r#"<form action="/search"><div role="button" formaction="/api/unsafe-override" onclick="fetch('/api/unsafe-formaction')">Search</div></form>"#,
+        r#"<div role="button" type="submit" onclick="fetch('/api/unsafe-submit-type')">Search</div>"#,
+    ] {
+        let Some(fixture) = Fixture::new(html.into()).await else {
+            return;
+        };
+        let Some(output) = fixture.probe(None).await else {
+            return;
+        };
+        fixture.assert_no_unsafe_requests();
+        assert_eq!(
+            output.final_url.as_str().trim_end_matches('/'),
+            fixture.url,
+            "unsafe opener navigated away: {html}"
+        );
+        assert!(
+            fixture
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|path| path == "/"),
+            "unsafe custom search opener caused a request: {html}; requests={:?}",
+            fixture.requests.lock().unwrap()
+        );
+        assert!(
+            output.frames.is_empty(),
+            "unsafe custom search opener produced frames: {html}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn safe_search_form_enum_excludes_disabled_optgroups() {
     let Some(fixture) = Fixture::new(
         r#"<form action="/api/search"><input type="search" name="q">
