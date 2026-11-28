@@ -23,7 +23,14 @@ use std::{sync::Arc, time::Duration};
 
 /// Return the always-available bootstrap tool, with a strict input schema.
 pub fn meta_tool() -> ToolDefinition {
-    ToolDefinition {name:"reify".into(),description:"Compile a website into task-scoped API tools. Profiles skip discovery; fresh forces capture. Workflow schema: reify://schemas/workflow-recipe.".into(),input_schema:json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false},"workflow":{"type":"object","description":"Optional recipe."}},"required":["url"],"additionalProperties":false}),output_schema:None,metadata:None}
+    ToolDefinition {
+        name: "reify".into(),
+        description: "Compile URL into task API tools. Schema: reify://schemas/workflow-recipe."
+            .into(),
+        input_schema: json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false},"workflow":{"type":"object","description":"Optional recipe."}},"required":["url"],"additionalProperties":false}),
+        output_schema: None,
+        metadata: None,
+    }
 }
 fn server_info() -> Value {
     json!({"name":"reify","version":env!("CARGO_PKG_VERSION")})

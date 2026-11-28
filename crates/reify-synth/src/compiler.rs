@@ -382,7 +382,7 @@ pub(crate) fn compile_with_graphql_schema(
         description: {
             let mut description = prune::description(cluster);
             if execution_mode.is_mutating(&cluster.method) {
-                description.push_str(" Causes upstream side effects; invoke only for an explicitly requested action.");
+                description.push_str(" Mutates upstream state.");
             }
             if cluster.frames.iter().any(|frame| {
                 frame

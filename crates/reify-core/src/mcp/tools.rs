@@ -140,10 +140,23 @@ impl ToolDefinition {
         )
     }
 
+    fn wire_input_schema(&self) -> std::borrow::Cow<'_, Value> {
+        if let Some(object) = self.input_schema.as_object()
+            && object.get("$schema").and_then(Value::as_str)
+                == Some("https://json-schema.org/draft/2020-12/schema")
+        {
+            let mut stripped = object.clone();
+            stripped.remove("$schema");
+            return std::borrow::Cow::Owned(Value::Object(stripped));
+        }
+        std::borrow::Cow::Borrowed(&self.input_schema)
+    }
+
     /// Serialize validated wire JSON directly from borrowed fields. Caches can
     /// retain this compact immutable representation without copying a Value tree.
     pub fn to_mcp_json(&self) -> Result<Box<serde_json::value::RawValue>, McpError> {
         self.validate()?;
+        let wire_schema = self.wire_input_schema();
         #[derive(Serialize)]
         struct Meta<'a> {
             #[serde(rename = "reify/provenance")]
@@ -168,7 +181,7 @@ impl ToolDefinition {
             annotations: self.annotations(),
             name: &self.name,
             description: &self.description,
-            schema: &self.input_schema,
+            schema: wire_schema.as_ref(),
             output_schema: self.output_schema.as_ref(),
             meta: self.metadata.as_ref().map(|provenance| Meta {
                 provenance,
@@ -179,7 +192,7 @@ impl ToolDefinition {
     /// Publish a tool definition with Reify provenance in namespaced MCP metadata.
     pub fn to_mcp_value(&self) -> Result<Value, McpError> {
         self.validate()?;
-        let mut value = serde_json::json!({"name":self.name, "description":self.description, "inputSchema":self.input_schema});
+        let mut value = serde_json::json!({"name":self.name, "description":self.description, "inputSchema":self.wire_input_schema().into_owned()});
         if let Some(schema) = &self.output_schema {
             value["outputSchema"] = schema.clone();
         }

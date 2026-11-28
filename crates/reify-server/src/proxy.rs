@@ -58,9 +58,11 @@ impl Fetched {
 }
 
 const MAX_RESPONSE: usize = 4 * 1024 * 1024;
-const MAX_TOOL_CONTEXT_JSON: usize = 64 * 1024;
+const MAX_TOOL_CONTEXT_JSON: usize = 16 * 1024;
 const MAX_TOOL_CONTEXT_ARRAY_ITEMS: usize = 20;
-const MAX_TOOL_CONTEXT_STRING_CHARS: usize = 160;
+const MAX_TOOL_CONTEXT_NESTED_ARRAY_ITEMS: usize = 4;
+const MAX_TOOL_CONTEXT_STRING_CHARS: usize = 96;
+const MAX_TOOL_CONTEXT_STRING_KEEP: usize = 80;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestPolicy {
     Ordinary,
@@ -1070,9 +1072,11 @@ pub(crate) fn compact_tool_result(result: &mut ToolCallResult) {
     }
 }
 
-fn compacted_context_text(value: &Value) -> Option<String> {
+/// Compact oversized JSON values containing repetitive arrays for bounded LLM context.
+/// Returns `Ok(Some((compacted, notice)))` when compaction applied within `MAX_TOOL_CONTEXT_JSON`.
+pub fn compact_context_value(value: &Value) -> Result<Option<(Value, String)>, serde_json::Error> {
     if serializes_within(value, MAX_TOOL_CONTEXT_JSON) {
-        return None;
+        return Ok(None);
     }
     for limit in [MAX_TOOL_CONTEXT_ARRAY_ITEMS, 10, 5, 1, 0] {
         let mut compacted = value.clone();
@@ -1082,29 +1086,34 @@ fn compacted_context_text(value: &Value) -> Option<String> {
         truncate_repetitive_arrays(
             &mut compacted,
             limit,
+            false,
             &mut omitted,
             &mut arrays,
             &mut truncated_strings,
         );
         if omitted == 0 {
-            return None;
+            return Ok(None);
         }
-        let Ok(payload) = serde_json::to_string(&compacted) else {
-            return None;
-        };
+        let payload = serde_json::to_string(&compacted)?;
         let string_notice = if truncated_strings == 0 {
             String::new()
         } else {
             format!(" Shortened {truncated_strings} long string values.")
         };
         let notice = format!(
-            "Reify compacted {arrays} repetitive arrays for context and omitted {omitted} items.{string_notice} This is a partial result; narrow the query or paginate for more.\n"
+            "Reify compacted {arrays} repetitive arrays for context and omitted {omitted} items.{string_notice} This is a partial result; narrow the query or paginate for more."
         );
-        if notice.len().saturating_add(payload.len()) <= MAX_TOOL_CONTEXT_JSON {
-            return Some(format!("{notice}{payload}"));
+        if notice.len().saturating_add(1).saturating_add(payload.len()) <= MAX_TOOL_CONTEXT_JSON {
+            return Ok(Some((compacted, notice)));
         }
     }
-    None
+    Ok(None)
+}
+
+fn compacted_context_text(value: &Value) -> Option<String> {
+    let (compacted, notice) = compact_context_value(value).ok()??;
+    let payload = serde_json::to_string(&compacted).ok()?;
+    Some(format!("{notice}\n{payload}"))
 }
 
 struct SizeLimit {
@@ -1143,27 +1152,48 @@ fn repetitive_array(items: &[Value]) -> bool {
 fn truncate_repetitive_arrays(
     value: &mut Value,
     limit: usize,
+    nested: bool,
     omitted: &mut usize,
     arrays: &mut usize,
     truncated_strings: &mut usize,
 ) {
     match value {
         Value::Array(items) => {
-            if items.len() > limit && repetitive_array(items) {
-                *omitted = omitted.saturating_add(items.len() - limit);
+            let effective_limit = if nested {
+                limit.min(MAX_TOOL_CONTEXT_NESTED_ARRAY_ITEMS)
+            } else {
+                limit
+            };
+            let compacted_here = items.len() > effective_limit && repetitive_array(items);
+            if compacted_here {
+                *omitted = omitted.saturating_add(items.len() - effective_limit);
                 *arrays = arrays.saturating_add(1);
-                items.truncate(limit);
+                items.truncate(effective_limit);
                 for item in items.iter_mut() {
                     truncate_long_strings(item, truncated_strings);
                 }
             }
             for item in items {
-                truncate_repetitive_arrays(item, limit, omitted, arrays, truncated_strings);
+                truncate_repetitive_arrays(
+                    item,
+                    limit,
+                    nested || compacted_here,
+                    omitted,
+                    arrays,
+                    truncated_strings,
+                );
             }
         }
         Value::Object(fields) => {
             for field in fields.values_mut() {
-                truncate_repetitive_arrays(field, limit, omitted, arrays, truncated_strings);
+                truncate_repetitive_arrays(
+                    field,
+                    limit,
+                    nested,
+                    omitted,
+                    arrays,
+                    truncated_strings,
+                );
             }
         }
         _ => {}
@@ -1173,7 +1203,7 @@ fn truncate_repetitive_arrays(
 fn truncate_long_strings(value: &mut Value, truncated: &mut usize) {
     match value {
         Value::String(text) if text.chars().count() > MAX_TOOL_CONTEXT_STRING_CHARS => {
-            let prefix: String = text.chars().take(128).collect();
+            let prefix: String = text.chars().take(MAX_TOOL_CONTEXT_STRING_KEEP).collect();
             *text = format!("{prefix}… [truncated]");
             *truncated = truncated.saturating_add(1);
         }
@@ -1241,6 +1271,31 @@ mod tests {
         assert!(text.contains("omitted 380 items"));
         assert!(text.contains("partial result"));
         assert!(!text.contains(&"x".repeat(256)));
+    }
+
+    #[test]
+    fn nested_repetitive_arrays_inside_compacted_items_are_tightly_bounded() {
+        let items: Vec<_> = (0..40)
+            .map(|index| {
+                json!({
+                    "id": index,
+                    "body": "y".repeat(200),
+                    "tags": (0..24).map(|tag| format!("tag-{tag}")).collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let (compacted, notice) = compact_context_value(&json!({ "reviews": items }))
+            .unwrap()
+            .expect("reviews payload should compact");
+        assert!(notice.contains("21 repetitive arrays"));
+        assert_eq!(compacted["reviews"].as_array().unwrap().len(), 20);
+        assert_eq!(compacted["reviews"][0]["tags"].as_array().unwrap().len(), 4);
+        assert!(
+            compacted["reviews"][0]["body"]
+                .as_str()
+                .unwrap()
+                .ends_with("… [truncated]")
+        );
     }
 
     #[test]

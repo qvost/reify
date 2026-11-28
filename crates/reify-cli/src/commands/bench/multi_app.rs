@@ -684,100 +684,6 @@ async fn call_tool(
     })
 }
 
-fn compact_context_value(value: &Value) -> Result<(Value, Option<String>), CliError> {
-    const MAX_JSON: usize = 64 * 1024;
-    if serde_json::to_vec(value)?.len() <= MAX_JSON {
-        return Ok((value.clone(), None));
-    }
-    for limit in [20, 10, 5, 1, 0] {
-        let mut compacted = value.clone();
-        let mut omitted = 0usize;
-        let mut arrays = 0usize;
-        let mut truncated_strings = 0usize;
-        compact_arrays(
-            &mut compacted,
-            limit,
-            &mut omitted,
-            &mut arrays,
-            &mut truncated_strings,
-        );
-        if omitted == 0 {
-            return Ok((value.clone(), None));
-        }
-        let payload = serde_json::to_string(&compacted)?;
-        let string_notice = if truncated_strings == 0 {
-            String::new()
-        } else {
-            format!(" Shortened {truncated_strings} long string values.")
-        };
-        let notice = format!(
-            "Reify compacted {arrays} repetitive arrays for context and omitted {omitted} items.{string_notice} This is a partial result; narrow the query or paginate for more."
-        );
-        if notice.len().saturating_add(1).saturating_add(payload.len()) <= MAX_JSON {
-            return Ok((compacted, Some(notice)));
-        }
-    }
-    Ok((value.clone(), None))
-}
-fn compact_arrays(
-    value: &mut Value,
-    limit: usize,
-    omitted: &mut usize,
-    arrays: &mut usize,
-    truncated_strings: &mut usize,
-) {
-    match value {
-        Value::Array(items) => {
-            if items.len() > limit && repetitive(items) {
-                *omitted = omitted.saturating_add(items.len() - limit);
-                *arrays = arrays.saturating_add(1);
-                items.truncate(limit);
-                for item in items.iter_mut() {
-                    truncate_strings(item, truncated_strings);
-                }
-            }
-            for item in items {
-                compact_arrays(item, limit, omitted, arrays, truncated_strings);
-            }
-        }
-        Value::Object(fields) => {
-            for field in fields.values_mut() {
-                compact_arrays(field, limit, omitted, arrays, truncated_strings);
-            }
-        }
-        _ => {}
-    }
-}
-fn repetitive(items: &[Value]) -> bool {
-    let Some(first) = items.first() else {
-        return false;
-    };
-    items.iter().skip(1).all(|item| match (first, item) {
-        (Value::Object(a), Value::Object(b)) => a.keys().eq(b.keys()),
-        _ => std::mem::discriminant(first) == std::mem::discriminant(item),
-    })
-}
-fn truncate_strings(value: &mut Value, count: &mut usize) {
-    match value {
-        Value::String(text) if text.chars().count() > 160 => {
-            let prefix: String = text.chars().take(128).collect();
-            *text = format!("{prefix}… [truncated]");
-            *count = count.saturating_add(1);
-        }
-        Value::Array(items) => {
-            for item in items {
-                truncate_strings(item, count);
-            }
-        }
-        Value::Object(fields) => {
-            for field in fields.values_mut() {
-                truncate_strings(field, count);
-            }
-        }
-        _ => {}
-    }
-}
-
 fn assemble_task(app: App, outputs: Vec<ToolOutput>) -> Result<(Value, String), CliError> {
     let values: Vec<_> = outputs.iter().map(|output| output.value.clone()).collect();
     let contexts = outputs
@@ -836,10 +742,9 @@ fn normalize_browser_value(app: App, value: Value) -> Result<(Value, String), Cl
         .get("reviews")
         .cloned()
         .ok_or_else(|| failure("shop task returned no reviews"))?;
-    let (compacted, notice) = compact_context_value(&reviews)?;
-    let wrapped = match notice {
-        Some(notice) => json!({"partial":true,"notice":notice,"value":compacted}),
-        None => compacted,
+    let wrapped = match reify_server::proxy::compact_context_value(&reviews)? {
+        Some((compacted, notice)) => json!({"partial":true,"notice":notice,"value":compacted}),
+        None => reviews,
     };
     let mut normalized = value;
     normalized["reviews"] = wrapped;

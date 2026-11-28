@@ -191,25 +191,25 @@ fn synthesize_document_tools(url: &Url) -> [CompiledTool; 4] {
     [
         (
             "read_document",
-            "Extracts clean, token-pruned markdown text from the document (stripping scripts, styling, cookie banners, and navigation). Supports optional section filtering.",
+            "Read page Markdown (optional section filter).",
             ToolKind::DocumentReader,
-            json!({"section": {"type": "string", "description": "Optional heading or section title to focus on."}}),
+            json!({"section": {"type": "string", "description": "Optional heading or section title."}}),
         ),
         (
             "list_links",
-            "Extracts structured outbound links, research publications, articles, and navigation paths discovered on the page.",
+            "List outbound page links.",
             ToolKind::LinkExtractor,
             json!({}),
         ),
         (
             "get_contact_points",
-            "Extracts verified contact emails (mailto:), social profiles, and communication links discovered on this site.",
+            "Extract contact emails and social links.",
             ToolKind::ContactExtractor,
             json!({}),
         ),
         (
             "inspect_page",
-            "Returns the page as Markdown with its links and contact points from one fetch.",
+            "Fetch page Markdown, links, and contacts once.",
             ToolKind::DocumentInspector,
             json!({}),
         ),

@@ -249,27 +249,27 @@ pub fn description(cluster: &EndpointCluster<'_>) -> String {
         if let Some(body) = &frame.response_body {
             shapes.insert(match body {
                 Value::Object(o) => format!(
-                    "a JSON object with fields {}",
-                    o.keys().take(8).cloned().collect::<Vec<_>>().join(", ")
+                    "{{{}}}",
+                    o.keys().take(6).cloned().collect::<Vec<_>>().join(", ")
                 ),
-                Value::Array(_) => "a JSON array".into(),
-                Value::Null => "JSON null".into(),
-                _ => "a JSON scalar".into(),
+                Value::Array(_) => "JSON[]".into(),
+                Value::Null => "null".into(),
+                _ => "scalar".into(),
             });
         }
     }
     let returns = if shapes.is_empty() {
-        "the upstream response (body shape was not captured)".into()
+        "upstream response".into()
     } else {
-        shapes.into_iter().collect::<Vec<_>>().join(" or ")
+        shapes.into_iter().collect::<Vec<_>>().join(" | ")
     };
     let mut operation = tool_name(cluster).replace('_', " ");
     if let Some(initial) = operation.get_mut(..1) {
         initial.make_ascii_uppercase();
     }
     format!(
-        "{operation} using {} {}. Returns {}. Inputs are inferred from observed requests; optional inputs may be omitted.",
-        cluster.method, cluster.path_template, returns
+        "{operation} using {} {}. Returns {returns}.",
+        cluster.method, cluster.path_template
     )
 }
 

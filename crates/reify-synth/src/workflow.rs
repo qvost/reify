@@ -81,11 +81,11 @@ pub fn compile(
         definition: ToolDefinition {
             name: recipe.name.clone(),
             description: format!(
-                "{} Runs {} sequential HTTP steps in one call; stops on failure.{}",
+                "{} Runs {} steps sequentially; fails fast.{}",
                 recipe.description,
                 pipeline.steps.len(),
                 if is_mutation {
-                    " Causes upstream side effects. Earlier writes are not rolled back; do not retry an ambiguous result."
+                    " Mutates state; prior writes do not roll back."
                 } else {
                     ""
                 }
@@ -573,7 +573,7 @@ fn compile_captured_chain(
     };
     let recipe = WorkflowRecipe {
         name,
-        description: "Complete the captured sequence of related requests.".into(),
+        description: "Run captured workflow.".into(),
         input_schema: json!({
             "type":"object",
             "properties":Value::Object(input_properties),

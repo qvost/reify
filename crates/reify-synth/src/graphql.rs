@@ -758,11 +758,13 @@ pub(crate) fn enrich(
         &format!("using {} ", tool.execution.http_method),
     );
     if tool.is_mutation && !original_mutation {
-        tool.definition.description.push_str(
-            " Causes upstream side effects; invoke only for an explicitly requested action.",
-        );
+        tool.definition
+            .description
+            .push_str(" Mutates upstream state.");
     }
-    tool.definition.description.push_str(" Fixed GraphQL document; supply only typed variables. Captured variable values are never replayed.");
+    tool.definition
+        .description
+        .push_str(" Fixed GraphQL query; pass variables only.");
     tool.definition.validate()
 }
 fn selection_schema(
