@@ -180,10 +180,7 @@ pub fn score(
         "stats",
     ]
     .iter()
-    .any(|word| {
-        let word = stem(word);
-        path.contains(&word) && !goal.contains(&word)
-    });
+    .any(|word| path.contains(&stem(word)));
     let read_only = READ_ACTIONS.iter().any(|word| goal.contains(*word)) && !mutating_goal;
     let mutation_penalty = if read_only && reify_core::domain::is_mutating_method(&cluster.method) {
         1000
@@ -231,6 +228,14 @@ pub fn select<'a>(
         let score = score(cluster, goal)?;
         if score.relevant && !score.noise {
             scored.push((cluster, score, cluster_key(cluster)));
+        }
+    }
+    if scored.is_empty() && clusters.len() == 1 && goal.is_some_and(|goal| !goal.trim().is_empty())
+    {
+        let cluster = &clusters[0];
+        let score = score(cluster, goal)?;
+        if score.relevant && score.noise {
+            return Ok(vec![cluster]);
         }
     }
     scored.sort_by(|(_, a, ka), (_, b, kb)| b.score.cmp(&a.score).then_with(|| ka.cmp(kb)));
