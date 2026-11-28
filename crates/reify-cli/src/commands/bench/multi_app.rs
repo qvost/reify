@@ -1,7 +1,7 @@
 //! Four local task fixtures exercised through production MCP discovery and CDP.
 use super::{
-    Browser, CliBuilder, CliError, CompileMetrics, Configuration, OwnedServer, Rpc, bounded,
-    cleanup_browsers, digest, ensure_output_absent, failure, finish,
+    Browser, CliBuilder, CliError, CompileMetrics, Configuration, OwnedServer, Rpc,
+    benchmark_probe, bounded, cleanup_browsers, digest, ensure_output_absent, failure, finish,
 };
 use crate::args::{BenchArgs, BenchFormat};
 use axum::{
@@ -353,6 +353,7 @@ struct MultiConfiguration {
     warm_calls_per_trial: u16,
     pace_ms_outside_timing: u16,
     operation_timeout_ms: u64,
+    warm_browser_pool_reuse: bool,
     tokenizer: &'static str,
 }
 #[derive(Serialize)]
@@ -914,14 +915,14 @@ async fn run_reify_task(
 async fn reify_app_trial(
     app: App,
     _iteration: u16,
-    binary: &FsPath,
+    probe: &ProbeEngine,
     config: &Configuration,
     tokenizer: &CoreBPE,
 ) -> Result<LaneTrial, CliError> {
     let fixture = Fixture::start(app).await?;
     let metrics: Arc<Mutex<Option<CompileMetrics>>> = Arc::new(Mutex::new(None));
     let server = ReifyServer::with_builder(Arc::new(CliBuilder {
-        probe: Arc::new(ProbeEngine::with_chromium(binary)),
+        probe: Arc::new(probe.clone()),
         synth: Arc::new(SynthEngine::new()),
         timeout: config.timeout(),
         metrics: metrics.clone(),
@@ -955,7 +956,6 @@ async fn reify_app_trial(
         let mount = mounted["structuredContent"]["mount"]
             .as_str()
             .ok_or_else(|| failure("multi-app cold mount returned no token"))?;
-        cleanup_browsers().await?;
         let cold_counts = fixture.state.snapshot();
         if cold_counts.get("/").copied().unwrap_or_default() == 0 {
             return Err(failure(format!(
@@ -1033,8 +1033,7 @@ async fn reify_app_trial(
     }
     .await;
     let result = finish(result, serving.close().await);
-    let result = finish(result, fixture.server.close().await);
-    finish(result, cleanup_browsers().await)
+    finish(result, fixture.server.close().await)
 }
 
 async fn run_browser_task(
@@ -1130,8 +1129,7 @@ async fn browser_app_trial(
         ))
     }
     .await;
-    let result = finish(result, fixture.server.close().await);
-    finish(result, cleanup_browsers().await)
+    finish(result, fixture.server.close().await)
 }
 
 impl MultiReport {
@@ -1211,6 +1209,8 @@ pub(super) async fn run(
         ))
     })?;
 
+    let probe = benchmark_probe(&binary);
+    let result = async {
     let mut chromium: Option<String> = None;
     let mut fixture_reports = Vec::with_capacity(App::ALL.len());
 
@@ -1228,12 +1228,12 @@ pub(super) async fn run(
 
         for iteration in 1..=config.iterations {
             let (reify, (browser, version), order) = if iteration % 2 == 1 {
-                let reify = reify_app_trial(app, iteration, &binary, &config, &tokenizer).await?;
+                let reify = reify_app_trial(app, iteration, &probe, &config, &tokenizer).await?;
                 let browser = browser_app_trial(app, &binary, &config, &tokenizer).await?;
                 (reify, browser, ["reify", "browser"])
             } else {
                 let browser = browser_app_trial(app, &binary, &config, &tokenizer).await?;
-                let reify = reify_app_trial(app, iteration, &binary, &config, &tokenizer).await?;
+                let reify = reify_app_trial(app, iteration, &probe, &config, &tokenizer).await?;
                 (reify, browser, ["browser", "reify"])
             };
             if chromium.as_ref().is_some_and(|prev| prev != &version) {
@@ -1330,10 +1330,12 @@ pub(super) async fn run(
             warm_calls_per_trial: config.warm_calls,
             pace_ms_outside_timing: config.pace_ms,
             operation_timeout_ms: config.operation_timeout_ms,
+            warm_browser_pool_reuse: true,
             tokenizer: "cl100k_base/ordinary (tiktoken-rs 0.12.1)",
         },
         scopes: vec![
             "Four isolated loopback application fixtures (shop-v1 REST + array compaction + cart mutation, tracker-v1 GraphQL introspection + query + mutation, booking-v1 multi-step flight workflow, docs-v1 static HTML + Cloudflare XOR email fallback). No external internet or LLM calls.",
+            "The serialized warm browser pool is reused across Reify discovery trials; every probe uses a new incognito context, and the pool is released and reaped after the suite. Browser baseline processes are dropped after each trial and reaped at suite cleanup.",
             "Reify counts compact tools/list discovery tokens plus exact compacted post-call MCP content tokens; Scripted Chromium counts rendered body HTML (script/style stripped) plus raw returned JSON/extraction output tokens.",
             "Output hash equality compares Reify's normalized task output (with bounded repetitive-array compaction on shop-v1) against the identically normalized Chromium task output.",
         ],
@@ -1349,4 +1351,8 @@ pub(super) async fn run(
         std::fs::write(path.join("report.md"), markdown)?;
     }
     Ok(output)
+    }
+    .await;
+    drop(probe);
+    finish(result, cleanup_browsers().await)
 }
