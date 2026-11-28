@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 const MAX_FRAMES: usize = 512;
 const MAX_BODY: usize = 1024 * 1024;
+const NETWORK_QUIET_WINDOW: Duration = Duration::from_millis(200);
 type PendingBody = ((u64, String), CapturedFrame);
 
 #[cfg(test)]
@@ -107,9 +108,9 @@ impl ProbeEngine {
     }
     /// Interactive goals use Chromium directly. Other goals first look for SSR
     /// state or a static document with a bounded HTTP request.
-    /// Observe Chromium until page load
-    /// plus 750ms network quiet. One deadline covers both paths. SSR gets at most
-    /// 500ms or a quarter of the budget, leaving time for browser fallback.
+    /// Observe Chromium through page load and a short network-quiet window.
+    /// One deadline covers both paths. SSR gets at most 500ms or a quarter of
+    /// the budget, leaving time for browser fallback.
     pub async fn probe(
         &self,
         target: &Target,
@@ -513,7 +514,7 @@ impl Capture {
         let mut loaded = deadline.is_some();
         let mut last_activity = tokio::time::Instant::now();
         loop {
-            let quiet = last_activity + Duration::from_millis(750);
+            let quiet = last_activity + NETWORK_QUIET_WINDOW;
             tokio::select! {
                 biased;
                 _ = async {
@@ -544,7 +545,7 @@ impl Capture {
                     }
                     if was_pending || self.has_pending_requests() { last_activity = tokio::time::Instant::now(); }
                 }
-                _ = tokio::time::sleep_until(quiet), if deadline.is_none() && loaded && !self.has_pending_requests() && bodies.is_empty() => break,
+                _ = tokio::time::sleep_until(quiet), if loaded && !self.has_pending_requests() && bodies.is_empty() => break,
             }
         }
         Ok(())
@@ -1206,5 +1207,138 @@ mod ssr_tests {
             capture.event(&mut event, &target).unwrap();
             assert!(capture.pending.is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use super::*;
+    use futures_util::SinkExt;
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    async fn observe_with_delayed_request(delay: Option<Duration>) -> Option<(Duration, Capture)> {
+        let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return None,
+            Err(error) => panic!("could not bind mock CDP socket: {error}"),
+        };
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = accept_async(stream).await.unwrap();
+            socket
+                .send(Message::Text(
+                    json!({
+                        "method":"Page.loadEventFired",
+                        "sessionId":"page",
+                        "params":{}
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+                for (method, params) in [
+                    (
+                        "Network.requestWillBeSent",
+                        json!({
+                            "requestId":"delayed",
+                            "type":"Fetch",
+                            "request":{
+                                "url":"https://example.com/api/items",
+                                "method":"GET",
+                                "headers":{}
+                            }
+                        }),
+                    ),
+                    (
+                        "Network.responseReceived",
+                        json!({
+                            "requestId":"delayed",
+                            "response":{
+                                "status":200,
+                                "headers":{"content-type":"application/json"},
+                                "mimeType":"application/json"
+                            }
+                        }),
+                    ),
+                    (
+                        "Network.loadingFinished",
+                        json!({"requestId":"delayed","encodedDataLength":18}),
+                    ),
+                ] {
+                    socket
+                        .send(Message::Text(
+                            json!({"method":method,"sessionId":"page","params":params}).to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                }
+            }
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let request: Value = serde_json::from_str(&text).unwrap();
+                if request["method"] == "Network.getResponseBody" {
+                    socket
+                        .send(Message::Text(
+                            json!({
+                                "id":request["id"],
+                                "result":{"body":"{\"items\":[{\"id\":1}]}","base64Encoded":false}
+                            })
+                            .to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        let mut client = CdpClient::connect(&format!("ws://{address}"))
+            .await
+            .unwrap();
+        let mut events = client.take_events().unwrap();
+        let mut capture = Capture::default();
+        let target = Url::parse("https://example.com/").unwrap();
+        let started = Instant::now();
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            capture.observe(&client, "page", &target, &mut events, None),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let elapsed = started.elapsed();
+        drop(client);
+        server.abort();
+        Some((elapsed, capture))
+    }
+
+    #[tokio::test]
+    async fn page_load_settles_before_the_old_fixed_quiet_window() {
+        let Some((elapsed, capture)) = observe_with_delayed_request(None).await else {
+            return;
+        };
+        assert!(
+            elapsed < Duration::from_millis(700),
+            "settled in {elapsed:?}"
+        );
+        assert!(capture.completed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn delayed_api_request_inside_the_quiet_window_is_captured() {
+        let Some((elapsed, capture)) =
+            observe_with_delayed_request(Some(Duration::from_millis(100))).await
+        else {
+            return;
+        };
+        assert!(
+            elapsed < Duration::from_millis(700),
+            "settled in {elapsed:?}"
+        );
+        assert_eq!(capture.completed.len(), 1);
+        assert_eq!(
+            capture.completed[0].1.response_body,
+            Some(json!({"items":[{"id":1}]}))
+        );
     }
 }

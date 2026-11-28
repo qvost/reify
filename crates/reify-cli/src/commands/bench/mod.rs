@@ -20,6 +20,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     future::Future,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -34,6 +35,7 @@ struct Configuration {
     warm_calls: u16,
     pace_ms: u16,
     operation_timeout_ms: u64,
+    warm_browser_pool_reuse: bool,
 }
 impl Configuration {
     fn new(args: &BenchArgs, timeout: Duration) -> Result<Self, CliError> {
@@ -53,6 +55,7 @@ impl Configuration {
             warm_calls: args.warm_calls,
             pace_ms: args.pace_ms,
             operation_timeout_ms: timeout.as_millis() as u64,
+            warm_browser_pool_reuse: true,
         })
     }
     fn timeout(&self) -> Duration {
@@ -128,6 +131,12 @@ async fn cleanup_browsers() -> Result<(), CliError> {
         .await
         .map_err(|_| failure("benchmark Chromium cleanup worker failed"))??;
     Ok(())
+}
+fn benchmark_probe(binary: &Path) -> ProbeEngine {
+    ProbeEngine::with_chromium(binary).with_pool(
+        NonZeroUsize::new(500).unwrap_or(NonZeroUsize::MIN),
+        Duration::from_secs(3600),
+    )
 }
 fn finish<T>(result: Result<T, CliError>, cleanup: Result<(), CliError>) -> Result<T, CliError> {
     match (result, cleanup) {
@@ -272,7 +281,7 @@ fn rpc_result(success: bool, id: u64, mut value: Value) -> Result<Value, CliErro
 }
 async fn reify_trial(
     index: u16,
-    binary: &Path,
+    probe: &ProbeEngine,
     config: &Configuration,
     tokenizer: &CoreBPE,
     cases: &[fixture::LabelledInput],
@@ -280,7 +289,7 @@ async fn reify_trial(
     let fixture = Fixture::start().await?;
     let metrics: Arc<Mutex<Option<CompileMetrics>>> = Arc::new(Mutex::new(None));
     let server = ReifyServer::with_builder(Arc::new(CliBuilder {
-        probe: Arc::new(ProbeEngine::with_chromium(binary)),
+        probe: Arc::new(probe.clone()),
         synth: Arc::new(SynthEngine::new()),
         timeout: config.timeout(),
         metrics: metrics.clone(),
@@ -315,7 +324,6 @@ async fn reify_trial(
                 "benchmark cold mount did not capture two real API observations",
             ));
         }
-        cleanup_browsers().await?;
         let cold_counts = fixture.counts();
         if cold_counts.pages != 1
             || cold_counts.api_successes < 2
@@ -419,8 +427,7 @@ async fn reify_trial(
     }
     .await;
     let result = finish(result, serving.close().await);
-    let result = finish(result, fixture.server.close().await);
-    finish(result, cleanup_browsers().await)
+    finish(result, fixture.server.close().await)
 }
 async fn browser_trial(
     index: u16,
@@ -497,8 +504,7 @@ async fn browser_trial(
         ))
     }
     .await;
-    let result = finish(result, fixture.server.close().await);
-    finish(result, cleanup_browsers().await)
+    finish(result, fixture.server.close().await)
 }
 fn ensure_output_absent(path: Option<&Path>) -> Result<(), CliError> {
     if let Some(path) = path {
@@ -545,30 +551,39 @@ pub(super) async fn run(
     })?;
     let mut trials = Vec::with_capacity(usize::from(config.iterations));
     let mut chromium = None;
-    for iteration in 1..=config.iterations {
-        let (reify, (browser, version), order) = if iteration % 2 == 1 {
-            let reify = reify_trial(iteration, &binary, &config, &tokenizer, &cases).await?;
-            let browser = browser_trial(iteration, &binary, &config, &tokenizer, &cases).await?;
-            (reify, browser, ["reify", "browser"])
-        } else {
-            let browser = browser_trial(iteration, &binary, &config, &tokenizer, &cases).await?;
-            let reify = reify_trial(iteration, &binary, &config, &tokenizer, &cases).await?;
-            (reify, browser, ["browser", "reify"])
-        };
-        if chromium
-            .as_ref()
-            .is_some_and(|previous| previous != &version)
-        {
-            return Err(failure("benchmark Chromium version changed between trials"));
+    let probe = benchmark_probe(&binary);
+    let trial_result: Result<Vec<_>, CliError> = async {
+        for iteration in 1..=config.iterations {
+            let (reify, (browser, version), order) = if iteration % 2 == 1 {
+                let reify = reify_trial(iteration, &probe, &config, &tokenizer, &cases).await?;
+                let browser =
+                    browser_trial(iteration, &binary, &config, &tokenizer, &cases).await?;
+                (reify, browser, ["reify", "browser"])
+            } else {
+                let browser =
+                    browser_trial(iteration, &binary, &config, &tokenizer, &cases).await?;
+                let reify = reify_trial(iteration, &probe, &config, &tokenizer, &cases).await?;
+                (reify, browser, ["browser", "reify"])
+            };
+            if chromium
+                .as_ref()
+                .is_some_and(|previous| previous != &version)
+            {
+                return Err(failure("benchmark Chromium version changed between trials"));
+            }
+            chromium = Some(version);
+            trials.push(Trial {
+                iteration,
+                order,
+                reify,
+                browser,
+            });
         }
-        chromium = Some(version);
-        trials.push(Trial {
-            iteration,
-            order,
-            reify,
-            browser,
-        });
+        Ok(trials)
     }
+    .await;
+    drop(probe);
+    let trials = finish(trial_result, cleanup_browsers().await)?;
     let summary = Summary::from_trials(&trials)?;
     let fixture_blake3 = digest(&[fixture::HTML, fixture::CASES, include_str!("fixture.rs")]);
     let harness_blake3 = digest(&[
@@ -601,7 +616,7 @@ pub(super) async fn run(
         configuration: config,
         scopes: vec![
             "Controlled catalog-v1 loopback fixture; one GET API, twelve records, two discovery examples. No external services or LLM calls. This is not a global ranking or general website benchmark.",
-            "Cold Reify: HTTP bootstrap through live Chromium probe, synthesis, preparation, mount and full JSON response. Empty store, profiles disabled. Cold browser: fresh Chromium/profile, CDP setup, navigation, two fetches and verified rendered result. These cold scopes do different work; no cold speed ratio is implied. OS caches and the Reify process remain warm between trials.",
+            "Cold Reify: HTTP bootstrap through live Chromium probe, synthesis, preparation, mount and full JSON response. Empty store, profiles disabled. The serialized warm browser pool is reused across Reify trials, with a fresh incognito context per probe; browser startup is included only when the pool first launches. Cold browser: fresh Chromium/profile, CDP setup, navigation, two fetches and verified rendered result. These scopes do different work; no cold speed ratio is implied. OS caches and the Reify process remain warm between trials.",
             "Warm Reify: actual HTTP tools/call with schema validation, production resilience policy, upstream fetch and complete JSON content. Warm browser: CDP fills/submits the real form, awaits fetch/render and extracts the same full result from DOM. Both include request construction, JSON parsing and result equality check; neither includes LLM reasoning or screenshots.",
             "One untimed warmup per side. Both sides use identical unique queries and configured pacing outside timing. Default 100 ms pacing avoids deliberate 10/s origin throttling; --pace-ms 0 may include admission queueing. Fixture no-store and exact upstream deltas disallow cache/no-op successes.",
             "Context sizes use real cl100k_base ordinary tokens over the retained exact text: compact actual tools/list tools array versus script/style-stripped rendered body HTML. These representations convey different information and are not total agent token bills. Tokenization, listing, schema scoring, fixture/server setup and physical cleanup are excluded from latency.",
