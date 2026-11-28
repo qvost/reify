@@ -81,9 +81,17 @@ Sites with unsupported protocols, anti-automation measures, or unobserved
 operations may not produce a usable tool.
 
 GraphQL discovery keeps observed operations and skips introspection-generated
-duplicates for the same endpoint, operation kind, and root field. Static document
-discovery adds `inspect_page`, which returns Markdown, links, and contact points
-from one fetch.
+duplicates for the same endpoint, operation kind, and root field. Same-origin
+OpenAPI 3.x and Swagger 2.0 responses are synthesized into deduplicated typed
+REST tools when observed on the site. Static document discovery adds
+`inspect_page`, which returns Markdown, links, and contact points from one
+fetch.
+
+Verified public tool sets from live discovery are persisted in a private local
+profile cache when profiles are enabled (never writing cookies or credentials to
+disk), invalidated automatically on drift recovery, and bypassed with `--fresh`.
+`tools/call` also supports per-call `_select` field projection and surfaces root
+pagination hints when large repetitive payloads are compacted.
 
 For repeated browser-backed discovery, start the gateway with
 `reify serve --warm-browser`. This opt-in warm standby Chromium pool reuses one
@@ -113,18 +121,18 @@ required, and a failed sample stops the run. The [benchmark guide](BENCHMARKS.md
 defines the timing boundaries, baseline, tokenizer, held-out schema cases, and
 evidence format.
 
-The following Sprint #4 release verification comes from that guide (November 28,
-2026, merged commit `bf7ddc3`, Linux x86-64, 16 logical CPUs,
-`HeadlessChrome/156.0.8078.4`). Both suites used 100 ms pacing outside timing and
-ran cleanly with zero errors:
+The following release verification comes from that guide (November 28, 2026,
+audited code `d55916f`, Linux x86-64, 16 logical CPUs,
+`HeadlessChrome/156.0.8078.4`). All three suites used 100 ms pacing outside
+timing and ran cleanly with zero errors:
 
 **1. `catalog-v1` (5 alternating trials, 100 timed warm calls per side):**
 
 | Metric | Reify HTTP MCP | Scripted Chromium and DOM constraints |
 | --- | ---: | ---: |
-| Cold readiness p50 / p95 | 1595.617 ms / 1600.572 ms | 90.782 ms / 100.342 ms |
-| Warm dispatch p50 / p95 | 0.710 ms / 0.889 ms | 2.905 ms / 3.424 ms |
-| Discovery context, `cl100k_base` tokens | 269 | 536 |
+| Cold readiness p50 / p95 | 455.153 ms / 499.237 ms | 88.647 ms / 91.174 ms |
+| Warm dispatch p50 / p95 | 0.674 ms / 0.762 ms | 2.355 ms / 2.836 ms |
+| Discovery context, `cl100k_base` tokens | 224 | 536 |
 | Input classification | 100.0% (100/100) | 100.0% (100/100) |
 | Errors | 0 | 0 |
 
@@ -132,10 +140,19 @@ ran cleanly with zero errors:
 
 | Fixture | Output match | Complete (Reify / DOM) | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
 | --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
-| `shop-v1` (REST + array compaction + mutation) | true | true / true | 3 / 3 | 2780 | 79177 | 3.766 / 5.066 | 13.550 / 16.803 |
-| `tracker-v1` (GraphQL introspection + query + mutation) | true | true / true | 2 / 2 | 800 | 170 | 1.182 / 1.451 | 3.080 / 4.083 |
-| `booking-v1` (Multi-step flight booking workflow) | true | true / true | 1 / 3 | 1118 | 342 | 0.956 / 1.252 | 4.460 / 5.463 |
-| `docs-v1` (Static HTML + Cloudflare XOR email) | true | true / true | 1 / 3 | 742 | 686 | 1.084 / 1.290 | 1.355 / 1.746 |
+| `shop-v1` (REST + array compaction + mutation) | true | true / true | 3 / 3 | 1797 | 79177 | 3.135 / 4.359 | 12.275 / 15.193 |
+| `tracker-v1` (GraphQL introspection + query + mutation) | true | true / true | 2 / 2 | 684 | 170 | 0.968 / 1.143 | 2.530 / 3.559 |
+| `booking-v1` (Multi-step flight booking workflow) | true | true / true | 1 / 3 | 973 | 342 | 0.889 / 1.128 | 3.510 / 4.560 |
+| `docs-v1` (Static HTML + Cloudflare XOR email) | true | true / true | 1 / 3 | 586 | 686 | 0.671 / 0.832 | 0.850 / 1.103 |
+
+**3. `corpus-v1` (`--suite corpus`, 3 alternating trials × 10 warm calls per fixture):**
+
+| Fixture | Output match | Complete (Reify / DOM) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) | Discovery tokens (Reify / DOM) |
+| --- | :---: | :---: | ---: | ---: | ---: |
+| `ssr-hydration-v1` (`__NEXT_DATA__` + cursor API) | true | true / true | 1.053 / 1.221 | 2.619 / 3.008 | 217 / 187 |
+| `auth-csrf-v1` (Cookie + CSRF workflow, zero leak) | true | true / true | 0.862 / 1.116 | 2.768 / 3.493 | 347 / 68 |
+| `drift-heal-v1` (`404` -> passive healing -> retry) | true | true / true | 0.547 / 0.710 | 2.701 / 3.260 | 207 / 39 |
+| `stream-sse-v1` (`text/event-stream` 3 events) | true | true / true | 0.575 / 0.744 | 1.804 / 2.177 | 216 / 56 |
 
 Round trips count Reify tool calls versus scripted Chromium task steps. The
 booking macro executes three upstream requests in one tool call; `inspect_page`

@@ -416,3 +416,46 @@ are in `/tmp/reify-merged-catalog/` and `/tmp/reify-merged-multiapp/`. These are
 local verification artifacts, not checked-in evidence. Use new output directories
 when reproducing the runs. The historical measurements above remain separate
 observations; differences alone do not establish a causal performance gain.
+
+## Full-workspace audited release run (adaptive settle, token compaction & corpus-v1), 2026-11-28
+
+After landing adaptive 200 ms network-quiet settle + warm-pool benchmark reuse
+(`3213bb2`), wire schema & nested payload compaction (`32f9f5f`), per-call
+`_select` field projection (`a7cdc53`), passive OpenAPI discovery (`b0afac1`),
+local profile persistence (`b3a058b`), the `corpus-v1` suite (`adbdbcb`), deep
+SPA excitation (`c3a9cb2`), and the 24-finding full-workspace audit (`d55916f`),
+all three Chromium release suites passed on Linux x86-64 (16 logical CPUs,
+`HeadlessChrome/156.0.8078.4`, 100 ms pacing outside timing, 0 errors):
+
+### `catalog-v1` (5 trials × 20 calls = 100 timed calls per side)
+
+| Metric | Reify HTTP MCP | Chromium form / DOM constraints |
+| --- | ---: | ---: |
+| Cold p50 / p95 (ms) | 455.153 / 499.237 | 88.647 / 91.174 |
+| Cold min–max (ms) | 451.587–499.237 | 85.964–91.174 |
+| Warm p50 / p95 (ms) | 0.674 / 0.762 | 2.355 / 2.836 |
+| Discovery context tokens (`cl100k_base`) | 224 | 536 |
+| Input classification | 100.0% (100/100) | 100.0% (100/100) |
+| Errors | 0 | 0 |
+
+### `multi-app-v1` (3 alternating trials × 10 warm tasks per fixture = 120 timed tasks per side)
+
+| Fixture | Output match | Complete (Reify / DOM) | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
+| --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
+| `shop-v1` | true | true / true | 3 / 3 | 1797 (709 disc + 1088 post) | 79177 (39632 disc + 39545 post) | 3.135 / 4.359 | 12.275 / 15.193 |
+| `tracker-v1` | true | true / true | 2 / 2 | 684 (633 disc + 51 post) | 170 (115 disc + 55 post) | 0.968 / 1.143 | 2.530 / 3.559 |
+| `booking-v1` | true | true / true | 1 / 3 | 973 (920 disc + 53 post) | 342 (234 disc + 108 post) | 0.889 / 1.128 | 3.510 / 4.560 |
+| `docs-v1` | true | true / true | 1 / 3 | 586 (276 disc + 310 post) | 686 (376 disc + 310 post) | 0.671 / 0.832 | 0.850 / 1.103 |
+
+### `corpus-v1` (`--suite corpus`, 3 alternating trials × 10 warm calls per fixture)
+
+| Fixture | Complete (Reify / DOM) | Output parity | Reify warm p50 / p95 (ms) | Chromium warm p50 / p95 (ms) | Discovery tokens (Reify / DOM) |
+| --- | :---: | :---: | ---: | ---: | ---: |
+| `ssr-hydration-v1` | true / true | true | 1.053 / 1.221 | 2.619 / 3.008 | 217 / 187 |
+| `auth-csrf-v1` | true / true | true | 0.862 / 1.116 | 2.768 / 3.493 | 347 / 68 |
+| `drift-heal-v1` | true / true | true | 0.547 / 0.710 | 2.701 / 3.260 | 207 / 39 |
+| `stream-sse-v1` | true / true | true | 0.575 / 0.744 | 1.804 / 2.177 | 216 / 56 |
+
+- All three suites used the audited release binary built on `d25d7c4` (`d55916f` code + tests) with `REIFY_BRIDGE_TOKEN`, `RUST_LOG`, and `OTEL_EXPORTER_OTLP_ENDPOINT` unset; raw JSON/Markdown evidence is in `/tmp/reify-audit-{catalog,multiapp,corpus}/`.
+- Both `catalog-v1` and `multi-app-v1` reuse the serialized warm browser pool across Reify discovery trials (`warm_browser_pool_reuse: true`, fresh incognito context per probe, pool launch included in Trial 1); cold operations still perform different work than scripted Chromium readiness and do not imply a cold speed ratio.
+- `corpus-v1` verifies equal outputs across Next.js-style `__NEXT_DATA__` + cursor pagination, cookie/CSRF session handling without discovery leaks, real `404` -> passive `SelfHealingCoordinator` recovery to `/api/current` + retry parity, and `text/event-stream` delivery.
