@@ -711,6 +711,7 @@ impl Capture {
                             && form.method.eq_ignore_ascii_case(&frame.method)
                     })
                     && let Some(form) = &self.discovery_form
+                    && form.method.eq_ignore_ascii_case("GET")
                     && let Ok(controls) = serde_json::to_string(&form.controls)
                     && controls.len() <= 16 * 1024
                 {
@@ -722,6 +723,16 @@ impl Capture {
                     .get("mimeType")
                     .and_then(Value::as_str)
                     .unwrap_or("");
+                if !mime.is_empty()
+                    && !frame
+                        .response_headers
+                        .keys()
+                        .any(|name| name.eq_ignore_ascii_case("content-type"))
+                {
+                    frame
+                        .response_headers
+                        .insert("content-type".into(), mime.into());
+                }
                 if mime.eq_ignore_ascii_case("text/event-stream")
                     || frame
                         .response_headers
@@ -749,6 +760,10 @@ impl Capture {
                     return Ok(None);
                 };
                 if frame.status_code == 0 {
+                    return Ok(None);
+                }
+                if filter::is_html_form(&frame) {
+                    self.completed.push((sequence, frame));
                     return Ok(None);
                 }
                 if p["encodedDataLength"]
@@ -962,6 +977,86 @@ mod tests {
             )
             .unwrap();
         assert!(capture.pending.is_empty());
+    }
+
+    #[test]
+    fn successful_get_form_html_is_completed_without_reading_its_body() {
+        let target = Url::parse("https://example.com").unwrap();
+        let mut capture = Capture {
+            discovery_form: Some(action::FormConstraints {
+                destination: Url::parse("https://example.com/search").unwrap(),
+                method: "GET".into(),
+                controls: vec![action::FormControl {
+                    name: "q".into(),
+                    kind: "string".into(),
+                    required: true,
+                    min_length: Some(2),
+                    max_length: Some(80),
+                    values: None,
+                }],
+            }),
+            ..Capture::default()
+        };
+        capture
+            .event(
+                &mut event(
+                    "Network.requestWillBeSent",
+                    json!({
+                        "requestId":"search",
+                        "type":"Document",
+                        "request":{
+                            "url":"https://example.com/search?q=books",
+                            "method":"GET",
+                            "headers":{}
+                        }
+                    }),
+                ),
+                &target,
+            )
+            .unwrap();
+        capture
+            .event(
+                &mut event(
+                    "Network.responseReceived",
+                    json!({
+                        "requestId":"search",
+                        "response":{
+                            "status":200,
+                            "headers":{},
+                            "mimeType":"text/html"
+                        }
+                    }),
+                ),
+                &target,
+            )
+            .unwrap();
+        assert!(capture.pending.contains_key("search"));
+        assert!(
+            capture.pending["search"]
+                .1
+                .response_headers
+                .contains_key("x-reify-form-controls")
+        );
+
+        let completed = capture
+            .event(
+                &mut event(
+                    "Network.loadingFinished",
+                    json!({"requestId":"search","encodedDataLength":2_000_000}),
+                ),
+                &target,
+            )
+            .unwrap();
+
+        assert!(completed.is_none());
+        assert!(capture.pending.is_empty());
+        assert_eq!(capture.completed.len(), 1);
+        let frame = &capture.completed[0].1;
+        assert_eq!(frame.url.as_str(), "https://example.com/search?q=books");
+        assert_eq!(frame.method, "GET");
+        assert_eq!(frame.status_code, 200);
+        assert_eq!(frame.response_body, None);
+        assert!(frame.response_headers.contains_key("x-reify-form-controls"));
     }
 }
 

@@ -3,10 +3,10 @@
     // Native getters also work when a named field shadows form.action/elements.
     const property = name => Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, name).get.call(form);
     const action = new URL(property("action"), location.href);
-    const encoding = property("enctype").toLowerCase();
+    const enctype = property("enctype").toLowerCase();
     if (property("method").toLowerCase() !== "post" || action.origin !== location.origin ||
         !["http:", "https:"].includes(action.protocol) || action.username || action.password ||
-        !["application/x-www-form-urlencoded", "multipart/form-data"].includes(encoding)) return [];
+        !["application/x-www-form-urlencoded", "multipart/form-data"].includes(enctype)) return [];
     const controls = Array.from(property("elements"));
     if (controls.length > 128 || controls.some(c => c.type === "password")) return [];
     const fields = Object.create(null);
@@ -38,5 +38,5 @@
             fields[control.name] = [fields[control.name]].flat().concat(value);
         } else fields[control.name] = value;
     }
-    return Object.keys(fields).length ? [{url: action.href, encoding, fields, controls: constraints}] : [];
+    return Object.keys(fields).length ? [{url: action.href, enctype, fields, controls: constraints}] : [];
 })

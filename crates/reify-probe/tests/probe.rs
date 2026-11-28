@@ -94,6 +94,24 @@ fn api_mime_initiator_and_graphql_retained() {
         resource_type: ResourceType::Other,
     };
     assert!(!filter::is_api(&frame, "text/html"));
+    frame.method = "GET".into();
+    frame.status_code = 200;
+    frame
+        .response_headers
+        .insert("content-type".into(), "text/html; charset=utf-8".into());
+    assert!(!filter::is_api(&frame, "text/html"));
+    frame
+        .response_headers
+        .insert("x-reify-form-controls".into(), r#"[{"name":"q"}]"#.into());
+    assert!(filter::is_api(&frame, "text/html"));
+    assert!(filter::is_html_form(&frame));
+    frame.status_code = 302;
+    assert!(!filter::is_api(&frame, "text/html"));
+    frame.status_code = 200;
+    frame.method = "POST".into();
+    assert!(!filter::is_api(&frame, "text/html"));
+    frame.response_headers.remove("x-reify-form-controls");
+    frame.response_headers.remove("content-type");
     for mime in [
         "application/json",
         "text/json; charset=utf-8",
