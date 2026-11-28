@@ -348,16 +348,35 @@ fn cloudflare_email(url: &Url, pattern: &Regex) -> Option<String> {
 
 fn anchor_text(anchor: ElementRef<'_>) -> String {
     let mut text = String::new();
+    let mut skipped = 0;
     for edge in anchor.traverse() {
-        if let Edge::Open(node) = edge {
+        let (node, opening) = match edge {
+            Edge::Open(node) => (node, true),
+            Edge::Close(node) => (node, false),
+        };
+        if skipped > 0 {
+            if opening {
+                skipped += 1;
+            } else {
+                skipped -= 1;
+            }
+            continue;
+        }
+        if opening {
             match node.value() {
-                Node::Element(element) if element.name() == "br" || is_block(element.name()) => {
-                    text.push(' ')
-                }
-                Node::Element(element) if element.name() == "img" => {
-                    if let Some(alt) = element.attr("alt") {
-                        text.push_str(alt);
-                        text.push(' ');
+                Node::Element(_) => {
+                    if let Some(element) = ElementRef::wrap(node) {
+                        if hidden(element) || boilerplate(element) {
+                            skipped = 1;
+                        } else if element.value().name() == "br" || is_block(element.value().name())
+                        {
+                            text.push(' ');
+                        } else if element.value().name() == "img"
+                            && let Some(alt) = element.attr("alt")
+                        {
+                            text.push_str(alt);
+                            text.push(' ');
+                        }
                     }
                 }
                 Node::Text(value) => {
@@ -389,6 +408,7 @@ fn hidden(el: ElementRef<'_>) -> bool {
         || el
             .attr("role")
             .is_some_and(|role| matches!(role, "dialog" | "alertdialog"))
+        || el.attr("style").is_some_and(inline_hidden)
         || [el.attr("id"), el.attr("class")]
             .into_iter()
             .flatten()
@@ -396,7 +416,8 @@ fn hidden(el: ElementRef<'_>) -> bool {
             .any(|name| {
                 let name = name.to_ascii_lowercase();
                 let normalized = name.replace('_', "-");
-                normalized == "modal"
+                is_visually_hidden_name(&normalized)
+                    || normalized == "modal"
                     || normalized.starts_with("modal-")
                     || (normalized.contains("cookie")
                         && [
@@ -405,6 +426,132 @@ fn hidden(el: ElementRef<'_>) -> bool {
                         .iter()
                         .any(|part| normalized.contains(part)))
             })
+}
+
+fn is_visually_hidden_name(name: &str) -> bool {
+    matches!(
+        name,
+        "sr-only"
+            | "screen-reader-only"
+            | "screen-reader-text"
+            | "screenreader-only"
+            | "visually-hidden"
+            | "visuallyhidden"
+            | "u-visually-hidden"
+            | "u-sr-only"
+    )
+}
+
+fn style_property<'a>(style: &'a str, property: &str) -> Option<&'a str> {
+    style
+        .split(';')
+        .rev()
+        .filter_map(|declaration| declaration.split_once(':'))
+        .find_map(|(name, value)| {
+            name.trim()
+                .eq_ignore_ascii_case(property)
+                .then(|| value.split('!').next().unwrap_or(value).trim())
+        })
+}
+
+fn inline_hidden(style: &str) -> bool {
+    if ["display", "visibility", "opacity"]
+        .into_iter()
+        .any(|property| {
+            style_property(style, property).is_some_and(|value| {
+                let value = value.to_ascii_lowercase();
+                match property {
+                    "display" => value == "none",
+                    "visibility" => matches!(value.as_str(), "hidden" | "collapse"),
+                    "opacity" => value.parse::<f32>().is_ok_and(|value| value == 0.0),
+                    _ => false,
+                }
+            })
+        })
+    {
+        return true;
+    }
+
+    let position = style_property(style, "position")
+        .is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "absolute" | "fixed"));
+    let offscreen = ["left", "top"].into_iter().any(|property| {
+        style_property(style, property)
+            .and_then(|value| value.strip_suffix("px"))
+            .and_then(|value| value.trim().parse::<f32>().ok())
+            .is_some_and(|value| value <= -1_000.0)
+    });
+    if position && offscreen {
+        return true;
+    }
+
+    let clip = style_property(style, "clip").is_some_and(|value| {
+        let compact: String = value
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect();
+        compact.eq_ignore_ascii_case("rect(0,0,0,0)")
+            || compact.eq_ignore_ascii_case("rect(0px,0px,0px,0px)")
+    });
+    let clip_path = style_property(style, "clip-path").is_some_and(|value| {
+        let compact: String = value
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .collect();
+        ["inset(50%)", "circle(0)", "circle(0px)"]
+            .iter()
+            .any(|pattern| compact.eq_ignore_ascii_case(pattern))
+    });
+    let one_pixel_box = ["width", "height"].into_iter().all(|property| {
+        style_property(style, property)
+            .and_then(|value| value.strip_suffix("px"))
+            .and_then(|value| value.trim().parse::<f32>().ok())
+            .is_some_and(|value| (0.0..=1.0).contains(&value))
+    });
+    let clipped_overflow = style_property(style, "overflow")
+        .is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "hidden" | "clip"));
+
+    clip || clip_path || (position && one_pixel_box && clipped_overflow)
+}
+
+fn has_visible_text(root: ElementRef<'_>) -> bool {
+    let mut skipped = 0;
+    for edge in root.traverse() {
+        let (node, opening) = match edge {
+            Edge::Open(node) => (node, true),
+            Edge::Close(node) => (node, false),
+        };
+        if skipped > 0 {
+            if opening {
+                skipped += 1;
+            } else {
+                skipped -= 1;
+            }
+            continue;
+        }
+        if opening
+            && ElementRef::wrap(node).is_some_and(|element| hidden(element) || boilerplate(element))
+        {
+            skipped = 1;
+            continue;
+        }
+        if opening
+            && let Node::Text(text) = node.value()
+            && !text.trim().is_empty()
+        {
+            return true;
+        }
+        if opening
+            && ElementRef::wrap(node).is_some_and(|element| {
+                element.value().name() == "img"
+                    && element
+                        .attr("alt")
+                        .is_some_and(|alt| !alt.trim().is_empty())
+            })
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn boilerplate(el: ElementRef<'_>) -> bool {
@@ -518,10 +665,22 @@ impl Markdown {
                 }
                 "li" => self.line(1),
                 "a" => self.after_anchor = true,
+                "td" | "th" => self.write(" |"),
+                "tr" => self.line(1),
+                "table" => self.line(2),
                 _ if is_block(name) || heading_level(name).is_some() => self.line(2),
                 _ => {}
             }
             return false;
+        }
+        if name == "li" && !has_visible_text(el) {
+            return true;
+        }
+        if name == "img" {
+            if let Some(alt) = el.attr("alt").filter(|alt| !alt.trim().is_empty()) {
+                self.write(alt);
+            }
+            return true;
         }
         if let Some(level) = heading_level(name) {
             self.line(2);
@@ -530,6 +689,12 @@ impl Markdown {
             match name {
                 "a" if self.after_anchor => self.space = true,
                 "br" => self.line(1),
+                "table" => self.line(2),
+                "tr" => {
+                    self.line(1);
+                    self.write("|");
+                }
+                "td" | "th" => self.space = true,
                 "blockquote" => {
                     self.line(2);
                     self.quotes += 1;
@@ -633,7 +798,6 @@ fn is_block(name: &str) -> bool {
             | "figcaption"
             | "dd"
             | "dt"
-            | "tr"
             | "hr"
     )
 }
@@ -698,6 +862,74 @@ mod tests {
                 .links()
                 .iter()
                 .any(|link| link.href.scheme() == "javascript")
+        );
+    }
+
+    #[test]
+    fn markdown_omits_hidden_content_and_empty_list_items_and_separates_table_cells() {
+        let url = Url::parse("https://example.com/").unwrap();
+        let document = Document::parse(
+            br#"
+                <main>
+                  <p>Visible text</p>
+                  <p style="display: none">Inline hidden text</p>
+                  <section style="color: red; visibility: hidden !important">
+                    <p>Ancestor hidden text</p><a href="/hidden">Hidden link</a>
+                  </section>
+                  <a href="/label"><span style="display:none">Hidden label prefix</span>Visible label</a>
+                  <span class="screen-reader-text">Visual-only noise</span>
+                  <ul>
+                    <li><svg aria-hidden="true"><path d="M0 0"></path></svg></li>
+                    <li><span style="display:none">Hidden label</span></li>
+                    <li><img src="/item.png" alt="Labeled item"></li>
+                    <li><a href="/shown">Visible link</a></li>
+                  </ul>
+                  <table>
+                    <tr><th>Name</th><th>Value</th></tr>
+                    <tr><td>Alpha</td><td>Ready</td></tr>
+                  </table>
+                </main>
+            "#,
+            &url,
+        )
+        .unwrap();
+
+        let markdown = document.markdown(None);
+        assert!(markdown.contains("Visible text"));
+        assert!(markdown.contains("- Visible link"));
+        assert!(markdown.contains("- Labeled item"));
+        assert!(markdown.contains("| Name | Value |\n| Alpha | Ready |"));
+        for hidden in [
+            "Inline hidden text",
+            "Ancestor hidden text",
+            "Hidden link",
+            "Hidden label prefix",
+            "Visual-only noise",
+            "Hidden label",
+        ] {
+            assert!(
+                !markdown.contains(hidden),
+                "unexpected {hidden:?} in {markdown:?}"
+            );
+        }
+        assert!(
+            !markdown.contains("- \n"),
+            "empty list item in {markdown:?}"
+        );
+        assert!(
+            document
+                .links()
+                .iter()
+                .all(|link| link.href.path() != "/hidden")
+        );
+        assert_eq!(
+            document
+                .links()
+                .iter()
+                .find(|link| link.href.path() == "/label")
+                .unwrap()
+                .title,
+            "Visible label"
         );
     }
 

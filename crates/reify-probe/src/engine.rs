@@ -29,6 +29,89 @@ const MAX_BODY: usize = 1024 * 1024;
 const MAX_RENDERED_HTML: usize = 512 * 1024;
 const NETWORK_QUIET_WINDOW: Duration = Duration::from_millis(200);
 const NAVIGATION_CAP: Duration = Duration::from_secs(10);
+const RENDERED_DOM_SNAPSHOT: &str = r#"(()=>{
+ const root=document.documentElement;
+ if(!root)return {url:location.href,title:document.title,links:[],html:''};
+ const blocked=new Set(['script','style','template','svg','noscript']);
+ const voidTags=new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr']);
+ const encoder=new TextEncoder();
+ const maxNodes=16384,maxDepth=48;
+ let nodes=0,remaining=524288;
+ const links=[];
+ const bytes=value=>encoder.encode(value).length;
+ const escapeText=value=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+ const escapeAttribute=value=>escapeText(value).replace(/"/g,'&quot;');
+ const visuallyHidden=element=>{
+  const style=getComputedStyle(element);
+  if(style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||Number(style.opacity)===0)return true;
+  const rect=element.getBoundingClientRect();
+  if((style.position==='absolute'||style.position==='fixed')&&(rect.right< -1000||rect.bottom< -1000))return true;
+  const clipped=style.clip.replace(/\s/g,'').toLowerCase()==='rect(0px,0px,0px,0px)'
+   ||style.clipPath.replace(/\s/g,'').toLowerCase()==='inset(50%)'
+   ||style.clipPath.replace(/\s/g,'').toLowerCase()==='circle(0px)';
+  return clipped&&(rect.width<=1||rect.height<=1)
+   ||(style.position==='absolute'&&(rect.width<=1&&rect.height<=1)&&(style.overflow==='hidden'||style.overflow==='clip'));
+ };
+ const copy=(source,depth)=>{
+  if(depth>maxDepth||nodes>=maxNodes||remaining<=0)return '';
+  nodes++;
+  if(source.nodeType===Node.TEXT_NODE){
+   let length=source.data.length;
+   let text=escapeText(source.data);
+   if(bytes(text)>remaining){
+    let low=0,high=length;
+    while(low<high){
+     const middle=Math.ceil((low+high)/2);
+     if(bytes(escapeText(source.data.slice(0,middle)))<=remaining)low=middle;
+     else high=middle-1;
+    }
+    length=low;
+    if(length>0&&/[\uD800-\uDBFF]$/.test(source.data.slice(0,length)))length--;
+    text=escapeText(source.data.slice(0,length));
+   }
+   remaining-=bytes(text);
+   return text;
+  }
+  if(source.nodeType!==Node.ELEMENT_NODE)return '';
+  const tag=source.localName.toLowerCase();
+  if(blocked.has(tag)||source.namespaceURI==='http://www.w3.org/2000/svg'||source.hasAttribute('hidden')||source.getAttribute('aria-hidden')==='true'||visuallyHidden(source))return '';
+  let attributes='';
+  for(const attr of Array.from(source.attributes)){
+   const name=attr.name.toLowerCase();
+   if(name==='value'||name==='selected'||name==='is'||name.startsWith('on'))continue;
+   const rendered=` ${name}="${escapeAttribute(attr.value)}"`;
+   const cost=bytes(rendered);
+   if(cost>remaining)continue;
+   remaining-=cost;
+   attributes+=rendered;
+  }
+  const opening=`<${tag}${attributes}>`;
+  const closing=voidTags.has(tag)?'':`</${tag}>`;
+  const wrapperCost=bytes(opening)+bytes(closing);
+  if(wrapperCost>remaining)return '';
+  remaining-=wrapperCost;
+  if(tag==='a'){
+   const href=source.getAttribute('href');
+   if(href)try{links.push(new URL(href,location.href).href)}catch{}
+  }
+  if(voidTags.has(tag))return opening;
+  let children;
+  if(source.shadowRoot)children=source.shadowRoot.childNodes;
+  else if(tag==='slot'){
+   const assigned=source.assignedNodes({flatten:true});
+   children=assigned.length?assigned:source.childNodes;
+  }else if(tag==='textarea')children=[];
+  else children=source.childNodes;
+  let content='';
+  for(const child of Array.from(children)){
+   content+=copy(child,depth+1);
+   if(nodes>=maxNodes||remaining<=0)break;
+  }
+  return opening+content+closing;
+ };
+ const html=copy(root,0);
+ return {url:location.href,title:document.title,links:links.slice(0,512),html};
+})()"#;
 type PendingBody = ((u64, String), CapturedFrame);
 
 #[cfg(test)]
@@ -457,7 +540,13 @@ impl ProbeEngine {
                 }
             }
         }
-        let page = cdp.command("Runtime.evaluate", json!({"expression":"(()=>{const root=document.documentElement;let html='';if(root){const clone=root.cloneNode(true);clone.querySelectorAll('script,style,template,svg').forEach(n=>n.remove());clone.querySelectorAll('input').forEach(n=>n.removeAttribute('value'));html=clone.outerHTML.slice(0,524288);}return {url:location.href,title:document.title,links:Array.from(document.querySelectorAll('a[href]')).slice(0,512).map(a=>a.href),html};})()","returnByValue":true}), Some(&session)).await?;
+        let page = cdp
+            .command(
+                "Runtime.evaluate",
+                json!({"expression": RENDERED_DOM_SNAPSHOT, "returnByValue":true}),
+                Some(&session),
+            )
+            .await?;
         if page.get("exceptionDetails").is_some() {
             return Err(failure("page inspection", "script evaluation failed"));
         }
