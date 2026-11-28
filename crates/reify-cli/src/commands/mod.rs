@@ -499,7 +499,8 @@ where
                     return Err(failure("session file exceeds 1 MiB"));
                 }
                 let sessions: HashMap<String, reify_core::domain::AuthContext> =
-                    serde_json::from_slice(&bytes)?;
+                    serde_json::from_slice(&bytes)
+                        .map_err(|_| failure("invalid bridge session file"))?;
                 for (domain, auth) in sessions {
                     bridge.store().insert(&domain, auth).await?;
                 }
