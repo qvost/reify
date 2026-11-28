@@ -28,6 +28,7 @@ const MAX_FRAMES: usize = 512;
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_RENDERED_HTML: usize = 512 * 1024;
 const NETWORK_QUIET_WINDOW: Duration = Duration::from_millis(200);
+const NAVIGATION_CAP: Duration = Duration::from_secs(10);
 type PendingBody = ((u64, String), CapturedFrame);
 
 #[cfg(test)]
@@ -420,7 +421,8 @@ impl ProbeEngine {
                 }
                 let previous = capture.completed.len();
                 let navigations = capture.document_requests;
-                // Both passes share this deadline and the outer probe timeout.
+                // Non-navigating passes share this deadline. An admitted
+                // document gets its own finite cap inside observe.
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(750);
                 capture
                     .observe(cdp, &session, &target.url, events, Some(deadline))
@@ -526,6 +528,20 @@ fn bounded_rendered_document(url: &Url, html: Option<&str>) -> Option<RenderedDo
 fn decode_body(response: &Value) -> Option<Value> {
     crate::protocol::decode_response(response, &HashMap::new()).ok()
 }
+struct Navigation {
+    request_id: String,
+    deadline: tokio::time::Instant,
+    html_complete: bool,
+}
+impl Navigation {
+    fn new(request_id: &str) -> Self {
+        Self {
+            request_id: request_id.to_owned(),
+            deadline: tokio::time::Instant::now() + NAVIGATION_CAP,
+            html_complete: false,
+        }
+    }
+}
 #[derive(Default)]
 struct Capture {
     websockets: crate::websocket::Capture,
@@ -589,23 +605,14 @@ impl Capture {
         deadline: Option<tokio::time::Instant>,
     ) -> Result<(), ReifyError> {
         let mut bodies = FuturesUnordered::new();
-        let mut loaded = deadline.is_some();
-        let mut navigated = false;
+        let mut document_ready = deadline.is_some();
+        let mut navigation: Option<Navigation> = None;
         let mut last_activity = tokio::time::Instant::now();
         loop {
             let quiet = last_activity + NETWORK_QUIET_WINDOW;
-            // The short action window bounds XHR/debounce observation. A started
-            // document navigation needs a separate finite allowance so its
-            // canonical redirects and HTML can finish while Fetch stays guarded.
-            let effective_deadline = deadline.map(|deadline| {
-                if !loaded {
-                    deadline + Duration::from_secs(4)
-                } else if navigated {
-                    deadline.max(quiet).min(deadline + Duration::from_secs(4))
-                } else {
-                    deadline
-                }
-            });
+            // Redirects and event chatter cannot reset the first admitted
+            // document's cap. The outer probe deadline still covers every await.
+            let effective_deadline = navigation.as_ref().map(|nav| nav.deadline).or(deadline);
             tokio::select! {
                 biased;
                 _ = async {
@@ -614,7 +621,7 @@ impl Capture {
                         None => std::future::pending().await,
                     }
                 } => {
-                    if !loaded {
+                    if navigation.is_some() || !document_ready {
                         // Do not leave a paused navigation blocking the final
                         // Runtime inspection after the finite allowance expires.
                         cdp.command("Page.stopLoading", json!({}), Some(session)).await?;
@@ -636,6 +643,18 @@ impl Capture {
                         let request = &event.params["request"];
                         let allowed = request["url"].as_str().and_then(|url| Url::parse(url).ok())
                             .filter(|url| self.discovery.as_ref().is_some_and(|discovery| discovery.allows(url, request["method"].as_str().unwrap_or(""), event.params["networkId"].as_str())));
+                        let allowed_request = allowed.is_some();
+                        if allowed_request && deadline.is_some()
+                            && event.params["resourceType"] == "Document"
+                            && let Some(id) = event.params["networkId"].as_str()
+                        {
+                            let nav = navigation.get_or_insert_with(|| Navigation::new(id));
+                            if nav.request_id != id || !nav.html_complete {
+                                nav.request_id = id.to_owned();
+                                nav.html_complete = false;
+                                document_ready = false;
+                            }
+                        }
                         let mut params = json!({"requestId":event.params["requestId"]});
                         let method = if let Some(url) = allowed {
                             if url.scheme() == "http" && self.discovery.as_ref().is_some_and(|discovery| discovery.page.scheme() == "https") {
@@ -649,13 +668,26 @@ impl Capture {
                             "Fetch.failRequest"
                         };
                         cdp.command(method, params, Some(session)).await?;
-                        last_activity = tokio::time::Instant::now();
+                        if !navigation.as_ref().is_some_and(|nav| nav.html_complete)
+                            || (allowed_request && !filter::is_static_type(event.params["resourceType"].as_str().unwrap_or("")))
+                        {
+                            last_activity = tokio::time::Instant::now();
+                        }
                         continue;
                     }
-                    // A form/link action can start another document. Its scripts
-                    // must finish loading before this observation can settle.
-                    if event.method == "Network.requestWillBeSent" && event.params["type"] == "Document" { loaded = false; navigated = true; self.document_requests = self.document_requests.saturating_add(1); }
-                    if event.method == "Page.loadEventFired" { loaded = true; last_activity = tokio::time::Instant::now(); }
+                    let document_request = (event.method == "Network.requestWillBeSent" && event.params["type"] == "Document")
+                        .then(|| event.params["requestId"].as_str().map(str::to_owned)).flatten();
+                    if document_request.is_some() { self.document_requests = self.document_requests.saturating_add(1); }
+                    // Search HTML can stand alone. Other form navigations may
+                    // still need their blocking scripts to expose API traffic.
+                    let completed_html = event.method == "Network.loadingFinished"
+                        && navigation.as_ref().is_some_and(|nav| {
+                            event.params["requestId"].as_str() == Some(nav.request_id.as_str())
+                                && self.pending.get(&nav.request_id).is_some_and(|(_, frame)| {
+                                    filter::is_html_form(frame) && crate::discovery::search_response(&frame.url)
+                                })
+                        });
+                    if event.method == "Page.loadEventFired" { document_ready = true; last_activity = tokio::time::Instant::now(); }
                     let was_pending=self.has_pending_requests();
                     if let Some((sequence, frame)) = self.event(&mut event, target)? {
                         if bodies.len() >= 16 { return Err(failure("capture", "response concurrency limit exceeded")); }
@@ -664,9 +696,23 @@ impl Capture {
                             (sequence.0, frame, response)
                         });
                     }
+                    if let Some(id) = document_request
+                        && self.pending.contains_key(&id)
+                    {
+                        document_ready = false;
+                        if deadline.is_some() {
+                            let nav = navigation.get_or_insert_with(|| Navigation::new(&id));
+                            nav.request_id = id;
+                            nav.html_complete = false;
+                        }
+                    }
+                    if completed_html && let Some(nav) = &mut navigation {
+                        nav.html_complete = true;
+                        document_ready = true;
+                    }
                     if was_pending || self.has_pending_requests() { last_activity = tokio::time::Instant::now(); }
                 }
-                _ = tokio::time::sleep_until(quiet), if loaded && !self.has_pending_requests() && bodies.is_empty() => break,
+                _ = tokio::time::sleep_until(quiet), if document_ready && !self.has_pending_requests() && bodies.is_empty() => break,
             }
         }
         Ok(())
