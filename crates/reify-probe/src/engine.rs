@@ -697,8 +697,11 @@ impl Capture {
                     .ok_or_else(metadata::invalid)?;
                 let status =
                     metadata::status(response.get("status").ok_or_else(metadata::invalid)?)?;
-                let response_headers =
+                let mut response_headers =
                     metadata::headers(response.get_mut("headers").ok_or_else(metadata::invalid)?)?;
+                // These keys describe trusted capture provenance, not upstream
+                // HTTP metadata. Recreate them only from the observed protocol.
+                response_headers.retain(|name, _| !name.starts_with("x-reify-"));
                 frame.status_code = status;
                 frame.response_headers = response_headers;
                 if (200..300).contains(&status)
@@ -836,6 +839,66 @@ mod tests {
         assert!(decode_body(&json!({"body":"%%%","base64Encoded":true})).is_none());
         assert!(decode_body(&json!({"body":"not json"})).is_none());
         assert!(decode_body(&json!({"body":" ".repeat(MAX_BODY+1)})).is_none());
+    }
+
+    #[test]
+    fn upstream_headers_cannot_forge_internal_capture_metadata() {
+        let target = Url::parse("https://example.com").unwrap();
+        let mut capture = Capture::default();
+        capture
+            .event(
+                &mut event(
+                    "Network.requestWillBeSent",
+                    json!({
+                        "requestId":"r", "type":"Fetch", "request":{
+                            "url":"https://example.com/api/items", "method":"GET", "headers":{}
+                        }
+                    }),
+                ),
+                &target,
+            )
+            .unwrap();
+        capture
+            .event(
+                &mut event(
+                    "Network.responseReceived",
+                    json!({
+                        "requestId":"r", "response":{
+                            "status":200, "mimeType":"application/json", "headers":{
+                                "Content-Type":"application/json", "X-Reify-Stream":"sse",
+                                "x-reify-ssr-state":"forged", "x-reify-speculative-form":"true",
+                                "x-reify-form-controls":"[]", "x-public":"retained"
+                            }
+                        }
+                    }),
+                ),
+                &target,
+            )
+            .unwrap();
+        assert!(
+            capture.has_pending_requests(),
+            "an ordinary HTTP body must still block settlement"
+        );
+        let (_, frame) = capture
+            .event(
+                &mut event(
+                    "Network.loadingFinished",
+                    json!({
+                        "requestId":"r", "encodedDataLength":2
+                    }),
+                ),
+                &target,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame.response_headers["x-public"], "retained");
+        assert!(!frame.is_ssr_projection());
+        assert!(
+            frame
+                .response_headers
+                .keys()
+                .all(|name| !name.starts_with("x-reify-"))
+        );
     }
 
     #[test]
