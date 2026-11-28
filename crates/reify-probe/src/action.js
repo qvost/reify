@@ -1,6 +1,6 @@
 ({ term, goal }) => {
     const forbidden = /password|email|tel|phone|address|account|user|customer|token|secret|payment|card|delete|checkout/i;
-    const destructive = /(?:^|[^a-z0-9])(delete|remove|checkout|pay|buy|logout|signout|purchase|reset|destroy|unsubscribe|log\s*out|sign\s*out)(?:$|[^a-z0-9])/i;
+    const destructive = /(?:^|[^a-z0-9])(delete|remove|create|update|send|checkout|pay|buy|logout|signout|purchase|reset|destroy|unsubscribe|log\s*out|sign\s*out)(?:$|[^a-z0-9])/i;
     const unsafeText = text => {
         try { text = decodeURIComponent(text); } catch { return true; }
         if (/%[0-9a-f]{2}/i.test(text)) return true;

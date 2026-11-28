@@ -526,10 +526,11 @@ async fn pagination_uses_explicit_read_labels_or_navigation_context_and_clicks_o
 async fn destructive_tabs_pagination_and_post_controls_are_never_activated() {
     let mut html = String::new();
     for label in [
-        "Delete", "Remove", "Checkout", "Pay", "Buy", "Logout", "Log out", "Sign out",
+        "Delete", "Remove", "Checkout", "Pay", "Buy", "Logout", "Log out", "Sign out", "Create",
+        "Update", "Send",
     ] {
         html.push_str(&format!(
-            r#"<button role="tab" onclick="fetch('/api/unsafe-tab')">{label}</button>
+            r#"<button role="tab" onclick="fetch('/api/unsafe-tab',{{method:'POST'}})">{label}</button>
             <button onclick="fetch('/api/unsafe-page')">Load more {label}</button>"#
         ));
     }
