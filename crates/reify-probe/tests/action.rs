@@ -43,7 +43,18 @@ impl Fixture {
                     let request = String::from_utf8(request).unwrap();
                     let path = request.split_whitespace().nth(1).unwrap();
                     recorded.lock().unwrap().push(path.into());
-                    let (mime, body) = if path.starts_with("/api/") {
+                    let (mime, body) = if path.starts_with("/delayed-script.js") {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                        (
+                            "application/javascript",
+                            "fetch('/api/search'+location.search)".into(),
+                        )
+                    } else if path.starts_with("/results/delayed") {
+                        (
+                            "text/html",
+                            "<script src='/delayed-script.js'></script>".into(),
+                        )
+                    } else if path.starts_with("/api/") {
                         if path.starts_with("/api/hang") {
                             tokio::time::sleep(Duration::from_secs(2)).await;
                         }
@@ -184,6 +195,28 @@ async fn safe_get_form_navigation_is_observed_without_a_second_action() {
     assert_eq!(output.frames[0].url.query(), Some("q=test"));
     assert_eq!(output.final_url.path(), "/results");
     assert!(output.frames[0].response_body.is_some());
+}
+
+#[tokio::test]
+async fn safe_get_form_navigation_waits_for_the_new_document_to_load() {
+    let Some(fixture) = Fixture::new(
+        r#"<form action="/results/delayed"><input type="search" name="q"></form>"#.into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("search")).await else {
+        return;
+    };
+    assert_eq!(output.final_url.path(), "/results/delayed");
+    assert!(
+        output
+            .frames
+            .iter()
+            .any(|frame| { frame.url.path() == "/api/search" && frame.response_body.is_some() }),
+        "the new document's blocking script must be observed before settling"
+    );
 }
 
 #[tokio::test]

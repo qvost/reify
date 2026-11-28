@@ -534,6 +534,9 @@ impl Capture {
                 event = events.recv() => {
                     let mut event = event.ok_or_else(|| failure("CDP events", "socket closed or event queue overflowed"))?;
                     if event.session_id.as_deref() != Some(session) { continue; }
+                    // A form/link action can start another document. Its scripts
+                    // must finish loading before this observation can settle.
+                    if event.method == "Network.requestWillBeSent" && event.params["type"] == "Document" { loaded = false; }
                     if event.method == "Page.loadEventFired" { loaded = true; last_activity = tokio::time::Instant::now(); }
                     let was_pending=self.has_pending_requests();
                     if let Some((sequence, frame)) = self.event(&mut event, target)? {
