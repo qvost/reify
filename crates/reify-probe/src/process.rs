@@ -3,12 +3,13 @@ use crate::failure;
 use reify_core::ReifyError;
 use std::{
     io::{BufRead, BufReader},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, LazyLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
-use tokio::sync::oneshot;
+use tokio::sync::{Mutex, Notify, OwnedMutexGuard, oneshot};
 use url::Url;
 mod admission;
 use admission::{Lease, Registry};
@@ -293,6 +294,211 @@ impl ChromiumProcess {
     /// Announced endpoint; discovery uses its port with `/json/version`.
     pub fn endpoint(&self) -> &Url {
         &self.endpoint
+    }
+
+    fn is_running(&self) -> bool {
+        let Some(process) = self._owner.0.as_ref() else {
+            return false;
+        };
+        #[cfg(target_os = "linux")]
+        {
+            let state = std::fs::read_to_string(format!("/proc/{}/stat", process.child.id()))
+                .ok()
+                .and_then(|stat| stat.rsplit_once(')').map(|(_, suffix)| suffix.to_owned()))
+                .and_then(|suffix| suffix.split_whitespace().next().map(str::to_owned));
+            state.is_some_and(|state| state != "Z" && state != "X")
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            process
+                .reader
+                .as_ref()
+                .is_some_and(|reader| !reader.is_finished())
+        }
+    }
+
+    #[cfg(test)]
+    fn id(&self) -> Option<u32> {
+        self._owner.0.as_ref().map(|process| process.child.id())
+    }
+}
+
+/// A serialized, bounded owner for one reusable headless Chromium process.
+#[derive(Clone)]
+pub(crate) struct BrowserPool {
+    inner: Arc<BrowserPoolInner>,
+}
+
+struct BrowserPoolInner {
+    binary: Option<PathBuf>,
+    max_probes: NonZeroUsize,
+    idle_ttl: Duration,
+    state: Arc<Mutex<BrowserPoolState>>,
+    idle_changed: Arc<Notify>,
+}
+
+struct BrowserPoolState {
+    process: Option<ChromiumProcess>,
+    probes: usize,
+    idle_since: Option<Instant>,
+    reaper_started: bool,
+}
+
+pub(crate) struct BrowserLease {
+    state: OwnedMutexGuard<BrowserPoolState>,
+    max_probes: NonZeroUsize,
+    idle_ttl: Duration,
+    idle_changed: Arc<Notify>,
+    context_open: bool,
+    invalidated: bool,
+}
+
+impl BrowserPool {
+    pub(crate) fn new(
+        binary: Option<PathBuf>,
+        max_probes: NonZeroUsize,
+        idle_ttl: Duration,
+    ) -> Self {
+        Self {
+            inner: Arc::new(BrowserPoolInner {
+                binary,
+                max_probes,
+                idle_ttl,
+                state: Arc::new(Mutex::new(BrowserPoolState {
+                    process: None,
+                    probes: 0,
+                    idle_since: None,
+                    reaper_started: false,
+                })),
+                idle_changed: Arc::new(Notify::new()),
+            }),
+        }
+    }
+
+    pub(crate) async fn acquire(&self) -> Result<BrowserLease, ReifyError> {
+        let mut state = self.inner.state.clone().lock_owned().await;
+        if !state.reaper_started && !self.inner.idle_ttl.is_zero() {
+            state.reaper_started = true;
+            let weak = Arc::downgrade(&self.inner);
+            let idle_ttl = self.inner.idle_ttl;
+            tokio::spawn(async move {
+                loop {
+                    let Some(inner) = weak.upgrade() else {
+                        break;
+                    };
+                    let changed = inner.idle_changed.clone();
+                    let notified = changed.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    let expires_at = {
+                        let state = inner.state.lock().await;
+                        state
+                            .idle_since
+                            .and_then(|idle_since| idle_since.checked_add(idle_ttl))
+                    };
+                    drop(inner);
+
+                    let expired = if let Some(expires_at) = expires_at {
+                        tokio::select! {
+                            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(expires_at)) => true,
+                            _ = &mut notified => false,
+                        }
+                    } else {
+                        notified.await;
+                        false
+                    };
+                    if expired {
+                        let Some(inner) = weak.upgrade() else {
+                            break;
+                        };
+                        let mut state = inner.state.lock().await;
+                        if state
+                            .idle_since
+                            .is_some_and(|idle_since| idle_since.elapsed() >= idle_ttl)
+                        {
+                            state.process.take();
+                            state.probes = 0;
+                            state.idle_since = None;
+                        }
+                    }
+                }
+            });
+        }
+
+        let dead = state
+            .process
+            .as_ref()
+            .is_some_and(|process| !process.is_running());
+        let expired = state
+            .idle_since
+            .is_some_and(|idle_since| idle_since.elapsed() >= self.inner.idle_ttl);
+        if dead || expired || state.probes >= self.inner.max_probes.get() {
+            state.process.take();
+            state.probes = 0;
+            state.idle_since = None;
+        }
+        if state.process.is_none() {
+            state.process =
+                Some(ChromiumProcess::launch_optional(self.inner.binary.clone()).await?);
+        }
+        state.idle_since = None;
+        Ok(BrowserLease {
+            state,
+            max_probes: self.inner.max_probes,
+            idle_ttl: self.inner.idle_ttl,
+            idle_changed: self.inner.idle_changed.clone(),
+            context_open: false,
+            invalidated: false,
+        })
+    }
+}
+
+impl BrowserLease {
+    pub(crate) fn endpoint(&self) -> Result<&Url, ReifyError> {
+        self.state
+            .process
+            .as_ref()
+            .map(ChromiumProcess::endpoint)
+            .ok_or_else(|| failure("browser pool", "lease has no process"))
+    }
+
+    pub(crate) fn context_opening(&mut self) {
+        self.context_open = true;
+    }
+
+    pub(crate) fn context_disposed(&mut self) {
+        self.context_open = false;
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.invalidated = true;
+    }
+
+    #[cfg(test)]
+    fn process_id(&self) -> Option<u32> {
+        self.state.process.as_ref().and_then(ChromiumProcess::id)
+    }
+}
+
+impl Drop for BrowserLease {
+    fn drop(&mut self) {
+        if self.context_open || self.invalidated || self.idle_ttl.is_zero() {
+            self.state.process.take();
+            self.state.probes = 0;
+            self.state.idle_since = None;
+            self.idle_changed.notify_one();
+            return;
+        }
+
+        self.state.probes += 1;
+        if self.state.probes >= self.max_probes.get() {
+            self.state.process.take();
+            self.state.probes = 0;
+            self.state.idle_since = None;
+        } else {
+            self.state.idle_since = Some(Instant::now());
+        }
+        self.idle_changed.notify_one();
     }
 }
 
