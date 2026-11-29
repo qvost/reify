@@ -65,7 +65,7 @@ impl Fixture {
             .env("XDG_DATA_HOME", self.root.join("data"))
             .env("LOCALAPPDATA", self.root.join("data"))
             .env("PATH", self.root.join("bin"))
-            .args(["--color", "never", "doctor"]);
+            .args(["--port", "0", "--color", "never", "doctor"]);
         command
     }
 
@@ -254,7 +254,7 @@ fn healthy_json_discovers_chromium_redacts_secrets_and_preserves_storage() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     let report = report(&output);
-    assert_eq!(report["status"], "pass");
+    assert_eq!(report["status"], "pass", "{report}");
     assert_eq!(check(&report, "chromium")["status"], "pass");
     assert!(
         check(&report, "chromium")["message"]
