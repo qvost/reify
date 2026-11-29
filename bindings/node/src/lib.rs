@@ -14,6 +14,16 @@ use napi::{
 use napi_derive::napi;
 use reify_bindings::{self as api, Transport, TransportOptions};
 use reify_core::ReifyError;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static COMPILER_JOBS: AtomicUsize = AtomicUsize::new(0);
+
+struct CompilerJob;
+impl Drop for CompilerJob {
+    fn drop(&mut self) {
+        COMPILER_JOBS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 fn node_error(env: &Env, error: ReifyError) -> napi::Error {
     let (code, message) = api::public_error(&error);
@@ -71,6 +81,123 @@ pub fn render_request_json(
     arguments_json: String,
 ) -> napi::Result<String> {
     api::render_request_json(&tool_json, &arguments_json).map_err(|error| node_error(&env, error))
+}
+
+#[napi]
+pub fn parse_document_markdown(
+    env: Env,
+    html: String,
+    url: String,
+    section: Option<String>,
+) -> napi::Result<String> {
+    api::parse_document_markdown(&html, &url, section.as_deref())
+        .map_err(|error| node_error(&env, error))
+}
+
+#[napi]
+pub fn parse_document_links(env: Env, html: String, url: String) -> napi::Result<String> {
+    api::parse_document_links(&html, &url).map_err(|error| node_error(&env, error))
+}
+
+#[napi]
+pub fn parse_document_contacts(env: Env, html: String, url: String) -> napi::Result<String> {
+    api::parse_document_contacts(&html, &url).map_err(|error| node_error(&env, error))
+}
+
+#[napi]
+pub fn lookup_profile(env: Env, url: String, goal: Option<String>) -> napi::Result<String> {
+    api::lookup_profile(&url, goal).map_err(|error| node_error(&env, error))
+}
+
+#[napi]
+pub fn list_profiles(env: Env) -> napi::Result<String> {
+    api::list_profiles().map_err(|error| node_error(&env, error))
+}
+
+fn offload<'env>(
+    env: &'env Env,
+    input_sizes: &[usize],
+    operation: impl FnOnce() -> Result<String, ReifyError> + Send + 'static,
+) -> napi::Result<PromiseRaw<'env, String>> {
+    if input_sizes.iter().any(|size| *size > api::MAX_JSON_BYTES) {
+        return Err(node_error(
+            env,
+            ReifyError::CapacityExceeded("binding compiler input"),
+        ));
+    }
+    COMPILER_JOBS
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            (count < 8).then_some(count + 1)
+        })
+        .map_err(|_| node_error(env, ReifyError::CapacityExceeded("binding compiler jobs")))?;
+    let job = CompilerJob;
+    env.spawn_future_with_callback(
+        async move {
+            napi::bindgen_prelude::spawn_blocking(move || {
+                let _job = job;
+                operation()
+            })
+            .await
+            .map_err(|_| napi::Error::from_reason("binding compiler worker unavailable"))
+        },
+        |env, result| result.map_err(|error| node_error(env, error)),
+    )
+}
+
+/// Infer a schema on a native worker while the JavaScript event loop continues.
+#[napi]
+pub fn induce_schema_json_async(
+    env: &Env,
+    samples_json: String,
+) -> napi::Result<PromiseRaw<'_, String>> {
+    offload(env, &[samples_json.len()], move || {
+        api::induce_schema_json(&samples_json)
+    })
+}
+
+/// Compile captured traffic on a native worker, preserving the synchronous form.
+#[napi]
+pub fn synthesize_json_async(
+    env: &Env,
+    url: String,
+    frames_json: String,
+    goal: Option<String>,
+    auth_json: Option<String>,
+) -> napi::Result<PromiseRaw<'_, String>> {
+    offload(
+        env,
+        &[
+            url.len(),
+            frames_json.len(),
+            goal.as_ref().map_or(0, String::len),
+            auth_json.as_ref().map_or(0, String::len),
+        ],
+        move || api::synthesize_json(&url, &frames_json, goal, auth_json.as_deref()),
+    )
+}
+
+/// Compile an explicit workflow on a native worker.
+#[napi]
+pub fn compile_workflow_json_async(
+    env: &Env,
+    recipe_json: String,
+    tools_json: String,
+) -> napi::Result<PromiseRaw<'_, String>> {
+    offload(env, &[recipe_json.len(), tools_json.len()], move || {
+        api::compile_workflow_json(&recipe_json, &tools_json)
+    })
+}
+
+/// Prepare, validate and render on a native worker.
+#[napi]
+pub fn render_request_json_async(
+    env: &Env,
+    tool_json: String,
+    arguments_json: String,
+) -> napi::Result<PromiseRaw<'_, String>> {
+    offload(env, &[tool_json.len(), arguments_json.len()], move || {
+        api::render_request_json(&tool_json, &arguments_json)
+    })
 }
 
 /// Prepared ordinary HTTP tool; reuses schema validation across renders.

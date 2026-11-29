@@ -69,6 +69,50 @@ test('Node ESM imports expose the same named native functions', async () => {
   const esm = await import(pathToFileURL(require.resolve(packagePath)))
   assert.equal(esm.HttpClient, reify.HttpClient)
   assert.equal(esm.induceSchemaJson('[1,2]'), reify.induceSchemaJson('[1,2]'))
+  assert.equal(esm.ReifyError, reify.ReifyError)
+  assert.equal(esm.synthesizeJsonAsync, reify.synthesizeJsonAsync)
+})
+
+test('document and embedded catalog helpers use the native core', () => {
+  const html = "<main><h1>Research</h1><a href='/about'>About</a><a href='mailto:research@example.com'>Contact</a></main>"
+  assert.match(reify.parseDocumentMarkdown(html, 'https://example.com'), /Research/)
+  assert.ok(JSON.parse(reify.parseDocumentLinks(html, 'https://example.com')).some(link => link.href === 'https://example.com/about'))
+  assert.ok(JSON.parse(reify.parseDocumentContacts(html, 'https://example.com')).emails.includes('research@example.com'))
+  assert.ok(JSON.parse(reify.listProfiles()).length > 0)
+  assert.equal(JSON.parse(reify.lookupProfile('https://news.ycombinator.com')).name, 'Hacker News')
+  assert.equal(JSON.parse(reify.lookupProfile('https://unmatched.example')), null)
+})
+
+test('async compiler helpers yield, preserve results and reject ReifyError instances', async () => {
+  const samples = JSON.stringify(Array.from({ length: 1024 }, (_, i) => ({ id: i, title: `item-${i}` })))
+  let ticked = false
+  const tick = new Promise(resolve => setImmediate(() => { ticked = true; resolve() }))
+  const pending = reify.induceSchemaJsonAsync(samples)
+  assert.ok(pending instanceof Promise)
+  await tick
+  assert.ok(ticked)
+  assert.deepEqual(JSON.parse(await pending), JSON.parse(reify.induceSchemaJson(samples)))
+  const output = JSON.parse(await reify.synthesizeJsonAsync('http://127.0.0.1:1', captures))
+  assert.equal(output.primary_tool_name, JSON.parse(reify.synthesizeJson('http://127.0.0.1:1', captures)).primary_tool_name)
+  const tool = JSON.stringify(output.tools[0])
+  assert.equal(await reify.renderRequestJsonAsync(tool, '{"q":"async"}'), reify.renderRequestJson(tool, '{"q":"async"}'))
+  await assert.rejects(reify.induceSchemaJsonAsync('{}'), error => error instanceof reify.ReifyError && error.code === 'REIFY_JSON')
+  assert.throws(() => reify.induceSchemaJson('{}'), error => error instanceof reify.ReifyError)
+})
+
+test('response decoding preserves bytes and Symbol.dispose closes clients and sessions', async t => {
+  const { url } = await fixture(t)
+  const output = JSON.parse(reify.synthesizeJson(url, captures.replaceAll('http://127.0.0.1:1', url)))
+  const session = new reify.PreparedSession(JSON.stringify(output.tools[0]))
+  const response = await session.call('{"q":"decoded"}')
+  assert.equal(response.json().items[0].title, 'decoded')
+  assert.equal(response.text(), response.body.toString())
+  session[Symbol.dispose]()
+  assert.equal(session.closed, true)
+  const client = new reify.HttpClient()
+  assert.equal((await client.request('GET', url)).text(), 'hello')
+  client[Symbol.dispose]()
+  assert.equal(client.closed, true)
 })
 
 test('capture to synthesis to rendering to real in-process HTTP', async t => {

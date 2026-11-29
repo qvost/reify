@@ -106,6 +106,38 @@ fn render_request_json(py: Python<'_>, tool_json: &str, arguments_json: &str) ->
     detached(py, || api::render_request_json(tool_json, arguments_json))
 }
 
+#[pyfunction]
+#[pyo3(signature = (html, url, section=None))]
+fn parse_document_markdown(
+    py: Python<'_>,
+    html: &str,
+    url: &str,
+    section: Option<&str>,
+) -> PyResult<String> {
+    detached(py, || api::parse_document_markdown(html, url, section))
+}
+
+#[pyfunction]
+fn parse_document_links(py: Python<'_>, html: &str, url: &str) -> PyResult<String> {
+    detached(py, || api::parse_document_links(html, url))
+}
+
+#[pyfunction]
+fn parse_document_contacts(py: Python<'_>, html: &str, url: &str) -> PyResult<String> {
+    detached(py, || api::parse_document_contacts(html, url))
+}
+
+#[pyfunction]
+#[pyo3(signature = (url, goal=None))]
+fn lookup_profile(py: Python<'_>, url: &str, goal: Option<String>) -> PyResult<String> {
+    detached(py, || api::lookup_profile(url, goal))
+}
+
+#[pyfunction]
+fn list_profiles(py: Python<'_>) -> PyResult<String> {
+    detached(py, api::list_profiles)
+}
+
 /// Prepared ordinary HTTP tool; reuses schema validation across renders.
 #[pyclass(frozen, module = "reify._native")]
 struct PreparedPlan(api::PreparedPlan);
@@ -160,6 +192,20 @@ impl PreparedSession {
         self.0.close().map_err(|error| python_error(py, error))
     }
 
+    fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __exit__(
+        &self,
+        py: Python<'_>,
+        _exc_type: &Bound<'_, PyAny>,
+        _exc_value: &Bound<'_, PyAny>,
+        _traceback: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        self.close(py)
+    }
+
     #[pyo3(signature = (arguments_json, headers_json="[]"))]
     fn call(
         &self,
@@ -192,6 +238,26 @@ struct HttpResponse {
     headers: Vec<(String, Py<PyBytes>)>,
     #[pyo3(get)]
     body: Py<PyBytes>,
+}
+
+#[pymethods]
+impl HttpResponse {
+    /// Decode a copy of the retained bytes; the raw body remains available.
+    #[pyo3(signature = (encoding="utf-8", errors="strict"))]
+    fn text(&self, py: Python<'_>, encoding: &str, errors: &str) -> PyResult<String> {
+        self.body
+            .bind(py)
+            .call_method1("decode", (encoding, errors))?
+            .extract()
+    }
+
+    /// Parse JSON using Python's integer-preserving standard decoder.
+    fn json(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("json")?
+            .call_method1("loads", (self.body.bind(py),))?
+            .unbind())
+    }
 }
 
 /// Isolated pool with shared bounded runtime; requests release the Python GIL.
@@ -294,5 +360,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(synthesize_json, m)?)?;
     m.add_function(wrap_pyfunction!(compile_workflow_json, m)?)?;
     m.add_function(wrap_pyfunction!(render_request_json, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_document_markdown, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_document_links, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_document_contacts, m)?)?;
+    m.add_function(wrap_pyfunction!(lookup_profile, m)?)?;
+    m.add_function(wrap_pyfunction!(list_profiles, m)?)?;
     Ok(())
 }

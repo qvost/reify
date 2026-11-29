@@ -1,4 +1,5 @@
 """Run against the installed wheel, never a mock or Python fallback."""
+import asyncio
 import concurrent.futures
 import http.server
 import importlib.machinery
@@ -108,6 +109,38 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(schema["properties"]["id"]["type"], "integer")
         self.assertEqual(schema["required"], ["id"])
         self.assertEqual(reify.induce_schema_json("[]"), "{}")
+
+    def test_python_helpers_document_extraction_and_embedded_catalog(self):
+        self.assertEqual(reify.normalize_target("https://example.com/"), {"url": "https://example.com/", "goal": None})
+        self.assertEqual(reify.induce_schema([1, 2]), {"type": "integer"})
+        html = "<main><h1>Research</h1><p>Public methods.</p><a href='/about'>About</a><a href='mailto:research@example.com'>Contact</a></main>"
+        self.assertIn("Research", reify.parse_document_markdown(html, self.url))
+        self.assertIn({"title": "About", "href": self.url + "/about"}, reify.parse_document_links(html, self.url))
+        self.assertIn("research@example.com", reify.parse_document_contacts(html, self.url)["emails"])
+        self.assertTrue(reify.list_profiles())
+        self.assertEqual(reify.lookup_profile("https://news.ycombinator.com")["name"], "Hacker News")
+        self.assertIsNone(reify.lookup_profile("https://unmatched.example"))
+
+    def test_async_execution_yields_and_contexts_close_native_sessions(self):
+        async def exercise():
+            async with reify.HttpClient() as client:
+                request = asyncio.create_task(client.request_async("GET", self.url + "/slow", {"x-client": "async"}))
+                timer = asyncio.create_task(asyncio.sleep(0.02))
+                done, _ = await asyncio.wait([request, timer], return_when=asyncio.FIRST_COMPLETED)
+                self.assertIn(timer, done)
+                response = await request
+                self.assertEqual(response.text(), "x")
+                self.assertEqual(response.body, b"x")
+            self.assertTrue(client.closed)
+            frames = json.loads(CAPTURES.read_text().replace("http://127.0.0.1:1", self.url))
+            output = await reify.synthesize_async(self.url, frames)
+            self.assertEqual(await reify.induce_schema_async([1, 2]), {"type": "integer"})
+            with reify.PreparedSession(output["tools"][0]) as session:
+                response = await session.call_async({"q": "async-session"})
+                self.assertEqual(response.json()["items"][0]["title"], "async-session")
+                self.assertIn("async-session", response.text())
+            self.assertTrue(session.closed)
+        asyncio.run(exercise())
 
     def test_synthesize_render_and_execute_without_server_or_probe(self):
         frames = json.loads(CAPTURES.read_text())

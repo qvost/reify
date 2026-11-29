@@ -51,6 +51,7 @@ pub struct Transport(Arc<State>);
 
 /// A bounded, complete wire response. Duplicate headers and arbitrary byte values
 /// are preserved. Non-2xx HTTP statuses are returned normally.
+#[derive(Clone)]
 pub struct HttpResponse {
     /// Upstream HTTP status code.
     pub status: u16,
@@ -209,6 +210,9 @@ impl Transport {
 }
 
 impl PendingRequest {
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
     /// Run on the adapter's persistent Tokio runtime. One deadline spans runtime
     /// scheduling, headers, and the complete body. Dropping the future cancels it.
     pub async fn execute(self) -> Result<HttpResponse, ReifyError> {
