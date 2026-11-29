@@ -208,21 +208,16 @@ async fn trust_file(path: &Path) -> Check {
 
 async fn bridge_health(endpoint: &str) -> Check {
     let healthy = async {
-        let url = crate::args::parse_url(endpoint)
-            .ok()?
-            .join("/health")
-            .ok()?;
+        let endpoint = url::Url::parse(endpoint).ok()?;
+        reify_bridge::BridgeClient::validate_endpoint(&endpoint).ok()?;
+        let url = endpoint.join("/health").ok()?;
         let client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(2))
             .build()
             .ok()?;
-        let mut request = client.get(url);
-        if let Ok(token) = std::env::var("REIFY_BRIDGE_TOKEN") {
-            request = request.bearer_auth(token);
-        }
-        Some(request.send().await.ok()?.status().is_success())
+        Some(client.get(url).send().await.ok()?.status().is_success())
     }
     .await
         == Some(true);

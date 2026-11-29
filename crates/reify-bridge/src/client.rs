@@ -56,9 +56,8 @@ impl BridgeClient {
                 .map_err(|_| ReifyError::ExecutionError("invalid companion endpoint".into()))?,
         )
     }
-    /// Connect to an explicit HTTP loopback endpoint, including an ephemeral
-    /// test port. Remote hosts, URL secrets, paths, queries and fragments fail.
-    pub fn with_endpoint(token: String, endpoint: Url) -> Result<Self, ReifyError> {
+    /// Validate an HTTP literal loopback origin before any companion request.
+    pub fn validate_endpoint(endpoint: &Url) -> Result<(), ReifyError> {
         if endpoint.scheme() != "http"
             || !endpoint
                 .host_str()
@@ -78,6 +77,12 @@ impl BridgeClient {
                 "companion endpoint must be an HTTP loopback origin".into(),
             ));
         }
+        Ok(())
+    }
+    /// Connect to an explicit HTTP loopback endpoint, including an ephemeral
+    /// test port. Remote hosts, URL secrets, paths, queries and fragments fail.
+    pub fn with_endpoint(token: String, endpoint: Url) -> Result<Self, ReifyError> {
+        Self::validate_endpoint(&endpoint)?;
         if !(16..=256).contains(&token.len())
             || !token
                 .bytes()

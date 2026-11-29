@@ -450,3 +450,72 @@ fn timed_out_version_probe_is_killed_and_reaped_before_exit() {
             .success()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn bridge_health_uses_only_loopback_origins_and_sends_no_credentials() {
+    use std::io::{Read, Write};
+    let fixture = Fixture::new();
+    fixture.healthy();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        String::from_utf8(request).unwrap()
+    });
+    let output = fixture
+        .json()
+        .env("REIFY_BRIDGE_ENDPOINT", format!("http://{address}/"))
+        .env("REIFY_BRIDGE_TOKEN", "doctor-health-test-token-12345")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(check(&report(&output), "bridge_health")["status"], "pass");
+    let request = server.join().unwrap().to_ascii_lowercase();
+    assert!(request.starts_with("get /health http/1.1\r\n"));
+    assert!(!request.contains("authorization:"), "{request}");
+    assert!(!request.contains("cookie:"), "{request}");
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    for endpoint in [
+        format!("http://{address}/private"),
+        format!("http://{address}/?token=private"),
+        format!("http://{address}/#fragment"),
+        format!("http://user:private@{address}/"),
+        format!("http://localhost:{}/", address.port()),
+        format!("https://{address}/"),
+        format!("http://0.0.0.0:{}/", address.port()),
+    ] {
+        let output = fixture
+            .json()
+            .env("REIFY_BRIDGE_ENDPOINT", &endpoint)
+            .env("REIFY_BRIDGE_TOKEN", "doctor-health-test-token-12345")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(
+            check(&report(&output), "bridge_health")["status"],
+            "warn",
+            "{endpoint}"
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("private"));
+    }
+}
