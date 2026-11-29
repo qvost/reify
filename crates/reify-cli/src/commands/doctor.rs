@@ -65,15 +65,59 @@ pub(super) async fn run(cli: &Cli, json: bool) -> Result<(), CliError> {
             "cannot locate cache directory; set an absolute XDG_CACHE_HOME or HOME",
         ),
     });
+    match super::profiles::ProfilePaths::discover(
+        cli.profile_dir.clone(),
+        cli.profile_trust.clone(),
+    ) {
+        Ok(paths) => {
+            checks.push(directory("community_profiles", &paths.directory));
+            checks.push(trust_file(&paths.trust_file).await);
+        }
+        Err(error) => checks.push(Check::new(
+            "community_profiles",
+            Status::Warn,
+            error.to_string(),
+        )),
+    }
+    checks.push(match &cli.tenant_tokens {
+        None => Check::new(
+            "REIFY_TENANT_TOKENS",
+            Status::Pass,
+            "unset; scoped bearer authentication disabled",
+        ),
+        Some(path) => match super::load_tenant_tokens(path).await {
+            Ok(_) => Check::new(
+                "REIFY_TENANT_TOKENS",
+                Status::Pass,
+                "set; valid tenant identities",
+            ),
+            Err(_) => Check::new(
+                "REIFY_TENANT_TOKENS",
+                Status::Fail,
+                "invalid or unreadable tenant token configuration",
+            ),
+        },
+    });
     checks.push(
-        match super::profiles::ProfilePaths::discover(
-            cli.profile_dir.clone(),
-            cli.profile_trust.clone(),
-        ) {
-            Ok(paths) => directory("community_profiles", &paths.directory),
-            Err(error) => Check::new("community_profiles", Status::Warn, error.to_string()),
+        match tokio::net::TcpListener::bind((cli.host.as_str(), cli.port)).await {
+            Ok(_) => Check::new(
+                "gateway_port",
+                Status::Pass,
+                format!("{}:{} is available", cli.host, cli.port),
+            ),
+            Err(_) => Check::new(
+                "gateway_port",
+                Status::Warn,
+                format!(
+                    "{}:{} is unavailable; choose --port or reuse the running gateway",
+                    cli.host, cli.port
+                ),
+            ),
         },
     );
+    if let Some(endpoint) = std::env::var_os("REIFY_BRIDGE_ENDPOINT") {
+        checks.push(bridge_health(&endpoint.to_string_lossy()).await);
+    }
     let bridge_set = std::env::var_os("REIFY_BRIDGE_TOKEN").is_some();
     checks.push(Check::new(
         "REIFY_BRIDGE_TOKEN",
@@ -139,6 +183,58 @@ pub(super) async fn run(cli: &Cli, json: bool) -> Result<(), CliError> {
     } else {
         Ok(())
     }
+}
+
+async fn trust_file(path: &Path) -> Check {
+    use reify_core::profiles::registry::TrustStore;
+    let status = match tokio::fs::File::open(path).await {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            match file.take(64 * 1024 + 1).read_to_end(&mut bytes).await {
+                Ok(_) if TrustStore::from_json(&bytes).is_ok() => {
+                    (Status::Pass, "valid local trust policy")
+                }
+                _ => (Status::Fail, "invalid or unreadable local trust policy"),
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
+            Status::Pass,
+            "not configured; community profiles remain disabled",
+        ),
+        Err(_) => (Status::Fail, "cannot read local trust policy"),
+    };
+    Check::new("profile_trust", status.0, status.1).at(path)
+}
+
+async fn bridge_health(endpoint: &str) -> Check {
+    let healthy = async {
+        let url = crate::args::parse_url(endpoint)
+            .ok()?
+            .join("/health")
+            .ok()?;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(2))
+            .build()
+            .ok()?;
+        let mut request = client.get(url);
+        if let Ok(token) = std::env::var("REIFY_BRIDGE_TOKEN") {
+            request = request.bearer_auth(token);
+        }
+        Some(request.send().await.ok()?.status().is_success())
+    }
+    .await
+        == Some(true);
+    Check::new(
+        "bridge_health",
+        if healthy { Status::Pass } else { Status::Warn },
+        if healthy {
+            "configured bridge /health is reachable"
+        } else {
+            "configured bridge /health is unavailable"
+        },
+    )
 }
 
 async fn chromium(cli: &Cli) -> Check {

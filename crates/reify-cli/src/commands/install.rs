@@ -14,11 +14,12 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const AGENTS: [InstallAgent; 4] = [
+const AGENTS: [InstallAgent; 5] = [
     InstallAgent::Cursor,
     InstallAgent::Claude,
     InstallAgent::Windsurf,
     InstallAgent::Opencode,
+    InstallAgent::ClaudeDesktop,
 ];
 
 struct Environment {
@@ -58,6 +59,30 @@ impl Environment {
     }
 
     fn path(&self, agent: InstallAgent, global: bool) -> PathBuf {
+        if agent == InstallAgent::ClaudeDesktop {
+            let candidates = [
+                self.home
+                    .join("Library/Application Support/Claude/claude_desktop_config.json"),
+                env::var_os("APPDATA")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.home.join("AppData/Roaming"))
+                    .join("Claude/claude_desktop_config.json"),
+                self.config.join("Claude/claude_desktop_config.json"),
+            ];
+            return candidates
+                .iter()
+                .find(|path| existing(path) || path.parent().is_some_and(Path::is_dir))
+                .cloned()
+                .unwrap_or_else(|| {
+                    if cfg!(target_os = "macos") {
+                        candidates[0].clone()
+                    } else if cfg!(windows) {
+                        candidates[1].clone()
+                    } else {
+                        candidates[2].clone()
+                    }
+                });
+        }
         if !global {
             return self.workspace.join(match agent {
                 InstallAgent::Cursor => ".cursor/mcp.json",
@@ -88,6 +113,10 @@ impl Environment {
     }
 
     fn detected(&self, agent: InstallAgent) -> bool {
+        if agent == InstallAgent::ClaudeDesktop {
+            let path = self.path(agent, true);
+            return existing(&path) || path.parent().is_some_and(Path::is_dir);
+        }
         let directory = match agent {
             InstallAgent::Cursor => self.home.join(".cursor"),
             InstallAgent::Claude => self.home.join(".claude"),
@@ -150,12 +179,35 @@ fn server_path(agent: InstallAgent) -> &'static [&'static str] {
     }
 }
 
-fn entry(agent: InstallAgent, endpoint: &str) -> Value {
-    match agent {
+fn entry(agent: InstallAgent, endpoint: &str, options: &InstallArgs, redact: bool) -> Value {
+    let mut entry = match agent {
         InstallAgent::Cursor => json!({"url":endpoint}),
-        InstallAgent::Claude => json!({"type":"http", "url":endpoint}),
+        InstallAgent::Claude | InstallAgent::ClaudeDesktop => {
+            json!({"type":"http", "url":endpoint})
+        }
         _ => json!({"type":"remote", "url":endpoint, "protocol":PROTOCOL_VERSION}),
+    };
+    let mut headers = Map::new();
+    if let Some(token) = &options.mount_token {
+        headers.insert(
+            "Reify-Mount".into(),
+            json!(if redact { "[redacted]" } else { token }),
+        );
     }
+    if let Some(token) = &options.bearer_token {
+        headers.insert(
+            "Authorization".into(),
+            json!(if redact {
+                "Bearer [redacted]".into()
+            } else {
+                format!("Bearer {token}")
+            }),
+        );
+    }
+    if !headers.is_empty() {
+        entry["headers"] = Value::Object(headers);
+    }
+    entry
 }
 
 fn servers<'a>(
@@ -209,6 +261,7 @@ impl Edit {
         agent: InstallAgent,
         endpoint: &str,
         uninstall: bool,
+        options: &InstallArgs,
     ) -> Result<Self, CliError> {
         let destination = if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_symlink())
         {
@@ -231,7 +284,7 @@ impl Edit {
         let changed = match servers(&mut value, server_path(agent), !uninstall, &path)? {
             Some(servers) if uninstall => servers.remove("reify").is_some(),
             Some(servers) => {
-                let entry = entry(agent, endpoint);
+                let entry = entry(agent, endpoint, options, false);
                 if servers.get("reify") == Some(&entry) {
                     false
                 } else {
@@ -324,6 +377,24 @@ impl Edit {
 /// Discover agent configs, preflight all edits, and apply or preview the changes.
 /// Explicit agents can create configs; `all` only targets detected environments.
 pub fn run(options: &InstallArgs, color: bool) -> Result<(), CliError> {
+    for token in [&options.mount_token, &options.bearer_token]
+        .into_iter()
+        .flatten()
+    {
+        if token.is_empty()
+            || token.len() > 4096
+            || reqwest::header::HeaderValue::from_str(token).is_err()
+        {
+            return Err(failure(
+                "mount and bearer tokens must be nonempty, bounded HTTP header values",
+            ));
+        }
+    }
+    if options.agent == InstallAgent::ClaudeDesktop && (!options.global || options.local) {
+        return Err(failure(
+            "Claude Desktop configuration is user scoped; omit --local",
+        ));
+    }
     let environment = Environment::discover()?;
     let endpoint = if let Ok(ip) = options.host.parse() {
         super::gateway::endpoint(std::net::SocketAddr::new(ip, options.port))
@@ -334,6 +405,7 @@ pub fn run(options: &InstallArgs, color: bool) -> Result<(), CliError> {
     let agents: Vec<_> = if options.agent == InstallAgent::All {
         AGENTS
             .into_iter()
+            .filter(|agent| global || *agent != InstallAgent::ClaudeDesktop)
             .filter(|agent| environment.detected(*agent))
             .collect()
     } else {
@@ -347,12 +419,13 @@ pub fn run(options: &InstallArgs, color: bool) -> Result<(), CliError> {
                 agent,
                 &endpoint,
                 options.uninstall,
+                options,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
     if edits.is_empty() {
         return ui::write_stdout(
-            "No supported agent environments detected. Use --agent cursor, claude, windsurf, or opencode to create a configuration.\n",
+            "No supported agent environments detected. Use --agent cursor, claude, claude-desktop, windsurf, or opencode to create a configuration.\n",
         );
     }
     for edit in edits {
@@ -382,7 +455,7 @@ pub fn run(options: &InstallArgs, color: bool) -> Result<(), CliError> {
             let change = if options.uninstall {
                 "remove reify".into()
             } else {
-                serde_json::to_string_pretty(&entry(edit.agent, &endpoint))?
+                serde_json::to_string_pretty(&entry(edit.agent, &endpoint, options, true))?
             };
             ui::write_stdout(&format!(
                 "  {}.reify: {change}\n",

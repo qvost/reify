@@ -2,8 +2,8 @@
 
 NAPI-RS source scaffold exposing the actual Reify compiler and HTTP transport in
 the Node process. Package: `@shaligram/reify`. Both CommonJS `require` and Node
-ESM named imports are supported. TypeScript declarations are generated from Rust
-by the pinned NAPI-RS CLI and included in the package.
+ESM named imports are supported. The pinned NAPI-RS CLI generates `native.d.ts`;
+`index.d.ts` adds the public response and disposal helpers.
 
 Build from source with Rust, npm, and Node 24.12 or later for the development
 toolchain (some CLI dependencies require that version):
@@ -37,12 +37,30 @@ The generated addon uses Node-API 8. This iteration verifies Node 20.20.2 and
 platforms require their own verification. The development toolchain has a higher
 version requirement than the compiled addon.
 
-Compiler operations are synchronous, bounded CPU work; use Node workers for
-large captures on a latency-sensitive event loop. HTTP returns a Promise and
+The existing compiler functions remain synchronous. Their `Async` variants
+(`induceSchemaJsonAsync`, `synthesizeJsonAsync`, `compileWorkflowJsonAsync`, and
+`renderRequestJsonAsync`) return Promises and perform compilation on native
+workers. Inputs retain the 4 MiB bound; at most eight compiler jobs are accepted
+at a time per loaded addon. Preflight rejection can throw synchronously.
+HTTP returns a Promise and
 runs on NAPI-RS's persistent Tokio runtime. Each invocation copies request bytes
 and owns its pool before returning the Promise, so GC or caller Buffer mutation
 cannot invalidate an accepted request. Input/preflight errors throw synchronously;
 execution errors reject the Promise. Both carry the same `REIFY_*` `error.code`.
+The exported `ReifyError` class recognizes native failures with `instanceof`
+while preserving those codes and throw timings.
+
+Responses retain their `body` Buffer and provide `json(): unknown` and
+`text(encoding?: BufferEncoding): string`. `HttpClient` and `PreparedSession`
+implement `Symbol.dispose` through idempotent `close()`. Prepared sessions check
+declared output schemas before caching eligible anonymous GET responses with
+explicit freshness.
+
+`parseDocumentMarkdown`, `parseDocumentLinks`, and `parseDocumentContacts`
+extract explicit HTML without browser or network activity. Links and contacts
+are returned as JSON strings. `lookupProfile` returns profile metadata and
+compiled tools as JSON, or the JSON string `null`; `listProfiles` returns
+embedded catalog summaries as JSON.
 
 Discarding a Promise does not cancel native work. Every accepted HTTP exchange
 has its own deadline. There is no AbortSignal API in this scaffold. Close rejects

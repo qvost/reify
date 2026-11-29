@@ -29,11 +29,16 @@ therefore apply to both languages.
 | `synthesize_json` / `synthesizeJson` | Target URL, JSON array of captures, optional goal, optional full `AuthContext` JSON | `{tools, primary_tool_name, synthesis_duration_ms}` JSON |
 | `compile_workflow_json` / `compileWorkflowJson` | Recipe JSON, JSON array of compiled tools | Pinned compiled workflow JSON; no steps executed |
 | `render_request_json` / `renderRequestJson` | One compiled HTTP tool JSON, arguments JSON | `{url, method, body, content_type}` JSON |
+| `parse_document_markdown` / `parseDocumentMarkdown` | HTML, base URL, optional section | Extracted Markdown text |
+| `parse_document_links` / `parseDocumentLinks` | HTML, base URL | Absolute links, Python list or Node JSON string |
+| `parse_document_contacts` / `parseDocumentContacts` | HTML, base URL | Contact points, Python dictionary or Node JSON string |
+| `lookup_profile` / `lookupProfile` | URL, optional goal | Embedded metadata and compiled tools, or no match; Python dictionary/None or Node JSON string |
+| `list_profiles` / `listProfiles` | None | Embedded profile summaries, Python list or Node JSON string |
 | `PreparedPlan(tool_json)` / `new PreparedPlan(toolJson)` | One compiled HTTP tool JSON | Reusable validator and request renderer; call `render_request_json(arguments_json)` / `renderRequestJson(argumentsJson)` for each invocation |
 
 Python defaults `frames_json` to `"[]"`; Node requires the string explicitly.
 Absent captures produce the engine's document tools. Rendering only accepts
-ordinary `wire_rpc` HTTP tools. Document interpretation, SSE/WebSocket execution,
+ordinary `wire_rpc` HTTP tools. Live document discovery, SSE/WebSocket execution,
 workflow execution, browser probing, mounting, auth discovery, retries, healing,
 and MCP lifecycle remain in their existing crates. Workflow plans can be
 compiled here but cannot be passed to the single-request renderer.
@@ -98,6 +103,22 @@ HTTP statuses including 3xx, 4xx and 5xx return normally. A response contains
 headers. Python headers are `(name, bytes)` tuples; Node headers are
 `{name, value: Buffer}` objects. Header names are lowercase. No text or JSON
 decoding is implicit, and no response credentials are propagated to later calls.
+
+`PreparedSession` combines a prepared HTTP tool and a transport pool. It validates
+declared `outputSchema` on successful responses, including decoded gRPC-Web text
+output. A mismatch raises `REIFY_SCHEMA` before caching. Non-success HTTP statuses
+retain the raw transport behavior. Each session has an isolated cache of at most
+64 responses and 4 MiB total. Only successful anonymous GETs without caller
+headers or required auth keys qualify, and explicit HTTP freshness is required.
+`private`, `no-store`, `Set-Cookie`, and `Vary` bypass caching. Closing clears the
+cache and prevents accepted calls from refilling it. Cache hits still require
+valid arguments, an open client, admission, and an unexpired deadline.
+
+Both response types have explicit `.text()` and `.json()` helpers; bytes remain
+available. Python offers dictionary compiler helpers, synchronous/asynchronous
+context managers, and asyncio worker methods. Node keeps all synchronous compiler
+functions and adds native worker `Async` variants, `ReifyError` recognition, and
+`Symbol.dispose`. See the language guides for their scheduling contracts.
 
 Admission is immediate. Each accepted request owns its pool and one exchange
 permit through complete body consumption, failure, or future cancellation. The

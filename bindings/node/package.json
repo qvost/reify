@@ -7,11 +7,11 @@
   "main": "index.cjs",
   "types": "index.d.ts",
   "exports": {".": {"types": "./index.d.ts", "default": "./index.cjs"}},
-  "files": ["index.cjs", "index.d.ts", "reify.node", "README.md"],
+  "files": ["index.cjs", "index.d.ts", "native.d.ts", "reify.node", "README.md"],
   "engines": {"node": ">=20.17.0"},
   "napi": {"binaryName": "reify"},
   "scripts": {
-    "build": "napi build --no-js --dts index.d.ts",
+    "build": "napi build --no-js --dts native.d.ts",
     "build:release": "npm run build -- --release -- --locked",
     "test": "node --test tests/*.test.cjs",
     "typecheck": "tsc --project tsconfig.json --noEmit"

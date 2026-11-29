@@ -242,6 +242,76 @@ fn dry_run_previews_edits_without_any_filesystem_changes_or_credential_output() 
 }
 
 #[test]
+fn mount_and_bearer_headers_are_installed_but_redacted_in_previews() {
+    let fixture = Fixture::new();
+    let args = [
+        "--agent",
+        "cursor",
+        "--mount-token",
+        "private-mount",
+        "--bearer-token",
+        "private-bearer",
+    ];
+    let before = snapshot(&fixture.root);
+    let preview = fixture.success(&[args.as_slice(), &["--dry-run"]].concat());
+    assert!(!preview.contains("private-mount"));
+    assert!(!preview.contains("private-bearer"));
+    assert!(preview.contains("[redacted]"));
+    assert_eq!(snapshot(&fixture.root), before);
+    let output = fixture.success(&args);
+    assert!(!output.contains("private-bearer"));
+    assert_eq!(
+        read(&fixture.home.join(".cursor/mcp.json"))["mcpServers"]["reify"]["headers"],
+        json!({"Reify-Mount":"private-mount", "Authorization":"Bearer private-bearer"})
+    );
+    assert!(
+        !fixture
+            .run(&["--agent", "cursor", "--mount-token", "bad\r\nheader"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn desktop_application_configuration_is_discovered_without_a_cli_executable() {
+    let fixture = Fixture::new();
+    let path = fixture.write(
+        ".config/Claude/claude_desktop_config.json",
+        json!({"preferences":{"theme":"dark"}}),
+    );
+    fixture.success(&[]);
+    assert_eq!(read(&path)["preferences"]["theme"], "dark");
+    assert_eq!(
+        read(&path)["mcpServers"]["reify"]["url"],
+        "http://127.0.0.1:8080/mcp"
+    );
+    assert!(
+        !fixture
+            .run(&["--agent", "claude-desktop", "--local"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn local_discovery_never_installs_or_uninstalls_user_scoped_desktop_configuration() {
+    let fixture = Fixture::new();
+    let path = fixture.write(
+        ".config/Claude/claude_desktop_config.json",
+        json!({"mcpServers":{"reify":{"url":"http://existing/mcp"}}}),
+    );
+    let original = fs::read(&path).unwrap();
+    fs::create_dir_all(fixture.home.join(".cursor")).unwrap();
+    for scope in ["--local", "--global=false"] {
+        fixture.success(&[scope]);
+        assert!(fixture.workspace.join(".cursor/mcp.json").is_file());
+        assert!(!fixture.home.join(".cursor/mcp.json").exists());
+        fixture.success(&[scope, "--uninstall"]);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+}
+
+#[test]
 fn uninstall_removes_only_reify_and_preserves_empty_server_maps() {
     let fixture = Fixture::new();
     let cursor = fixture.write(

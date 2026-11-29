@@ -61,7 +61,7 @@ fn corpus_suite_cli_parsing_matches_bench_bounds() {
 }
 
 #[test]
-fn corpus_suite_rejects_missing_browser_and_bridge_tokens() {
+fn corpus_suite_preserves_browser_errors_when_isolating_ambient_bridge_tokens() {
     let missing_browser =
         std::env::temp_dir().join(format!("reify-corpus-no-browser-{}", uuid::Uuid::new_v4()));
     let error = failed(
@@ -88,13 +88,12 @@ fn corpus_suite_rejects_missing_browser_and_bridge_tokens() {
     let error = failed(
         binary()
             .env("REIFY_BRIDGE_TOKEN", token)
+            .arg("--chromium")
+            .arg(&missing_browser)
             .args(["bench", "--suite", "corpus", "--format", "json"])
             .output()
             .unwrap(),
     );
-    assert!(
-        error.contains("requires REIFY_BRIDGE_TOKEN to be unset"),
-        "{error}"
-    );
+    assert!(error.contains("not executable"), "{error}");
     assert!(!error.contains(token));
 }

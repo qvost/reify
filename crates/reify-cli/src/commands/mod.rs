@@ -163,76 +163,86 @@ impl AppBuilder for CliBuilder {
         telemetry: Option<ReifyTelemetry>,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, reify_core::ReifyError>> + Send + '_>> {
         Box::pin(async move {
-            let permit =
-                self.slots.clone().acquire_owned().await.map_err(|_| {
+            tokio::time::timeout(self.timeout, async {
+                let permit = self.slots.clone().acquire_owned().await.map_err(|_| {
                     reify_core::ReifyError::ExecutionError("compiler stopped".into())
                 })?;
-            let started = Instant::now();
-            let capture = self.probe.probe(&target, self.timeout).await;
-            if let Some(telemetry) = &telemetry {
-                telemetry.record_compile(CompileStage::Capture, started.elapsed(), capture.is_ok());
-            }
-            let captured = capture?;
-            let capture_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-            let frames = captured.frames.len();
-            let synth = self.synth.clone();
-            let synthesis_telemetry = telemetry.clone();
-            let (app, synthesis_ms) = tokio::task::spawn_blocking(move || {
-                // A started blocking job outlives a canceled awaiter. Keep the
-                // builder slot in the job until synthesis has actually stopped.
-                let _permit = permit;
-                let synthesis_started = synthesis_telemetry.as_ref().map(|_| Instant::now());
-                let synthesize = || {
-                    synth.synthesize_with_documents(
-                        &target,
-                        &captured.frames,
-                        &captured.auth,
-                        &captured.final_url,
-                        &captured.documents,
-                    )
-                };
-                let output = match synthesis_telemetry
-                    .as_ref()
-                    .and_then(|telemetry| telemetry.span(SpanOperation::Synthesis))
-                {
-                    Some(span) => span.in_scope(synthesize),
-                    None => synthesize(),
-                };
-                if let (Some(telemetry), Some(started)) = (&synthesis_telemetry, synthesis_started)
-                {
+                let started = Instant::now();
+                let capture = self.probe.probe(&target, self.timeout).await;
+                if let Some(telemetry) = &telemetry {
                     telemetry.record_compile(
-                        CompileStage::Synthesis,
+                        CompileStage::Capture,
                         started.elapsed(),
-                        output.is_ok(),
+                        capture.is_ok(),
                     );
                 }
-                let output = output?;
-                Ok::<_, reify_core::ReifyError>((
-                    CachedApp {
-                        target,
-                        tools: output.tools,
-                        auth: captured.auth,
-                        created_at: Instant::now(),
-                        ttl: Duration::from_secs(300),
-                        rendered_document: captured.rendered_document,
-                    },
-                    output.synthesis_duration_ms,
-                ))
+                let captured = capture?;
+                let capture_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                let frames = captured.frames.len();
+                let synth = self.synth.clone();
+                let synthesis_telemetry = telemetry.clone();
+                let (app, synthesis_ms) = tokio::task::spawn_blocking(move || {
+                    // A started blocking job outlives a canceled awaiter. Keep the
+                    // builder slot in the job until synthesis has actually stopped.
+                    let _permit = permit;
+                    let synthesis_started = synthesis_telemetry.as_ref().map(|_| Instant::now());
+                    let synthesize = || {
+                        synth.synthesize_with_documents(
+                            &target,
+                            &captured.frames,
+                            &captured.auth,
+                            &captured.final_url,
+                            &captured.documents,
+                        )
+                    };
+                    let output = match synthesis_telemetry
+                        .as_ref()
+                        .and_then(|telemetry| telemetry.span(SpanOperation::Synthesis))
+                    {
+                        Some(span) => span.in_scope(synthesize),
+                        None => synthesize(),
+                    };
+                    if let (Some(telemetry), Some(started)) =
+                        (&synthesis_telemetry, synthesis_started)
+                    {
+                        telemetry.record_compile(
+                            CompileStage::Synthesis,
+                            started.elapsed(),
+                            output.is_ok(),
+                        );
+                    }
+                    let output = output?;
+                    Ok::<_, reify_core::ReifyError>((
+                        CachedApp {
+                            target,
+                            tools: output.tools,
+                            auth: captured.auth,
+                            created_at: Instant::now(),
+                            ttl: Duration::from_secs(300),
+                            rendered_document: captured.rendered_document,
+                        },
+                        output.synthesis_duration_ms,
+                    ))
+                })
+                .await
+                .map_err(|_| {
+                    reify_core::ReifyError::ExecutionError("synthesis worker failed".into())
+                })??;
+                *self.metrics.lock().map_err(|_| {
+                    reify_core::ReifyError::ExecutionError("compiler metrics unavailable".into())
+                })? = Some(CompileMetrics {
+                    frames,
+                    capture_ms,
+                    synthesis_ms,
+                    profile: None,
+                    profile_match_ms: 0.0,
+                });
+                Ok(app)
             })
             .await
             .map_err(|_| {
-                reify_core::ReifyError::ExecutionError("synthesis worker failed".into())
-            })??;
-            *self.metrics.lock().map_err(|_| {
-                reify_core::ReifyError::ExecutionError("compiler metrics unavailable".into())
-            })? = Some(CompileMetrics {
-                frames,
-                capture_ms,
-                synthesis_ms,
-                profile: None,
-                profile_match_ms: 0.0,
-            });
-            Ok(app)
+                reify_core::ReifyError::ExecutionError("website compilation timed out".into())
+            })?
         })
     }
 }
@@ -242,13 +252,17 @@ pub fn configured_probe(cli: &Cli) -> ProbeEngine {
         .chromium
         .as_ref()
         .map_or_else(ProbeEngine::new, ProbeEngine::with_chromium);
-    if matches!(
-        &cli.command,
-        Some(Command::Serve {
-            warm_browser: true,
-            ..
-        })
-    ) {
+    if (cli.command.is_none() && cli.warm_browser)
+        || matches!(
+            &cli.command,
+            Some(
+                Command::Serve {
+                    warm_browser: true,
+                    ..
+                } | Command::Watch { .. }
+            )
+        )
+    {
         probe.with_pool(
             std::num::NonZeroUsize::new(100).unwrap_or(std::num::NonZeroUsize::MIN),
             Duration::from_secs(60),
@@ -360,7 +374,7 @@ where
     let timeout = Duration::from_secs(cli.timeout);
     let color = ui::use_color(cli.color);
     let metrics = Arc::new(Mutex::new(None));
-    let server = ReifyServer::with_builder(Arc::new(CliBuilder {
+    let builder = Arc::new(CliBuilder {
         probe: probe.clone(),
         synth: Arc::new(SynthEngine::new()),
         timeout,
@@ -368,7 +382,16 @@ where
         slots: Arc::new(tokio::sync::Semaphore::new(2)),
         profiles_enabled: !cli.fresh,
         community_profiles: community_profiles.clone(),
-    }));
+    });
+    let server = ReifyServer::with_builder(builder.clone());
+    let server = if let Some(Command::Serve {
+        allowed_origins, ..
+    }) = &cli.command
+    {
+        server.with_allowed_origins(allowed_origins.clone())?
+    } else {
+        server
+    };
     let server = match telemetry.clone() {
         Some(telemetry) => server.with_telemetry(telemetry)?,
         None => server,
@@ -378,11 +401,7 @@ where
         Some(Command::Serve { .. } | Command::Bridge { .. })
     ) && let Some(path) = &cli.tenant_tokens
     {
-        use tokio::io::AsyncReadExt;
-        let file = tokio::fs::File::open(path).await?;
-        let mut bytes = Vec::new();
-        file.take(64 * 1024 + 1).read_to_end(&mut bytes).await?;
-        Some(reify_core::tenant::TenantTokens::from_json(&bytes)?)
+        Some(load_tenant_tokens(path).await?)
     } else {
         None
     };
@@ -465,14 +484,35 @@ where
             json_arguments,
             goal,
             gateway,
+            mount,
+            list,
+            select,
         }) => {
+            let mut arguments = json_arguments;
+            if !select.is_empty() {
+                arguments["_select"] = serde_json::json!(select);
+            }
             let result = tokio::select! {
                 result=async {
-                    if let Some(endpoint)=gateway {gateway::call_remote_with_fresh(&endpoint,&url,goal,&tool_name,json_arguments,cli.fresh).await}
-                    else {let mounted=server.mount(Target::new(url.as_str(),goal)?).await?;
-                        let tool=mounted.app.tools.iter().find(|tool|tool.definition.name==tool_name).ok_or_else(||failure(format!("tool '{tool_name}' was not synthesized; available: {}",mounted.app.tools.iter().map(|t|t.definition.name.as_str()).collect::<Vec<_>>().join(", "))))?;
-                        let result=reify_server::proxy::UpstreamProxy::new()?.execute(tool,&json_arguments,&mounted.app.auth).await?;
-                        Ok(result.result.into_mcp_value()?)
+                    let options = gateway::RemoteOptions { fresh: cli.fresh, mount: mount.as_deref(), list, timeout, bearer: None };
+                    if let Some(endpoint)=gateway {
+                        let bearer = std::env::var("REIFY_GATEWAY_TOKEN").ok();
+                        gateway::invoke(&endpoint,&url,goal,tool_name.as_deref(),arguments,gateway::RemoteOptions { bearer: bearer.as_deref(), ..options }).await
+                    } else {
+                        // Mount through the trusted API so local compilation
+                        // errors retain their actionable browser diagnostics.
+                        let target = Target::from_url(url.clone(), goal.clone())?;
+                        let mounted = mount_with_policy(&server, builder.as_ref(), target, cli.fresh, timeout, telemetry.clone()).await?;
+                        // The handler owns prepared execution, rendered-document
+                        // fallback, response projection and mount routing.
+                        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+                        let endpoint = url::Url::parse(&gateway::endpoint(listener.local_addr()?))
+                            .map_err(|_| failure("invalid local gateway endpoint"))?;
+                        let mut owner = Watcher(tokio::spawn(async move { let _ = server.serve_listener(listener, std::future::pending()).await; }));
+                        let result = gateway::invoke(&endpoint,&url,goal,tool_name.as_deref(),arguments,gateway::RemoteOptions { mount: Some(&mounted.token), ..options }).await;
+                        owner.0.abort();
+                        let _ = (&mut owner.0).await;
+                        result
                     }
                 }=>result?,_=wait_for_shutdown(stop)=>return Err(CliError::Interrupted)
             };
@@ -536,9 +576,10 @@ where
                 },
             )?;
             // Reserve the port first; a failed bind must not waste a browser capture.
-            let listener=TcpListener::bind("127.0.0.1:8080").await.map_err(|e|failure(format!("cannot listen on 127.0.0.1:8080: {e}; stop the existing gateway or use 'reify serve --port <port>'")))?;
+            let listener=TcpListener::bind((cli.host.as_str(), cli.port)).await.map_err(|e|failure(format!("cannot listen on {}:{}: {e}; stop the existing gateway or use --port <port>", cli.host, cli.port)))?;
+            let endpoint = gateway::endpoint(listener.local_addr()?);
             let progress = ui::Progress::start("Discovering and compiling tools", color);
-            let mounted = tokio::select! {mounted=server.mount(target)=>mounted?,_=wait_for_shutdown(stop.clone())=>return Err(CliError::Interrupted)};
+            let mounted = tokio::select! {mounted=mount_with_policy(&server,builder.as_ref(),target,cli.fresh,timeout,telemetry.clone())=>mounted?,_=wait_for_shutdown(stop.clone())=>return Err(CliError::Interrupted)};
             drop(progress);
             let metrics = metrics
                 .lock()
@@ -547,7 +588,7 @@ where
             ui::write_stdout(&ui::mount_summary(
                 &mounted,
                 metrics.as_ref(),
-                "http://127.0.0.1:8080/mcp",
+                &endpoint,
                 color,
             ))?;
             drain(
@@ -557,6 +598,76 @@ where
             .await
         }
     }
+}
+
+async fn load_tenant_tokens(
+    path: &std::path::Path,
+) -> Result<reify_core::tenant::TenantTokens, CliError> {
+    use tokio::io::AsyncReadExt;
+    let bytes = if let Some(json) = path
+        .to_str()
+        .filter(|value| value.trim_start().starts_with(['[', '{']))
+    {
+        json.as_bytes().to_vec()
+    } else {
+        let file = tokio::fs::File::open(path)
+            .await
+            .map_err(|_| failure("cannot read tenant token configuration"))?;
+        let mut bytes = Vec::new();
+        file.take(64 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| failure("cannot read tenant token configuration"))?;
+        bytes
+    };
+    Ok(reify_core::tenant::TenantTokens::from_json(&bytes)?)
+}
+
+async fn mount_with_policy(
+    server: &ReifyServer,
+    builder: &dyn AppBuilder,
+    target: Target,
+    fresh: bool,
+    timeout: Duration,
+    telemetry: Option<ReifyTelemetry>,
+) -> Result<reify_server::MountedApp, CliError> {
+    tokio::time::timeout(timeout, async {
+        use reify_core::cache::CacheKey;
+        let store = server.store();
+        let document_key = CacheKey::from_document(&target);
+        let domain_key = CacheKey::from_target(&target);
+        if !fresh
+            && (store.snapshot(&document_key).await.is_some()
+                || store.snapshot(&domain_key).await.is_some())
+        {
+            return server.mount(target).await;
+        }
+        // This initial trusted mount runs before serving requests. Compile under
+        // the CLI budget, outside the HTTP server's fixed 45-second bootstrap cap.
+        // CliBuilder retains its bounded compiler admission through synthesis.
+        let app = builder
+            .build_for_tenant(Default::default(), target.clone(), fresh, telemetry)
+            .await?;
+        let key = if app
+            .tools
+            .iter()
+            .all(|tool| tool.execution_mode.is_document())
+        {
+            document_key
+        } else {
+            domain_key
+        };
+        store.insert(key, app).await?;
+        if fresh && key == domain_key && document_key != domain_key {
+            store.invalidate(&document_key).await;
+        }
+        let mut mounted = server.mount(target).await?;
+        mounted.cache_hit = false;
+        Ok(mounted)
+    })
+    .await
+    .map_err(|_| failure("website compilation timed out"))?
+    .map_err(Into::into)
 }
 async fn drain<F>(serving: F, stop: shutdown_watch::Receiver<bool>) -> Result<(), CliError>
 where
@@ -583,5 +694,81 @@ pub async fn shutdown_signal() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct DelayedBuilder {
+        delay: Duration,
+        calls: AtomicUsize,
+    }
+
+    impl AppBuilder for DelayedBuilder {
+        fn build(
+            &self,
+            target: Target,
+        ) -> Pin<Box<dyn Future<Output = Result<CachedApp, reify_core::ReifyError>> + Send + '_>>
+        {
+            Box::pin(async move {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                tokio::time::sleep(self.delay).await;
+                Ok(reify_server::prewarmed_app(target)?.unwrap().1)
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn initial_mount_honors_a_budget_longer_than_the_http_bootstrap_cap() {
+        let builder = Arc::new(DelayedBuilder {
+            delay: Duration::from_secs(46),
+            calls: AtomicUsize::new(0),
+        });
+        let server = ReifyServer::with_builder(builder.clone());
+        let task_builder = builder.clone();
+        let target = Target::new("https://news.ycombinator.com", None).unwrap();
+        let task = tokio::spawn(async move {
+            mount_with_policy(
+                &server,
+                task_builder.as_ref(),
+                target,
+                false,
+                Duration::from_secs(60),
+                None,
+            )
+            .await
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(builder.calls.load(Ordering::Relaxed), 1);
+        tokio::time::advance(Duration::from_secs(46)).await;
+        tokio::time::resume();
+        let mounted = task.await.unwrap().unwrap();
+        assert!(!mounted.cache_hit);
+        assert!(!mounted.app.tools.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn initial_mount_expires_at_the_configured_budget() {
+        let builder = Arc::new(DelayedBuilder {
+            delay: Duration::from_secs(2),
+            calls: AtomicUsize::new(0),
+        });
+        let server = ReifyServer::with_builder(builder.clone());
+        let error = mount_with_policy(
+            &server,
+            builder.as_ref(),
+            Target::new("https://news.ycombinator.com", None).unwrap(),
+            true,
+            Duration::from_secs(1),
+            None,
+        )
+        .await
+        .err()
+        .unwrap();
+        assert!(error.to_string().contains("website compilation timed out"));
+        assert_eq!(builder.calls.load(Ordering::Relaxed), 1);
     }
 }

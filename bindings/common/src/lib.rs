@@ -11,7 +11,14 @@
 )]
 #![warn(missing_docs)]
 
+mod extraction;
+mod response_cache;
 mod transport;
+pub use extraction::{
+    list_profiles, lookup_profile, parse_document_contacts, parse_document_links,
+    parse_document_markdown,
+};
+pub use response_cache::{PendingCall, ResponseCache};
 pub use transport::{HttpResponse, PendingRequest, Transport, TransportOptions};
 
 use reify_core::{
@@ -24,6 +31,7 @@ use reify_core::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
 
 /// Maximum bytes in each compiler JSON input or serialized output.
 pub const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
@@ -215,6 +223,7 @@ impl PreparedPlan {
 pub struct PreparedSession {
     plan: PreparedPlan,
     transport: Transport,
+    cache: Arc<Mutex<ResponseCache>>,
 }
 
 impl PreparedSession {
@@ -223,6 +232,7 @@ impl PreparedSession {
         Ok(Self {
             plan: PreparedPlan::new(tool_json)?,
             transport: Transport::new(options)?,
+            cache: Arc::default(),
         })
     }
 
@@ -233,7 +243,12 @@ impl PreparedSession {
 
     /// Close idle pool ownership and reject later calls.
     pub fn close(&self) -> Result<(), ReifyError> {
-        self.transport.close()
+        self.transport.close()?;
+        self.cache
+            .lock()
+            .map_err(|_| response_cache::unavailable())?
+            .close();
+        Ok(())
     }
 
     /// Validate, render and admit one invocation without rebuilding the tool
@@ -242,9 +257,18 @@ impl PreparedSession {
         &self,
         arguments_json: &str,
         headers_json: &str,
-    ) -> Result<PendingRequest, ReifyError> {
+    ) -> Result<PendingCall, ReifyError> {
         let request = self.plan.render(arguments_json)?;
         let mut headers: Vec<(String, String)> = decode(headers_json)?;
+        let cache_key = (request.method == "GET"
+            && headers.is_empty()
+            && self.plan.tool.execution.required_auth_keys.is_empty())
+        .then(|| {
+            CacheKey::from_document(&Target {
+                url: request.url.clone(),
+                goal: None,
+            })
+        });
         if let Some(content_type) = request.content_type {
             let mut found = false;
             for (name, value) in &headers {
@@ -261,12 +285,19 @@ impl PreparedSession {
                 headers.push(("content-type".into(), content_type.into()));
             }
         }
-        self.transport.prepare(
+        let pending = self.transport.prepare(
             &request.method,
             request.url.as_str(),
             &encode(&headers)?,
             request.body.as_deref().map(str::as_bytes),
-        )
+        )?;
+        Ok(PendingCall::new(
+            pending,
+            self.plan.renderer.clone(),
+            self.plan.tool.execution.body_encoding,
+            self.cache.clone(),
+            cache_key,
+        ))
     }
 }
 
