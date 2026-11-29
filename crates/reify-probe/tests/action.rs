@@ -777,7 +777,7 @@ async fn custom_search_openers_keep_existing_safety_guards() {
                 .lock()
                 .unwrap()
                 .iter()
-                .all(|path| path == "/"),
+                .all(|path| matches!(path.as_str(), "/" | "/favicon.ico")),
             "unsafe custom search opener caused a request: {html}; requests={:?}",
             fixture.requests.lock().unwrap()
         );

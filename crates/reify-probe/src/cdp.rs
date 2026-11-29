@@ -318,6 +318,22 @@ impl CdpClient {
         params: Value,
         session: Option<&str>,
     ) -> Result<Value, ReifyError> {
+        self.command_with_deadline(
+            method,
+            params,
+            session,
+            tokio::time::Instant::now() + Duration::from_secs(5),
+        )
+        .await
+    }
+
+    pub(crate) async fn command_with_deadline(
+        &self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+        deadline: tokio::time::Instant,
+    ) -> Result<Value, ReifyError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let payload = serde_json::to_string(&CommandMessage {
             id,
@@ -326,7 +342,7 @@ impl CdpClient {
             session,
         })?;
         let (reply, response) = oneshot::channel();
-        tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::time::timeout_at(deadline, async {
             self.commands
                 .send(Call { id, payload, reply })
                 .await

@@ -457,12 +457,14 @@ impl ProbeEngine {
             }
         }
         let mut capture = Capture::default();
+        let navigation_deadline = tokio::time::Instant::now() + NAVIGATION_CAP;
         let navigate = async {
             let navigation = cdp
-                .command(
+                .command_with_deadline(
                     "Page.navigate",
                     json!({"url":target.url.as_str()}),
                     Some(&session),
+                    navigation_deadline,
                 )
                 .await
                 .map_err(|error| failure("page navigation", error))?;
@@ -483,7 +485,7 @@ impl ProbeEngine {
                 &session,
                 &target.url,
                 events,
-                Some(tokio::time::Instant::now() + NAVIGATION_CAP)
+                Some(navigation_deadline)
             )
         )?;
         if crate::mutation::requested(target.goal.as_deref()) {
@@ -904,8 +906,10 @@ impl Capture {
         let mut bodies = FuturesUnordered::new();
         let mut readiness = FuturesUnordered::new();
         let mut document_ready = self.discovery.is_some();
+        let mut native_form_ready = false;
         let mut navigation: Option<Navigation> = None;
         let mut scripts = std::collections::HashSet::new();
+        let mut stylesheets = std::collections::HashSet::new();
         let mut last_activity = tokio::time::Instant::now();
         loop {
             let quiet = last_activity
@@ -953,10 +957,15 @@ impl Capture {
                     let ready: Result<Value, ReifyError> = ready;
                     if ready.is_ok_and(|response| response["result"]["value"] == true) {
                         document_ready = true;
+                        native_form_ready = true;
                         last_activity = tokio::time::Instant::now();
                     }
                 }
-                _ = tokio::time::sleep_until(quiet), if document_ready && !self.has_pending_requests() && bodies.is_empty() => break,
+                // Dynamic imports need not delay Page.load. Give their search
+                // listeners time to initialize before the one discovery click.
+                // A native form can still settle without unrelated resources.
+                _ = tokio::time::sleep_until(quiet), if document_ready && !self.has_pending_requests() && bodies.is_empty()
+                    && (self.discovery.is_some() || native_form_ready || scripts.is_empty() && stylesheets.is_empty()) => break,
                 event = events.recv() => {
                     let mut event = event.ok_or_else(|| failure("CDP events", "socket closed or event queue overflowed"))?;
                     if event.session_id.as_deref() != Some(session) { continue; }
@@ -1005,8 +1014,14 @@ impl Capture {
                     if let Some(id) = event.params["requestId"].as_str() {
                         if event.method == "Network.requestWillBeSent" && event.params["type"] == "Script" && scripts.len() < MAX_FRAMES {
                             scripts.insert(id.to_owned());
+                        } else if event.method == "Network.requestWillBeSent" && event.params["type"] == "Stylesheet" && stylesheets.len() < MAX_FRAMES {
+                            stylesheets.insert(id.to_owned());
                         } else if matches!(event.method.as_str(), "Network.loadingFinished" | "Network.loadingFailed") {
-                            scripts.remove(id);
+                            let script_finished = scripts.remove(id);
+                            let stylesheet_finished = stylesheets.remove(id);
+                            if (script_finished || stylesheet_finished) && self.discovery.is_none() && !native_form_ready {
+                                last_activity = tokio::time::Instant::now();
+                            }
                         }
                     }
                     if document_request.is_some() { self.document_requests = self.document_requests.saturating_add(1); }
