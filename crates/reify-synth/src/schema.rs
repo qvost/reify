@@ -164,3 +164,30 @@ fn email(s: &str) -> bool {
                     .all(|c| c.is_ascii_alphanumeric() || c == b'-')
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::induce;
+    use serde_json::json;
+
+    #[test]
+    fn object_fields_are_optional_only_when_missing_from_an_observation() {
+        let schema = induce(&[json!({"id":1,"name":"item"}), json!({"id":2,"active":true})])
+            .expect("inferred schema");
+
+        assert_eq!(schema["required"], json!(["id"]));
+        assert_eq!(schema["properties"]["id"]["type"], "integer");
+        assert_eq!(schema["properties"]["name"]["type"], "string");
+        assert_eq!(schema["properties"]["active"]["type"], "boolean");
+    }
+
+    #[test]
+    fn arrays_join_all_observed_item_shapes() {
+        let schema =
+            induce(&[json!([{"id":1}, {"name":"x"}]), json!([])]).expect("inferred array schema");
+
+        assert_eq!(schema["type"], "array");
+        assert_eq!(schema["items"]["type"], "object");
+        assert_eq!(schema["items"]["required"], json!([]));
+    }
+}

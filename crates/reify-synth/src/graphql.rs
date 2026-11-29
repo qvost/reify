@@ -47,11 +47,9 @@ pub(crate) fn request(frame: &CapturedFrame) -> Option<Value> {
             .get("payload")
             .cloned();
     }
-    if let Some(body) = frame
-        .request_body
-        .as_ref()
-        .filter(|body| body.get("query").is_some_and(Value::is_string))
-    {
+    if let Some(body) = frame.request_body.as_ref().filter(|body| {
+        body.get("query").is_some_and(Value::is_string) || persisted_query(body).is_some()
+    }) {
         return qualified_request(frame, body.clone());
     }
     let mut body = Map::new();
@@ -63,6 +61,9 @@ pub(crate) fn request(frame: &CapturedFrame) -> Option<Value> {
             "variables" => {
                 body.insert(key.into_owned(), serde_json::from_str(&value).ok()?);
             }
+            "extensions" => {
+                body.insert(key.into_owned(), serde_json::from_str(&value).ok()?);
+            }
             _ => {}
         }
     }
@@ -70,7 +71,7 @@ pub(crate) fn request(frame: &CapturedFrame) -> Option<Value> {
 }
 
 fn qualified_request(frame: &CapturedFrame, envelope: Value) -> Option<Value> {
-    let query = envelope.get("query")?.as_str()?;
+    let query = envelope.get("query").and_then(Value::as_str);
     // A plain REST search parameter named `query` is not GraphQL evidence.
     // Explicit endpoints/envelopes remain strict, including malformed documents.
     let explicit = frame.url.path_segments().is_some_and(|segments| {
@@ -79,7 +80,19 @@ fn qualified_request(frame: &CapturedFrame, envelope: Value) -> Option<Value> {
             .any(|segment| segment.eq_ignore_ascii_case("graphql"))
     }) || envelope.get("operationName").is_some()
         || envelope.get("variables").is_some();
-    (explicit || bounded(query).is_ok() && parse_query::<String>(query).is_ok()).then_some(envelope)
+    let valid_query =
+        query.is_some_and(|query| bounded(query).is_ok() && parse_query::<String>(query).is_ok());
+    (valid_query || explicit && (query.is_some() || persisted_query(&envelope).is_some()))
+        .then_some(envelope)
+}
+
+fn persisted_query(envelope: &Value) -> Option<&Value> {
+    let persisted = envelope.pointer("/extensions/persistedQuery")?;
+    let hash = persisted.get("sha256Hash")?.as_str()?;
+    (persisted.get("version")?.as_u64() == Some(1)
+        && hash.len() == 64
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    .then_some(persisted)
 }
 fn bounded(query: &str) -> Result<(), ReifyError> {
     if query.len() > 64 * 1024 {
@@ -213,6 +226,51 @@ fn input_fields(fields: &[Value], types: &Index<'_>) -> Result<Value, ReifyError
         json!({"type":"object","properties":properties,"required":needed,"additionalProperties":false}),
     )
 }
+
+fn collect_definition_refs(value: &Value, output: &mut BTreeSet<String>, depth: usize) {
+    if depth >= 64 {
+        return;
+    }
+    match value {
+        Value::Object(properties) => {
+            if let Some(reference) = properties.get("$ref").and_then(Value::as_str)
+                && let Some(name) = reference.strip_prefix("#/$defs/")
+            {
+                output.insert(name.to_owned());
+            }
+            for value in properties.values() {
+                collect_definition_refs(value, output, depth + 1);
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                collect_definition_refs(value, output, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn prune_unreachable_definitions(schema: &mut Value) {
+    let mut reachable = BTreeSet::new();
+    if let Some(properties) = schema.get("properties") {
+        collect_definition_refs(properties, &mut reachable, 0);
+    }
+    let Some(definitions) = schema.get_mut("$defs").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let mut pending: Vec<_> = reachable.iter().cloned().collect();
+    while let Some(name) = pending.pop() {
+        if let Some(definition) = definitions.get(&name) {
+            let previous = reachable.len();
+            collect_definition_refs(definition, &mut reachable, 0);
+            if reachable.len() > previous {
+                pending.extend(reachable.iter().cloned());
+            }
+        }
+    }
+    definitions.retain(|name, _| reachable.contains(name));
+}
 fn ast_type(ty: &Type<'_, String>) -> Value {
     match ty {
         Type::NamedType(key) => json!({"kind":"SCALAR","name":key}),
@@ -256,7 +314,7 @@ fn selection(
     if !matches!(ty["kind"].as_str(), Some("OBJECT" | "INTERFACE" | "UNION")) {
         return Ok(String::new());
     }
-    if depth >= 3 || *budget == 0 {
+    if depth >= 5 || *budget == 0 {
         return Ok(" { __typename }".into());
     }
     let mut names = Vec::new();
@@ -380,7 +438,9 @@ fn observed_fields(
         let Some(envelope) = request(frame) else {
             continue;
         };
-        let query = envelope["query"].as_str().ok_or_else(invalid)?;
+        let Some(query) = envelope["query"].as_str() else {
+            continue;
+        };
         bounded(query)?;
         let document = parse_query::<String>(query).map_err(|_| invalid())?;
         let selected = selected_operation(&document, &envelope)?;
@@ -592,7 +652,9 @@ pub(crate) fn enrich(
     let Some(envelope) = request(frame) else {
         return Ok(());
     };
-    let query = envelope["query"].as_str().ok_or_else(invalid)?;
+    let Some(query) = envelope["query"].as_str() else {
+        return enrich_persisted_query(tool, frame, &envelope);
+    };
     bounded(query)?;
     let document = parse_query::<String>(query).map_err(|_| invalid())?;
     if document.definitions.len() > 128 {
@@ -662,6 +724,7 @@ pub(crate) fn enrich(
     tool.definition.input_schema["properties"]["variables"] = json!({"type":"object","properties":properties,"required":required_vars,"additionalProperties":false});
     if !definitions.is_empty() {
         tool.definition.input_schema["$defs"] = Value::Object(definitions);
+        prune_unreachable_definitions(&mut tool.definition.input_schema);
     }
     // This fixed envelope cannot be changed into a different operation at call time.
     let mut body = json!({"query":query,"variables":"{variables}"});
@@ -731,7 +794,8 @@ pub(crate) fn enrich(
     if let Some(schema) = schema {
         let root = format!("{kind}Type");
         if let Some(key) = schema[&root]["name"].as_str() {
-            let output = selection_schema(&types, key, selections, 0)?;
+            let output =
+                selection_schema(&types, &document, key, selections, 0, &mut BTreeSet::new())?;
             let output = json!({"type":"object","properties":{"data":nullable(output),"errors":{"type":"array","items":{"type":"object"}},"extensions":{"type":"object"}},"anyOf":[{"required":["data"]},{"required":["errors"]}],"additionalProperties":false});
             tool.definition.output_schema = Some(
                 if frame.is_websocket() || tool.execution_mode == ToolKind::StreamSubscription {
@@ -781,55 +845,313 @@ pub(crate) fn enrich(
         .push_str(" Fixed GraphQL query; pass variables only.");
     tool.definition.validate()
 }
+
+fn enrich_persisted_query(
+    tool: &mut CompiledTool,
+    frame: &CapturedFrame,
+    envelope: &Value,
+) -> Result<(), ReifyError> {
+    let persisted = persisted_query(envelope).ok_or_else(invalid)?;
+    let properties = tool.definition.input_schema["properties"]
+        .as_object_mut()
+        .ok_or_else(invalid)?;
+    properties.remove("body");
+    properties.insert(
+        "variables".into(),
+        json!({"type":"object","additionalProperties":true}),
+    );
+    let required = tool.definition.input_schema["required"]
+        .as_array_mut()
+        .ok_or_else(invalid)?;
+    required.retain(|value| value != "body");
+    required.push(json!("variables"));
+
+    let fixed = ["query", "operationName", "variables", "extensions"];
+    let mapped: Vec<_> = tool
+        .execution
+        .query_param_mappings
+        .iter()
+        .filter(|(_, upstream)| fixed.contains(&upstream.as_str()))
+        .map(|(argument, _)| argument.clone())
+        .collect();
+    for argument in mapped {
+        tool.execution.query_param_mappings.remove(&argument);
+        tool.definition.input_schema["properties"]
+            .as_object_mut()
+            .ok_or_else(invalid)?
+            .remove(&argument);
+        tool.definition.input_schema["required"]
+            .as_array_mut()
+            .ok_or_else(invalid)?
+            .retain(|value| value != &argument);
+    }
+
+    let mut body = json!({"extensions":{"persistedQuery":persisted},"variables":"{variables}"});
+    if let Some(operation_name) = envelope.get("operationName").and_then(Value::as_str) {
+        if !name(operation_name) {
+            return Err(invalid());
+        }
+        body["operationName"] = json!(operation_name);
+    }
+    tool.execution.http_method = "POST".into();
+    tool.execution.body_encoding = BodyEncoding::Json;
+    tool.execution.body_template = Some(body);
+    if let Some(metadata) = &mut tool.definition.metadata
+        && !metadata.tags.iter().any(|tag| tag == "graphql")
+    {
+        metadata.tags.push("graphql".into());
+    }
+    if tool.definition.output_schema.is_none()
+        && let Some(response) = frame.response_body.as_ref()
+    {
+        tool.definition.output_schema =
+            Some(crate::schema::induce(std::slice::from_ref(response))?);
+    }
+    tool.definition
+        .description
+        .push_str(" Fixed persisted GraphQL operation; pass variables only.");
+    tool.definition.validate()
+}
+fn type_condition_key<'a>(
+    condition: Option<&'a graphql_parser::query::TypeCondition<'_, String>>,
+    fallback: &'a str,
+) -> &'a str {
+    match condition {
+        Some(graphql_parser::query::TypeCondition::On(key)) => key,
+        None => fallback,
+    }
+}
+
+fn merge_selection_properties(target: &mut Map<String, Value>, selection: Value) {
+    if let Some(properties) = selection.get("properties").and_then(Value::as_object) {
+        for (name, schema) in properties {
+            target.entry(name.clone()).or_insert_with(|| schema.clone());
+        }
+    }
+}
+
 fn selection_schema(
     types: &Index<'_>,
+    document: &Document<'_, String>,
     key: &str,
     set: &SelectionSet<'_, String>,
     depth: usize,
+    visited: &mut BTreeSet<String>,
 ) -> Result<Value, ReifyError> {
     if depth >= 16 {
         return Err(invalid());
     }
     let mut properties = Map::new();
     for selection in &set.items {
-        // Fragments remain valid execution text. Their additional output fields
-        // are intentionally allowed when no complete expanded selection is known.
-        if let Selection::Field(field) = selection {
-            let ty = types
-                .get(key)
-                .and_then(|ty| ty["fields"].as_array())
-                .and_then(|fields| fields.iter().find(|f| f["name"] == field.name));
-            let schema = if field.name == "__typename" {
-                json!({"type":"string"})
-            } else if let Some(ty) = ty {
-                output_type(types, &ty["type"], &field.selection_set, depth + 1, false)?
-            } else {
-                json!({})
-            };
-            properties.insert(field.alias.as_ref().unwrap_or(&field.name).clone(), schema);
+        match selection {
+            Selection::Field(field) => {
+                let ty = types
+                    .get(key)
+                    .and_then(|ty| ty["fields"].as_array())
+                    .and_then(|fields| fields.iter().find(|f| f["name"] == field.name));
+                let schema = if field.name == "__typename" {
+                    json!({"type":"string"})
+                } else if let Some(ty) = ty {
+                    output_type(
+                        types,
+                        document,
+                        &ty["type"],
+                        &field.selection_set,
+                        depth + 1,
+                        false,
+                        visited,
+                    )?
+                } else {
+                    json!({})
+                };
+                properties.insert(field.alias.as_ref().unwrap_or(&field.name).clone(), schema);
+            }
+            Selection::InlineFragment(fragment) if fragment.directives.is_empty() => {
+                let fragment_key = type_condition_key(fragment.type_condition.as_ref(), key);
+                let selected = selection_schema(
+                    types,
+                    document,
+                    fragment_key,
+                    &fragment.selection_set,
+                    depth + 1,
+                    visited,
+                )?;
+                merge_selection_properties(&mut properties, selected);
+            }
+            Selection::FragmentSpread(spread)
+                if spread.directives.is_empty() && visited.insert(spread.fragment_name.clone()) =>
+            {
+                if let Some(fragment) =
+                    document
+                        .definitions
+                        .iter()
+                        .find_map(|definition| match definition {
+                            Definition::Fragment(fragment)
+                                if fragment.name == spread.fragment_name
+                                    && fragment.directives.is_empty() =>
+                            {
+                                Some(fragment)
+                            }
+                            _ => None,
+                        })
+                {
+                    let fragment_key = type_condition_key(Some(&fragment.type_condition), key);
+                    let selected = selection_schema(
+                        types,
+                        document,
+                        fragment_key,
+                        &fragment.selection_set,
+                        depth + 1,
+                        visited,
+                    )?;
+                    merge_selection_properties(&mut properties, selected);
+                }
+                visited.remove(&spread.fragment_name);
+            }
+            _ => {}
         }
     }
     Ok(json!({"type":"object","properties":properties}))
 }
+
 fn output_type(
     types: &Index<'_>,
+    document: &Document<'_, String>,
     ty: &Value,
     set: &SelectionSet<'_, String>,
     depth: usize,
     nonnull: bool,
+    visited: &mut BTreeSet<String>,
 ) -> Result<Value, ReifyError> {
     if depth >= 32 {
         return Err(invalid());
     }
     if ty["kind"] == "NON_NULL" {
-        return output_type(types, &ty["ofType"], set, depth + 1, true);
+        return output_type(
+            types,
+            document,
+            &ty["ofType"],
+            set,
+            depth + 1,
+            true,
+            visited,
+        );
     }
     let result = if ty["kind"] == "LIST" {
-        json!({"type":"array","items":output_type(types,&ty["ofType"],set,depth+1,false)?})
+        json!({"type":"array","items":output_type(types,document,&ty["ofType"],set,depth+1,false,visited)?})
     } else if !set.items.is_empty() {
-        selection_schema(types, underlying(ty, 0)?, set, depth + 1)?
+        selection_schema(types, document, underlying(ty, 0)?, set, depth + 1, visited)?
     } else {
         type_schema(ty, types, true, 0)?
     };
     Ok(if nonnull { result } else { nullable(result) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use reify_core::domain::ResourceType;
+    use uuid::Uuid;
+
+    fn frame(body: Value) -> CapturedFrame {
+        CapturedFrame {
+            id: Uuid::nil(),
+            url: "https://example.test/graphql".parse().expect("test URL"),
+            method: "POST".into(),
+            request_headers: std::collections::HashMap::new(),
+            request_body: Some(body),
+            status_code: 200,
+            response_headers: std::collections::HashMap::from([(
+                "content-type".into(),
+                "application/json".into(),
+            )]),
+            response_body: None,
+            timestamp: Utc::now(),
+            resource_type: ResourceType::Fetch,
+        }
+    }
+
+    #[test]
+    fn accepts_apollo_persisted_queries_without_inline_query_text() {
+        let captured = frame(
+            json!({"operationName":"Search","extensions":{"persistedQuery":{
+            "version":1,"sha256Hash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        }},"variables":{"term":"captured"}}),
+        );
+        let envelope = request(&captured).expect("persisted query request");
+        assert!(envelope.get("query").is_none());
+        assert!(persisted_query(&envelope).is_some());
+    }
+
+    #[test]
+    fn selection_schema_expands_inline_and_named_fragments() {
+        let document = parse_query::<String>(
+            "{ user { ...UserFields ... on User { name } } } fragment UserFields on User { id }",
+        )
+        .expect("valid GraphQL document");
+        let schema = json!({"types":[
+            {"name":"Query","kind":"OBJECT","fields":[
+                {"name":"user","type":{"kind":"OBJECT","name":"User"}}
+            ]},
+            {"name":"User","kind":"OBJECT","fields":[
+                {"name":"id","type":{"kind":"SCALAR","name":"String"}},
+                {"name":"name","type":{"kind":"SCALAR","name":"String"}}
+            ]}
+        ]});
+        let types = index(&schema).expect("introspection type index");
+        let OperationDefinition::SelectionSet(selections) =
+            selected_operation(&document, &json!({})).expect("operation")
+        else {
+            return;
+        };
+        let output = selection_schema(
+            &types,
+            &document,
+            "Query",
+            selections,
+            0,
+            &mut BTreeSet::new(),
+        )
+        .expect("expanded output schema");
+        let output = output.to_string();
+        assert!(output.contains("\"id\""));
+        assert!(output.contains("\"name\""));
+    }
+
+    #[test]
+    fn relayed_connection_selection_reaches_nodes_and_expands_to_bounded_depth() {
+        let schema = json!({"types":[
+            {"name":"Query","kind":"OBJECT","fields":[{"name":"movies","args":[],"type":{"kind":"OBJECT","name":"MovieConnection"}}]},
+            {"name":"MovieConnection","kind":"OBJECT","fields":[{"name":"edges","args":[],"type":{"kind":"LIST","ofType":{"kind":"OBJECT","name":"MovieEdge"}}}]},
+            {"name":"MovieEdge","kind":"OBJECT","fields":[{"name":"node","args":[],"type":{"kind":"OBJECT","name":"Movie"}}]},
+            {"name":"Movie","kind":"OBJECT","fields":[
+                {"name":"id","args":[],"type":{"kind":"SCALAR","name":"ID"}},
+                {"name":"title","args":[],"type":{"kind":"SCALAR","name":"String"}}
+            ]}
+        ]});
+        let types = index(&schema).expect("Relay type index");
+        let query = types.get("Query").expect("query type");
+        let movie_field = &query["fields"][0];
+        let selection =
+            selection(&types, &movie_field["type"], 0, &mut 64).expect("bounded Relay selection");
+
+        assert!(selection.contains("edges { node { id title } }"));
+    }
+
+    #[test]
+    fn removes_input_definitions_not_reachable_from_variables() {
+        let mut schema = json!({
+            "type":"object",
+            "properties":{"variables":{"properties":{"filter":{"$ref":"#/$defs/SearchFilter"}}}},
+            "$defs":{
+                "SearchFilter":{"type":"object","properties":{"term":{"type":"string"}}},
+                "UnusedInput":{"type":"object","properties":{"large":{"type":"string"}}}
+            }
+        });
+        prune_unreachable_definitions(&mut schema);
+
+        assert!(schema["$defs"].get("SearchFilter").is_some());
+        assert!(schema["$defs"].get("UnusedInput").is_none());
+    }
 }

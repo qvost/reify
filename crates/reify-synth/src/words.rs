@@ -34,8 +34,20 @@ pub(crate) fn snake(value: &str) -> String {
     }
 }
 pub(crate) fn singular(word: &str) -> String {
-    if let Some(base) = word.strip_suffix("ies") {
+    if matches!(word, "series" | "species") {
+        word.to_owned()
+    } else if matches!(word, "movies" | "cookies" | "pies") {
+        word[..word.len() - 1].to_owned()
+    } else if let Some(base) = word.strip_suffix("ies") {
         format!("{base}y")
+    } else if let Some(base) = word.strip_suffix("es")
+        && (base.ends_with('s')
+            || base.ends_with('x')
+            || base.ends_with('z')
+            || base.ends_with("ch")
+            || base.ends_with("sh"))
+    {
+        base.to_owned()
     } else if word.ends_with('s')
         && !word.ends_with("ss")
         && !word.ends_with("us")
@@ -46,6 +58,7 @@ pub(crate) fn singular(word: &str) -> String {
         word.to_owned()
     }
 }
+
 pub(crate) fn stem(word: &str) -> String {
     match word {
         "find" | "lookup" | "searching" | "searched" => "search".into(),
@@ -56,4 +69,25 @@ pub(crate) fn stem(word: &str) -> String {
 }
 pub(crate) fn stems(value: &str) -> BTreeSet<String> {
     tokens(value).iter().map(|w| stem(w)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::singular;
+
+    #[test]
+    fn preserves_invariant_plural_and_removes_es_from_sibilant_plurals() {
+        for (plural, expected) in [
+            ("series", "series"),
+            ("species", "species"),
+            ("movies", "movie"),
+            ("cookies", "cookie"),
+            ("searches", "search"),
+            ("boxes", "box"),
+            ("classes", "class"),
+            ("buses", "bus"),
+        ] {
+            assert_eq!(singular(plural), expected, "{plural}");
+        }
+    }
 }

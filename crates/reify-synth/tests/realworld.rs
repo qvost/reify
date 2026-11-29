@@ -789,6 +789,41 @@ fn optional_endpoint_queries_remain_explicit_inputs_to_captured_workflows() {
 }
 
 #[test]
+fn captured_workflows_skip_incidental_reads_and_extract_ids_from_array_responses() {
+    let time = chrono::Utc::now();
+    let mut frames = [
+        frame("https://example.test/api/orders", "GET"),
+        frame("https://example.test/api/config", "GET"),
+        frame("https://example.test/api/me", "GET"),
+        frame("https://example.test/api/orders/42", "GET"),
+    ];
+    frames[0].response_body = Some(json!([{"id":"42"}]));
+    frames[3].response_body = Some(json!({"id":"42","status":"ready"}));
+    for (index, frame) in frames.iter_mut().enumerate() {
+        frame.timestamp = time + chrono::Duration::seconds(index as i64);
+    }
+
+    let target = Target::new("https://example.test", Some("get order".into())).unwrap();
+    let output = SynthEngine
+        .synthesize(&target, &frames, &AuthContext::default())
+        .unwrap();
+    let workflow = output
+        .tools
+        .iter()
+        .find(|tool| tool.execution_mode == ToolKind::Workflow)
+        .expect("workflow across incidental reads");
+    let recipe = workflow.execution.pipeline.as_ref().unwrap();
+
+    assert_eq!(recipe.steps.len(), 2);
+    let prepared = reify_synth::compiler::PreparedTool::new(workflow).unwrap();
+    let pipeline = prepared.pipeline().unwrap();
+    let arguments = pipeline
+        .arguments(1, &json!({}), &[json!([{"id":"live-42"}])])
+        .unwrap();
+    assert_eq!(arguments["order_id"], "live-42");
+}
+
+#[test]
 fn operational_endpoints_drop_on_non_operational_goals_and_keep_explicit_multi_cluster_matches() {
     let telemetry = frame("https://crates.io/api/v1/analytics?crate=serde", "GET");
     let target = Target::new("https://crates.io", Some("get serde crate".into())).unwrap();

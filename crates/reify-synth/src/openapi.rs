@@ -103,7 +103,8 @@ impl<'a> Resolver<'a> {
         let referenced = if let Some(reference) = object.get("$ref") {
             let reference = reference.as_str().ok_or_else(invalid)?;
             if !(reference.starts_with("#/components/schemas/")
-                || reference.starts_with("#/definitions/"))
+                || reference.starts_with("#/definitions/")
+                || reference.starts_with("#/$defs/"))
                 || references.len() >= 16
                 || references.iter().any(|seen| seen == reference)
             {
@@ -155,6 +156,8 @@ impl<'a> Resolver<'a> {
                     self.budget.value(value, 0)?;
                     value.clone()
                 }
+                "examples" => Value::Array(safe_example_values(value)),
+                "example" => continue,
                 "$dynamicRef" | "$recursiveRef" => return Err(invalid()),
                 // Defaults, examples, identifiers and annotations are not execution data.
                 _ => continue,
@@ -175,6 +178,18 @@ impl<'a> Resolver<'a> {
             }
         }
         let mut schema = Value::Object(result);
+        if let Some(example) = object.get("example") {
+            let mut examples = schema["examples"].as_array().cloned().unwrap_or_default();
+            examples.extend(safe_example_values(example));
+            let examples: BTreeSet<_> = examples
+                .into_iter()
+                .filter_map(|example| example.as_str().map(str::to_owned))
+                .collect();
+            if !examples.is_empty() {
+                schema["examples"] =
+                    Value::Array(examples.into_iter().take(3).map(Value::String).collect());
+            }
+        }
         if let Some(referenced) = referenced {
             schema = if schema.as_object().is_some_and(Map::is_empty) {
                 referenced
@@ -198,6 +213,7 @@ fn object_ref<'a>(document: &'a Value, mut value: &'a Value) -> Result<&'a Value
             || ![
                 "#/components/parameters/",
                 "#/components/requestBodies/",
+                "#/components/responses/",
                 "#/parameters/",
             ]
             .iter()
@@ -366,10 +382,13 @@ fn server(
     }
     for server in servers {
         let value = server["url"].as_str().ok_or_else(invalid)?;
-        if value.len() > 2048 || value.contains(['{', '}', '\\']) {
+        if value.len() > 2048 || value.contains('\\') {
             continue;
         }
-        let url = source.join(value).map_err(|_| invalid())?;
+        let Some(value) = resolve_server_template(value, &server["variables"]) else {
+            continue;
+        };
+        let url = source.join(&value).map_err(|_| invalid())?;
         if safe_url(&url) && url.origin() == source.origin() {
             return Ok(Some(url));
         }
@@ -377,18 +396,147 @@ fn server(
     Ok(None)
 }
 
-fn json_content(value: &Value) -> Result<Option<&Value>, ReifyError> {
+fn resolve_server_template(value: &str, variables: &Value) -> Option<String> {
+    let mut result = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find('{') {
+        result.push_str(&rest[..start]);
+        let after = rest.get(start + 1..)?;
+        let end = after.find('}')?;
+        let name = after.get(..end)?;
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return None;
+        }
+        let default = variables.get(name)?.get("default")?.as_str()?;
+        if default.is_empty()
+            || default.len() > 128
+            || !default
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._~-".contains(&byte))
+        {
+            return None;
+        }
+        result.push_str(default);
+        rest = after.get(end + 1..)?;
+    }
+    result.push_str(rest);
+    Some(result)
+}
+
+fn safe_example_values(value: &Value) -> Vec<Value> {
+    let mut values = BTreeSet::new();
+    let mut add = |value: &Value| {
+        if let Some(value) = value
+            .as_str()
+            .filter(|value| reify_core::security::safe_example_string(value))
+        {
+            values.insert(value.to_owned());
+        }
+    };
+    match value {
+        Value::Array(items) => items.iter().for_each(&mut add),
+        Value::Object(items) => items.values().for_each(|item| {
+            if let Some(value) = item.get("value") {
+                add(value);
+            }
+        }),
+        _ => add(value),
+    }
+    values.into_iter().take(3).map(Value::String).collect()
+}
+
+fn media_encoding(media_type: &str) -> Option<BodyEncoding> {
+    let media_type = media_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if media_type == "application/json"
+        || media_type == "application/*+json"
+        || media_type.starts_with("application/") && media_type.ends_with("+json")
+    {
+        Some(BodyEncoding::Json)
+    } else if media_type == "application/x-www-form-urlencoded" {
+        Some(BodyEncoding::FormUrlEncoded)
+    } else {
+        None
+    }
+}
+
+fn json_content(value: &Value) -> Result<Option<(&Value, BodyEncoding)>, ReifyError> {
     let content = value.as_object().ok_or_else(invalid)?;
-    Ok(content
+    let selected = content
         .iter()
-        .find(|(mime, _)| *mime == "application/json")
-        .map(|(_, media)| media))
+        .filter_map(|(mime, media)| media_encoding(mime).map(|encoding| (media, encoding)))
+        .min_by_key(|(_, encoding)| match encoding {
+            BodyEncoding::Json => 0,
+            BodyEncoding::FormUrlEncoded => 1,
+            _ => 2,
+        });
+    Ok(selected)
 }
 fn primitive(schema: &Value, path: bool) -> bool {
-    matches!(
-        schema["type"].as_str(),
-        Some("string" | "integer" | "number")
-    ) || (!path && schema["type"] == "boolean")
+    let allowed =
+        |kind: &str| matches!(kind, "string" | "integer" | "number") || !path && kind == "boolean";
+    match &schema["type"] {
+        Value::String(kind) => allowed(kind),
+        Value::Array(kinds) if !path => {
+            kinds.iter().all(|kind| {
+                kind.as_str()
+                    .is_some_and(|kind| kind == "null" || allowed(kind))
+            }) && kinds.iter().any(|kind| kind != "null")
+        }
+        _ => false,
+    }
+}
+
+fn parameter_examples(parameter: &Value, schema: &Value) -> Vec<Value> {
+    let values = [
+        parameter.get("example"),
+        parameter.get("examples"),
+        schema.get("example"),
+        schema.get("examples"),
+    ];
+    let mut examples = BTreeSet::new();
+    for value in values.into_iter().flatten() {
+        examples.extend(
+            safe_example_values(value)
+                .into_iter()
+                .filter_map(|value| value.as_str().map(str::to_owned)),
+        );
+    }
+    examples.into_iter().take(3).map(Value::String).collect()
+}
+
+fn response_schema(
+    document: &Value,
+    operation: &Value,
+    resolver: &mut Resolver<'_>,
+) -> Result<Option<Value>, ReifyError> {
+    let Some(response) = operation
+        .get("responses")
+        .and_then(Value::as_object)
+        .and_then(|responses| responses.get("200"))
+    else {
+        return Ok(None);
+    };
+    let response = object_ref(document, response)?;
+    let Some((media, encoding)) = json_content(&response["content"])? else {
+        return Ok(None);
+    };
+    if encoding != BodyEncoding::Json
+        || !media
+            .get("schema")
+            .is_some_and(|schema| schema.is_object() || schema.is_boolean())
+    {
+        return Ok(None);
+    }
+    resolver.schema(&media["schema"]).map(Some)
 }
 
 fn parameter_schema(
@@ -411,12 +559,22 @@ fn parameter_schema(
     );
     resolver.schema(&schema)
 }
-fn synthetic_frame(source: &CapturedFrame, url: Url, method: &str) -> CapturedFrame {
+fn synthetic_frame(
+    source: &CapturedFrame,
+    url: Url,
+    method: &str,
+    encoding: BodyEncoding,
+) -> CapturedFrame {
+    let content_type = match encoding {
+        BodyEncoding::FormUrlEncoded => "application/x-www-form-urlencoded",
+        BodyEncoding::Multipart => "multipart/form-data",
+        _ => "application/json",
+    };
     CapturedFrame {
         id: source.id,
         url,
         method: method.into(),
-        request_headers: HashMap::from([("content-type".into(), "application/json".into())]),
+        request_headers: HashMap::from([("content-type".into(), content_type.into())]),
         request_body: None,
         status_code: 200,
         response_headers: HashMap::from([("content-type".into(), "application/json".into())]),
@@ -432,6 +590,7 @@ pub(crate) struct Candidate {
     input: Value,
     template: String,
     queries: HashMap<String, String>,
+    output: Option<Value>,
 }
 fn candidate(
     source: &CapturedFrame,
@@ -488,7 +647,12 @@ fn candidate(
             if parameter.get("required") != Some(&Value::Bool(true)) {
                 return Err(invalid());
             }
-            parameter_schema(&mut resolver, parameter, swagger)?
+            let mut schema = parameter_schema(&mut resolver, parameter, swagger)?;
+            let examples = parameter_examples(parameter, &parameter["schema"]);
+            if !examples.is_empty() {
+                schema["examples"] = Value::Array(examples);
+            }
+            schema
         } else {
             json!({"type":"string"})
         };
@@ -501,6 +665,7 @@ fn candidate(
     }
     let mut queries = HashMap::new();
     let mut body = None;
+    let mut body_encoding = BodyEncoding::Json;
     for ((location, name), parameter) in parameters {
         let mandatory = parameter
             .get("required")
@@ -527,6 +692,13 @@ fn candidate(
                 // Repeated-key serialization emits no query parameter for an empty array.
                 if mandatory && array && schema["minItems"].as_f64().is_none_or(|min| min < 1.0) {
                     schema["minItems"] = json!(1);
+                }
+                let examples = parameter_examples(parameter, &parameter["schema"]);
+                if !examples.is_empty() {
+                    schema["examples"] = Value::Array(examples);
+                }
+                if let Some(description) = pagination_description(name) {
+                    schema["description"] = json!(description);
                 }
                 let base = snake(name);
                 let mut argument = base.clone();
@@ -561,15 +733,21 @@ fn candidate(
             .or_else(|| document.get("consumes"))
         {
             let consumes = consumes.as_array().ok_or_else(invalid)?;
-            if !consumes.iter().any(|v| v == "application/json") {
+            let Some(encoding) = consumes
+                .iter()
+                .filter_map(Value::as_str)
+                .find_map(media_encoding)
+            else {
                 return Ok(None);
-            }
+            };
+            body_encoding = encoding;
         }
     } else if !swagger && let Some(value) = operation.get("requestBody") {
         let value = object_ref(document, value)?;
-        let Some(media) = json_content(&value["content"])? else {
+        let Some((media, encoding)) = json_content(&value["content"])? else {
             return Ok(None);
         };
+        body_encoding = encoding;
         body = Some((
             resolver.schema(&media["schema"])?,
             value
@@ -586,8 +764,9 @@ fn candidate(
             required.insert("body".to_owned());
         }
     }
+    let output = response_schema(document, operation, &mut resolver)?;
     url.set_query(None);
-    let mut frame = synthetic_frame(source, url, method);
+    let mut frame = synthetic_frame(source, url, method, body_encoding);
     frame.request_body = has_body.then(|| json!({}));
     let input = json!({"$schema":"https://json-schema.org/draft/2020-12/schema", "type":"object",
         "properties":properties, "required":required, "additionalProperties":false});
@@ -606,13 +785,37 @@ fn candidate(
         frame,
         input,
         queries,
+        output,
     }))
 }
 
-/// Discover at most 128 uncovered operations, ordered independently of capture order.
+fn pagination_description(name: &str) -> Option<&'static str> {
+    match name.to_ascii_lowercase().as_str() {
+        "cursor" | "after" => Some("Pagination cursor."),
+        "page" => Some("Page number."),
+        "limit" => Some("Maximum results per page."),
+        _ => None,
+    }
+}
+
+struct CandidateOperation<'a> {
+    source: &'a CapturedFrame,
+    document: &'a Value,
+    item: &'a Value,
+    operation: &'a Value,
+    url: Url,
+    path: String,
+    method: &'static str,
+    swagger: bool,
+    score: i64,
+    relevant: bool,
+}
+
+/// Rank bounded same-origin operations before expanding their schemas.
 pub(crate) fn discover(
     frames: &[CapturedFrame],
     scope: &Url,
+    goal: Option<&str>,
 ) -> Result<Vec<Candidate>, ReifyError> {
     let mut sources: BTreeMap<&str, &CapturedFrame> = BTreeMap::new();
     for frame in frames {
@@ -640,20 +843,26 @@ pub(crate) fn discover(
             return Err(invalid());
         }
     }
-    let mut result = BTreeMap::new();
-    for source in sources.into_values() {
+
+    let mut operations = Vec::new();
+    let mut static_endpoints = BTreeSet::new();
+    let mut invalid_operations = false;
+    for source in sources.values().copied() {
         let document = source.response_body.as_ref().ok_or_else(invalid)?;
         let swagger = document.get("swagger").is_some();
         if (swagger && document["swagger"] != "2.0")
             || (!swagger
-                && !document["openapi"].as_str().is_some_and(|v| {
-                    let parts: Vec<_> = v.split('.').collect();
-                    parts.len() == 3
-                        && parts[0] == "3"
-                        && parts[1..].iter().all(|part| {
-                            !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())
-                        })
-                }))
+                && !document
+                    .get("openapi")
+                    .and_then(Value::as_str)
+                    .is_some_and(|version| {
+                        let parts: Vec<_> = version.split('.').collect();
+                        parts.len() == 3
+                            && parts[0] == "3"
+                            && parts[1..].iter().all(|part| {
+                                !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+                            })
+                    }))
             || (swagger && document.get("openapi").is_some())
         {
             return Err(invalid());
@@ -662,79 +871,126 @@ pub(crate) fn discover(
             .as_object()
             .filter(|paths| paths.len() <= 1024)
             .ok_or_else(invalid)?;
-        let mut static_endpoints = BTreeSet::new();
-        for (path, item) in paths {
-            if path.starts_with("x-") || path.contains('{') {
-                continue;
-            }
-            path_names(path)?;
-            for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
-                if let Some(operation) = item.get(method.to_ascii_lowercase())
-                    && let Some(mut url) = server(document, item, operation, &source.url, swagger)?
-                {
-                    url.set_path(&format!("{}{}", url.path().trim_end_matches('/'), path));
-                    static_endpoints.insert((
-                        url.origin().ascii_serialization(),
-                        method.to_owned(),
-                        url.path().to_owned(),
-                    ));
-                }
-            }
-        }
         for (path, item) in paths {
             if path.starts_with("x-") {
                 continue;
             }
-            path_names(path)?;
-            item.as_object().ok_or_else(invalid)?;
+            if path_names(path).is_err() {
+                invalid_operations = true;
+                continue;
+            }
+            let item_value = item;
+            let Some(item) = item_value.as_object() else {
+                invalid_operations = true;
+                continue;
+            };
             for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
-                let Some(operation) = item.get(method.to_ascii_lowercase()) else {
+                let Some(operation) = item.get(&method.to_ascii_lowercase()) else {
                     continue;
                 };
-                operation.as_object().ok_or_else(invalid)?;
-                let Some(mut url) = server(document, item, operation, &source.url, swagger)? else {
+                if !operation.is_object() {
+                    invalid_operations = true;
                     continue;
+                }
+                let mut url = match server(document, item_value, operation, &source.url, swagger) {
+                    Ok(Some(url)) => url,
+                    Ok(None) => continue,
+                    Err(_) => {
+                        invalid_operations = true;
+                        continue;
+                    }
                 };
                 let full_path = format!("{}{}", url.path().trim_end_matches('/'), path);
-                path_names(&full_path)?;
+                if path_names(&full_path).is_err() {
+                    invalid_operations = true;
+                    continue;
+                }
                 url.set_path(&full_path);
-                // Canonicalize static segments just as captured URLs do, while
-                // retaining the schema's path parameter placeholders.
                 let full_path = url.path().replace("%7B", "{").replace("%7D", "}");
-                let key = (
-                    url.origin().ascii_serialization(),
-                    method.to_owned(),
-                    normalized(&full_path),
-                );
-                if result.contains_key(&key)
-                    || covered(frames, &url, method, &full_path, &static_endpoints)
-                {
-                    continue;
+                if !path.contains('{') {
+                    static_endpoints.insert((
+                        url.origin().ascii_serialization(),
+                        method.to_owned(),
+                        full_path.clone(),
+                    ));
                 }
-                // Use prune's actual exclusions before expanding schemas or consuming the cap.
-                let probe = synthetic_frame(source, url.clone(), method);
-                let clusters = cluster::cluster_frames(std::slice::from_ref(&probe));
-                if prune::score(&clusters[0], None)?.noise {
-                    continue;
-                }
-                if let Some(candidate) = candidate(
-                    source,
-                    document,
-                    item,
-                    operation,
-                    (url, &full_path),
-                    method,
-                    swagger,
-                )? {
-                    result.insert(key, candidate);
-                    if result.len() >= MAX_CANDIDATES {
-                        return Ok(result.into_values().collect());
-                    }
-                }
+                operations.push((
+                    source, document, item_value, operation, url, full_path, method, swagger,
+                ));
             }
         }
     }
-    Ok(result.into_values().collect())
+
+    let mut ranked = Vec::new();
+    for (source, document, item, operation, url, path, method, swagger) in operations {
+        if covered(frames, &url, method, &path, &static_endpoints) {
+            continue;
+        }
+        let probe = synthetic_frame(source, url.clone(), method, BodyEncoding::Json);
+        let clusters = cluster::cluster_frames(std::slice::from_ref(&probe));
+        let Some(cluster) = clusters.first() else {
+            continue;
+        };
+        let score = prune::score(cluster, goal)?;
+        if score.noise {
+            continue;
+        }
+        ranked.push(CandidateOperation {
+            source,
+            document,
+            item,
+            operation,
+            url,
+            path,
+            method,
+            swagger,
+            score: score.score,
+            relevant: score.relevant,
+        });
+    }
+    ranked.sort_by(|left, right| {
+        right
+            .relevant
+            .cmp(&left.relevant)
+            .then_with(|| right.score.cmp(&left.score))
+            .then_with(|| left.url.as_str().cmp(right.url.as_str()))
+            .then_with(|| left.method.cmp(right.method))
+    });
+
+    let mut result = Vec::new();
+    let mut seen = BTreeSet::new();
+    for operation in ranked {
+        let key = (
+            operation.url.origin().ascii_serialization(),
+            operation.method,
+            normalized(&operation.path),
+        );
+        if !seen.insert(key) {
+            continue;
+        }
+        match candidate(
+            operation.source,
+            operation.document,
+            operation.item,
+            operation.operation,
+            (operation.url, &operation.path),
+            operation.method,
+            operation.swagger,
+        ) {
+            Ok(Some(candidate)) => {
+                result.push(candidate);
+                if result.len() >= MAX_CANDIDATES {
+                    break;
+                }
+            }
+            Ok(None) => {}
+            Err(_) => invalid_operations = true,
+        }
+    }
+    if result.is_empty() && invalid_operations {
+        return Err(invalid());
+    }
+    Ok(result)
 }
 
 // Url percent-encodes braces. Restore the schema template before ranking/naming;
@@ -785,6 +1041,7 @@ pub(crate) fn enrich(
         .request_body
         .as_ref()
         .map(|_| json!("{body}"));
+    tool.definition.output_schema = candidate.output.clone();
     if let Some(metadata) = &mut tool.definition.metadata {
         metadata.tags.retain(|tag| tag != "observed");
         metadata.tags.push("openapi".into());

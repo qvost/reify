@@ -30,10 +30,13 @@ of at least 16 characters become `{resource_id}`. Valid ISO calendar dates becom
 `{resource_date}`. Resource names derive from the preceding static segment with
 simple English singularization: `/api/users/123/profile` becomes
 `/api/users/{user_id}/profile`. Repeated names receive `_2`, `_3`, etc. Version
-labels like `v1` stay static. Detection deliberately does not guess arbitrary slugs,
-decode percent-encoded segments, or infer that short hexadecimal words are IDs.
-A static route that looks exactly like an ID/date is indistinguishable from a
-parameter using these observations; this is an explicit induction heuristic.
+labels like `v1` stay static. Detection infers readable slugs only when multiple
+distinct values appear at the same path position after a plural resource segment
+on the same origin and path shape. Known static route and action words, dotted
+segments, and version labels remain static. Percent-encoded segments stay
+unchanged, and short hexadecimal words are not treated as IDs. A static route
+that looks exactly like an ID/date is indistinguishable from a parameter using
+these observations; this is an explicit induction heuristic.
 
 Groups borrow frames and sort observations by URL, request body, status, and
 response body. Query keys are decoded into ordered maps; single occurrences stay
@@ -50,11 +53,13 @@ still receive structurally valid request schemas as one observed endpoint.
 ## Schema algebra
 
 The induction result is an empirical structural generalization, not a proof of
-what the upstream server accepts. It accepts every observation, with no examples,
-defaults, or enums copied from sensitive payloads. Object keys and required arrays
-are sorted. Null is a type, distinct from absence. Object fields are required iff
-present in every observed object of that structural branch; other properties are
-forbidden. Nested objects apply the same rule independently.
+what the upstream server accepts. It accepts every observation and never copies
+sensitive payload values into examples, defaults, or enums. Safe observed string
+values may appear as up to three `examples` on parameter and request-body
+properties. Examples do not constrain inputs or become defaults. Object keys and
+required arrays are sorted. Null is a type, distinct from absence. Object fields
+are required iff present in every observed object of that structural branch; other
+properties are forbidden. Nested objects apply the same rule independently.
 
 Numbers join to `integer` when all observed values are mathematically integral,
 otherwise `number`. Arrays join all observed element types. Empty arrays add no
@@ -220,6 +225,15 @@ the pipeline's validators and exposes its `PreparedWorkflow`; single-request
 nesting, cycles, overlapping bindings, and dynamic destination authorities.
 See [WORKFLOWS.md](../../WORKFLOWS.md) for the complete authoring and runtime contract.
 
+## OpenAPI contracts
+
+Successful same-origin OpenAPI and Swagger documents can contribute declared
+operations. Local references are resolved within bounded schema budgets, and an
+invalid operation does not discard valid neighbors. Supported JSON and
+URL-encoded request bodies produce typed inputs; safe declared examples remain
+annotations. A valid JSON schema under `responses["200"]` becomes the tool's
+`outputSchema`. Server templates resolve only to an allowed origin.
+
 ## Typed gRPC-Web and GraphQL operations
 
 Observed gRPC-Web requests compile to POST tools with a required `body`.
@@ -245,8 +259,9 @@ GraphQL documents are parsed, and `operationName` selects exactly one operation.
 The tool exposes `variables`, with builtin scalar types, nested list/nullability
 rules, required variables, and operation defaults. Captured variable values are
 never replayed. HTTP calls use a fixed JSON POST envelope; GraphQL GET query
-parameters are converted to that envelope. Persisted-query-only requests and
-batched GraphQL requests retain the existing generic JSON behavior.
+parameters are converted to that envelope. Apollo persisted queries with
+`extensions.persistedQuery` are supported without inline query text. Batched
+GraphQL requests retain the generic JSON behavior.
 
 Observed same-origin `data.__schema` introspection creates at most 128 root-field
 candidates, ranked by the existing task relevance/top-five policy. Input objects

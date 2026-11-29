@@ -18,6 +18,41 @@ fn invalid(message: &str) -> ReifyError {
     ReifyError::SchemaValidationError(message.into())
 }
 
+fn observed_tool(tool: &CompiledTool) -> bool {
+    tool.definition
+        .metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.tags.iter().any(|tag| tag == "observed"))
+}
+
+fn strip_examples(schema: &mut Value) {
+    match schema {
+        Value::Object(object) => {
+            object.remove("examples");
+            for value in object.values_mut() {
+                strip_examples(value);
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                strip_examples(value);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Keep captured request values out of workflow schemas that pin observed tools.
+pub(crate) fn strip_observed_examples(tool: &mut CompiledTool) {
+    if !observed_tool(tool) {
+        return;
+    }
+    strip_examples(&mut tool.definition.input_schema);
+    if let Some(schema) = &mut tool.definition.output_schema {
+        strip_examples(schema);
+    }
+}
+
 /// Resolve an explicit recipe against a mounted catalog. Captured response values
 /// are never replayed, and causal dependencies are never inferred from coincidence.
 pub fn compile(
@@ -62,9 +97,11 @@ pub fn compile(
         }
         // Count each resolved occurrence before cloning large source schemas.
         remaining -= json_size(*tool, remaining)?;
+        let mut source_tool = (*tool).clone();
+        strip_observed_examples(&mut source_tool);
         steps.push(WorkflowStep {
             id: step.id.clone(),
-            tool: (*tool).clone(),
+            tool: source_tool,
             arguments: step.arguments.clone(),
             bindings: step.bindings.clone(),
         });
@@ -163,7 +200,12 @@ pub(crate) fn synthesize_captured(
 
     let steps: Vec<_> = ordered
         .into_iter()
-        .map(|frame| captured_step(frame, tools))
+        .map(|frame| {
+            let step = (!benign_intervening_read(frame))
+                .then(|| captured_step(frame, tools))
+                .flatten();
+            (frame, step)
+        })
         .collect();
     let mut names: BTreeSet<_> = tools
         .iter()
@@ -172,8 +214,11 @@ pub(crate) fn synthesize_captured(
     let mut workflows = Vec::new();
     let mut chain: Vec<CapturedStep<'_>> = Vec::new();
     let mut edges = Vec::new();
-    for step in steps {
+    for (frame, step) in steps {
         let Some(step) = step else {
+            if benign_intervening_read(frame) {
+                continue;
+            }
             flush_chain(&mut chain, &mut edges, tools, &mut names, &mut workflows)?;
             continue;
         };
@@ -196,6 +241,17 @@ pub(crate) fn synthesize_captured(
     }
     flush_chain(&mut chain, &mut edges, tools, &mut names, &mut workflows)?;
     Ok(workflows)
+}
+
+fn benign_intervening_read(frame: &CapturedFrame) -> bool {
+    frame.method.eq_ignore_ascii_case("GET")
+        && frame.request_body.is_none()
+        && (200..300).contains(&frame.status_code)
+        && frame.url.path_segments().is_some_and(|mut segments| {
+            segments
+                .rfind(|segment| !segment.is_empty())
+                .is_some_and(|segment| matches!(segment, "config" | "me"))
+        })
 }
 
 fn flush_chain<'a>(
@@ -237,7 +293,10 @@ fn captured_step<'a>(
     };
     if !(200..300).contains(&frame.status_code)
         || !frame.is_json_response()
-        || !frame.response_body.as_ref().is_some_and(Value::is_object)
+        || !frame
+            .response_body
+            .as_ref()
+            .is_some_and(|body| body.is_object() || body.is_array())
         || frame.request_body.is_some()
             && reify_core::domain::BodyEncoding::from_headers(&frame.request_headers)
                 != Some(reify_core::domain::BodyEncoding::Json)
@@ -313,15 +372,10 @@ fn dependencies(
             .into_iter()
             .filter(|(score, _, _)| Some(*score) == best)
             .collect();
-        if let [(_, source, path)] = best_matches.as_slice() {
-            if result
-                .insert(field.target, (*source, path.clone()))
-                .is_some()
-            {
-                return Ok(None);
-            }
-        } else if best_matches.len() > 1 {
-            return Ok(None);
+        if let [(_, source, path)] = best_matches.as_slice()
+            && !result.contains_key(&field.target)
+        {
+            result.insert(field.target, (*source, path.clone()));
         }
     }
     Ok((!result.is_empty()).then_some(result))
@@ -449,9 +503,10 @@ fn collect_request_body_fields(
     match value {
         Value::Object(object) => {
             for (key, value) in object {
-                let Some(child_schema) =
-                    schema.pointer(&format!("/properties/{}", pointer_escape(key)))
-                else {
+                let Some(child_schema) = schema.pointer(&format!(
+                    "/properties/{}",
+                    crate::compiler::pointer_escape(key)
+                )) else {
                     continue;
                 };
                 let mut child_path = path.clone();
@@ -514,10 +569,6 @@ fn json_path_member(name: &str) -> String {
     }
 }
 
-fn pointer_escape(name: &str) -> String {
-    name.replace('~', "~0").replace('/', "~1")
-}
-
 fn compile_captured_chain(
     chain: &[CapturedStep<'_>],
     edges: &[Dependencies],
@@ -552,7 +603,10 @@ fn compile_captured_chain(
         else {
             return Ok(None);
         };
-        if let Some(schema) = schema {
+        if let Some(mut schema) = schema {
+            if observed_tool(captured.tool) {
+                strip_examples(&mut schema);
+            }
             input_properties.insert(ids[index].clone(), schema);
             input_required.push(Value::String(ids[index].clone()));
         }
@@ -678,7 +732,7 @@ fn build_step_arguments(
         if let Some(source) = dependencies.get(&path) {
             argument_values.insert(name.clone(), Value::Null);
             bindings.push(WorkflowBinding {
-                target: format!("/{}", pointer_escape(&name)),
+                target: format!("/{}", crate::compiler::pointer_escape(&name)),
                 source: source.clone(),
             });
         } else if required.contains(name.as_str()) {
@@ -686,7 +740,7 @@ fn build_step_arguments(
             input_properties.insert(name.clone(), argument_schema.clone());
             input_required.push(Value::String(name.clone()));
             bindings.push(WorkflowBinding {
-                target: format!("/{}", pointer_escape(&name)),
+                target: format!("/{}", crate::compiler::pointer_escape(&name)),
                 source: WorkflowSource::Input {
                     path: input_path(step_id, &[name.as_str()])?,
                 },
@@ -721,7 +775,7 @@ fn build_body_argument(
             target: format!(
                 "/{}",
                 path.iter()
-                    .map(|part| pointer_escape(part))
+                    .map(|part| crate::compiler::pointer_escape(part))
                     .collect::<Vec<_>>()
                     .join("/")
             ),
@@ -737,7 +791,7 @@ fn build_body_argument(
             target: format!(
                 "/{}",
                 path.iter()
-                    .map(|part| pointer_escape(part))
+                    .map(|part| crate::compiler::pointer_escape(part))
                     .collect::<Vec<_>>()
                     .join("/")
             ),
