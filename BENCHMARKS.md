@@ -531,8 +531,16 @@ The binding verifier passed 22 shared Rust tests, 14 installed-wheel Python test
 24.12.0 and CPython 3.14.10. Generated declarations matched and strict TypeScript
 checks passed. The two actual-Chromium benchmark regressions and the separate
 renderer hydration/origin/credential/mutation regression passed. Sol approved the
-behavior diff in three rounds with `gpt-6.1-sol`; model effort and usage were not
-exposed. No blocker or should finding remains open.
+behavior diff and the test isolation follow-up in four rounds with `gpt-6.1-sol`;
+model effort and usage were not exposed. No blocker or should finding remains open.
+
+The first workspace check after documentation commit
+`feba6af53d0f0119d6e7c1392e0c071e3e0c4655` exposed a doctor test that assumed
+host port 8080 was free. Test-only commit
+`007baeca38db573286828463575541922de94ed3` selects an ephemeral port for that
+fixture. All 13 doctor tests then passed with port 8080 deliberately occupied,
+including the separate occupied-port warning test. The measured production
+source, release executable, and benchmark harness did not change.
 
 All three suites used `Chrome/156.0.8078.4` on Linux x86-64 with 16
 logical CPUs. Each used five alternating trials, twenty warm tasks per trial,
