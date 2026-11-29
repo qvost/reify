@@ -482,7 +482,7 @@ impl Resilience {
 
 fn transient_preheader_failure(error: &ReifyError) -> bool {
     matches!(error, ReifyError::ExecutionError(message) if matches!(message.as_str(),
-        "HTTP request failed" | "upstream connection failed" | "upstream connection reset"))
+        "HTTP connection failed" | "upstream connection failed" | "upstream connection reset"))
 }
 
 fn permits_retry(request: &reqwest::Request, allow_retry: bool) -> bool {
@@ -561,13 +561,14 @@ mod tests {
     #[test]
     fn transient_preheader_retries_exclude_auth_tls_deadlines_and_capacity() {
         for message in [
-            "HTTP request failed",
+            "HTTP connection failed",
             "upstream connection failed",
             "upstream connection reset",
         ] {
             assert!(transient_preheader_failure(&super::failure(message)));
         }
         for message in [
+            "HTTP request failed",
             "HTTP transport deadline exceeded",
             "TLS certificate rejected",
             "upstream circuit is open",

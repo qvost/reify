@@ -444,9 +444,10 @@ impl Client {
             } else {
                 &self.0.requests
             };
-            let response = tcp.execute(request).await.map_err(|error| {
-                local_capacity(&error).unwrap_or_else(|| failure("HTTP request failed"))
-            })?;
+            let response = tcp
+                .execute(request)
+                .await
+                .map_err(|error| request_failure(&error))?;
             self.learn(&origin, &response).await;
             let url = response.url().clone();
             let observation = Observation {
@@ -656,6 +657,41 @@ fn alt_svc(headers: &http::HeaderMap, port: u16) -> Option<Duration> {
     }
     None
 }
+fn request_failure(error: &reqwest::Error) -> ReifyError {
+    if let Some(capacity) = local_capacity(error) {
+        return capacity;
+    }
+    if error.is_timeout() {
+        return failure("HTTP transport deadline exceeded");
+    }
+    let mut source = std::error::Error::source(error);
+    // Retry only proven connection failures. TLS, permission, and unknown
+    // causes retain the permanent fallback without exposing their diagnostics.
+    for _ in 0..32 {
+        let Some(current) = source else {
+            break;
+        };
+        if current
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| {
+                matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionRefused
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::NotConnected
+                        | std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::UnexpectedEof
+                )
+            })
+        {
+            return failure("HTTP connection failed");
+        }
+        source = current.source();
+    }
+    failure("HTTP request failed")
+}
+
 fn local_capacity(error: &(dyn std::error::Error + 'static)) -> Option<ReifyError> {
     let mut source = Some(error);
     // Reqwest/Hyper preserve typed causes; malformed cycles must terminate too.
@@ -752,3 +788,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/pool.rs"]
 mod pool_tests;
+
+#[cfg(test)]
+#[path = "tests/failures.rs"]
+mod failure_tests;
