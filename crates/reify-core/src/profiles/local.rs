@@ -1,7 +1,11 @@
 //! Bounded, credential-free local execution plans. Disk data is always untrusted.
 use crate::{
     cache::CacheKey,
-    domain::{CompiledTool, Target, normalize_goal},
+    domain::{BodyEncoding, CompiledTool, Target, ToolKind, normalize_goal},
+    security::{
+        hidden_name_is_private, is_first_party_host, safe_example_string, safe_hidden_control,
+        secret_like_value,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -321,29 +325,35 @@ pub fn cacheable_tools(target: &Target, tools: &[CompiledTool]) -> bool {
             let Ok(url) = Url::parse(&execution.upstream_url_template) else {
                 return false;
             };
-            let host_matches =
-                target
-                    .url
-                    .host_str()
-                    .zip(url.host_str())
-                    .is_some_and(|(target, host)| {
-                        host == target
-                            || host
-                                .strip_suffix(target)
-                                .is_some_and(|prefix| prefix.ends_with('.'))
-                    });
-            metadata.tags.iter().any(|tag| tag == "observed")
+            let host_matches = target
+                .url
+                .host_str()
+                .zip(url.host_str())
+                .is_some_and(|(target, host)| is_first_party_host(target, host));
+            let public_kind = match tool.execution_mode {
+                ToolKind::WireRpc => true,
+                ToolKind::DocumentReader => {
+                    execution.http_method == "GET"
+                        && execution.body_template.is_none()
+                        && execution.body_encoding == BodyEncoding::Json
+                }
+                _ => false,
+            };
+            metadata
+                .tags
+                .iter()
+                .any(|tag| matches!(tag.as_str(), "observed" | "openapi"))
                 && names.insert(&tool.definition.name)
                 && !metadata
                     .tags
                     .iter()
                     .any(|tag| tag.starts_with("speculative"))
-                && tool.execution_mode == crate::domain::ToolKind::WireRpc
+                && public_kind
                 && execution.pipeline.is_none()
                 && execution.websocket.is_none()
                 && execution.required_auth_keys.is_empty()
                 && !(target.url.scheme() == "https" && url.scheme() == "http")
-                && safe_target(&Target { url, goal: None })
+                && public_url(&url)
                 && host_matches
                 && tool.definition.name != "reify"
                 && tool.definition.validate().is_ok()
@@ -351,6 +361,12 @@ pub fn cacheable_tools(target: &Target, tools: &[CompiledTool]) -> bool {
                     .contains(&execution.http_method.as_str())
                 && tool.is_mutation == execution.is_mutation(tool.execution_mode)
                 && valid_bindings(tool)
+                && public_literals(tool)
+                && metadata
+                    .source_endpoint
+                    .as_deref()
+                    .is_none_or(|endpoint| Url::parse(endpoint).is_ok_and(|url| public_url(&url)))
+                && serde_json::to_value(tool).is_ok_and(|value| public_text(&value, 0))
         })
 }
 
@@ -379,4 +395,140 @@ fn valid_bindings(tool: &CompiledTool) -> bool {
             .path_parameter_defaults
             .keys()
             .all(|key| properties.contains_key(key))
+}
+
+// Disk plans may contain declared argument placeholders, never captured values
+// that resemble credentials. This also screens static hidden GET defaults.
+fn public_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+        && url.path_segments().into_iter().flatten().all(|segment| {
+            let segment = percent_encoding::percent_decode_str(segment).decode_utf8_lossy();
+            !secret_like_value(&segment)
+        })
+        && url
+            .query_pairs()
+            .all(|(name, value)| safe_hidden_control(&name, &value))
+}
+
+fn text_contains_secret(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        secret_like_value(word.trim_matches(|character: char| {
+            !character.is_ascii_alphanumeric() && !matches!(character, '_' | '-')
+        }))
+    })
+}
+
+fn public_literals(tool: &CompiledTool) -> bool {
+    let Some(properties) = tool.definition.input_schema["properties"].as_object() else {
+        return false;
+    };
+    let safe_value =
+        |value: &serde_json::Value, private| public_value(value, properties, private, 0);
+    tool.execution
+        .path_parameter_defaults
+        .iter()
+        .all(|(name, value)| !hidden_name_is_private(name) && safe_example_string(value))
+        && tool
+            .execution
+            .body_template
+            .as_ref()
+            .is_none_or(|body| safe_value(body, false))
+        && public_schema(&tool.definition.input_schema, properties, false, 0)
+        && tool
+            .definition
+            .output_schema
+            .as_ref()
+            .is_none_or(|schema| public_schema(schema, properties, false, 0))
+}
+
+fn public_value(
+    value: &serde_json::Value,
+    properties: &serde_json::Map<String, serde_json::Value>,
+    private: bool,
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    match value {
+        serde_json::Value::String(value) => {
+            value
+                .strip_prefix('{')
+                .and_then(|value| value.strip_suffix('}'))
+                .is_some_and(|name| properties.contains_key(name))
+                || (!private && safe_example_string(value))
+        }
+        serde_json::Value::Array(values) => values
+            .iter()
+            .all(|value| public_value(value, properties, private, depth + 1)),
+        serde_json::Value::Object(values) => values.iter().all(|(name, value)| {
+            public_value(
+                value,
+                properties,
+                private || hidden_name_is_private(name),
+                depth + 1,
+            )
+        }),
+        _ => !private,
+    }
+}
+
+fn public_schema(
+    value: &serde_json::Value,
+    properties: &serde_json::Map<String, serde_json::Value>,
+    private: bool,
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    match value {
+        serde_json::Value::Object(object) => object.iter().all(|(name, value)| {
+            if matches!(
+                name.as_str(),
+                "default" | "const" | "enum" | "examples" | "example"
+            ) {
+                public_value(value, properties, private, depth + 1)
+            } else if name == "properties" {
+                value.as_object().is_none_or(|fields| {
+                    fields.iter().all(|(name, schema)| {
+                        public_schema(
+                            schema,
+                            properties,
+                            private || hidden_name_is_private(name),
+                            depth + 1,
+                        )
+                    })
+                })
+            } else {
+                public_schema(value, properties, private, depth + 1)
+            }
+        }),
+        serde_json::Value::Array(values) => values
+            .iter()
+            .all(|value| public_schema(value, properties, private, depth + 1)),
+        _ => true,
+    }
+}
+
+// Inspect every persisted string and object key, including optional metadata.
+// Context-specific literal guards above additionally reject private field values.
+fn public_text(value: &serde_json::Value, depth: usize) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    match value {
+        serde_json::Value::Object(values) => values
+            .iter()
+            .all(|(name, value)| !text_contains_secret(name) && public_text(value, depth + 1)),
+        serde_json::Value::Array(values) => {
+            values.iter().all(|value| public_text(value, depth + 1))
+        }
+        serde_json::Value::String(value) => !text_contains_secret(value),
+        _ => true,
+    }
 }

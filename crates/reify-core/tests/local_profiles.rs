@@ -202,3 +202,159 @@ fn persisted_https_plans_reject_case_insensitive_http_downgrades() {
         );
     }
 }
+
+#[test]
+fn public_openapi_and_observed_document_readers_survive_restart() {
+    use reify_core::{domain::ToolKind, profiles::local::cacheable_tools};
+    for mode in [ToolKind::WireRpc, ToolKind::DocumentReader] {
+        let directory = Directory::new();
+        let cache = LocalProfileCache::new(directory.0.join("cache"));
+        let (target, mut tools) = target_and_tools();
+        tools[0].execution_mode = mode;
+        let metadata = tools[0].definition.metadata.as_mut().unwrap();
+        if mode == ToolKind::WireRpc {
+            metadata.tags = vec!["openapi".into(), "get".into()];
+        } else {
+            tools[0]
+                .execution
+                .upstream_url_template
+                .push_str("?format=json&sort=relevance");
+        }
+        assert!(cacheable_tools(&target, &tools), "{mode:?}");
+        cache.replace(
+            CacheKey::from_target(&target),
+            &target,
+            &tools,
+            Duration::from_secs(60),
+        );
+        assert_eq!(cache.load(&target).unwrap().tools, tools);
+    }
+}
+
+#[test]
+fn document_profile_admission_does_not_broaden_to_other_kinds_or_mutations() {
+    use reify_core::{domain::ToolKind, profiles::local::cacheable_tools};
+    let (target, mut tools) = target_and_tools();
+    for mode in [
+        ToolKind::DocumentReader,
+        ToolKind::LinkExtractor,
+        ToolKind::DocumentInspector,
+        ToolKind::ContactExtractor,
+        ToolKind::StreamSubscription,
+        ToolKind::WebSocketSubscription,
+        ToolKind::Workflow,
+    ] {
+        tools[0].execution_mode = mode;
+        if mode == ToolKind::DocumentReader {
+            tools[0].execution.http_method = "POST".into();
+            tools[0].is_mutation = false;
+        }
+        assert!(!cacheable_tools(&target, &tools), "{mode:?}");
+    }
+    let (target, mut tools) = target_and_tools();
+    tools[0].execution_mode = ToolKind::DocumentReader;
+    tools[0].execution.body_template = Some(json!("{body}"));
+    assert!(!cacheable_tools(&target, &tools));
+    let (target, mut tools) = target_and_tools();
+    tools[0]
+        .definition
+        .metadata
+        .as_mut()
+        .unwrap()
+        .tags
+        .push("speculative_form".into());
+    assert!(!cacheable_tools(&target, &tools));
+}
+
+#[test]
+fn disk_profiles_reject_secret_literals_on_write_and_after_tampering() {
+    let mutations: &[fn(&mut CompiledTool)] = &[
+        |tool| {
+            tool.definition
+                .metadata
+                .as_mut()
+                .unwrap()
+                .tags
+                .push("ghp_example".into())
+        },
+        |tool| tool.definition.name = "ghp_example".into(),
+        |tool| tool.execution.body_template = Some(json!({"ghp_example":"public"})),
+        |tool| {
+            tool.definition.input_schema["properties"] = json!({"ghp_example":{"type":"string"}})
+        },
+        |tool| tool.execution.required_auth_keys.push("cookie".into()),
+        |tool| {
+            tool.execution
+                .upstream_url_template
+                .push_str("?session=hunter2")
+        },
+        |tool| {
+            tool.execution
+                .upstream_url_template
+                .push_str("?format=ghp_example")
+        },
+        |tool| {
+            tool.execution
+                .upstream_url_template
+                .push_str("/0123456789abcdef")
+        },
+        |tool| tool.execution.body_template = Some(json!({"password":"hunter2"})),
+        |tool| {
+            tool.definition.input_schema["properties"] =
+                json!({"password":{"type":"string","default":"hunter2"}});
+        },
+        |tool| {
+            tool.definition.input_schema["properties"] =
+                json!({"format":{"type":"string","examples":["ghp_example"]}});
+        },
+        |tool| {
+            tool.definition.input_schema["properties"] = json!({"format":{"type":"string"}});
+            tool.execution
+                .path_parameter_defaults
+                .insert("format".into(), "0123456789abcdef".into());
+        },
+        |tool| tool.definition.description = "Captured token ghp_example".into(),
+        |tool| {
+            tool.definition.metadata.as_mut().unwrap().source_endpoint =
+                Some("https://example.test/?token=hunter2".into())
+        },
+    ];
+    for mutate in mutations {
+        let directory = Directory::new();
+        let (cache, target) = populate(&directory);
+        let mut tools = cache.load(&target).unwrap().tools;
+        mutate(&mut tools[0]);
+        cache.replace(
+            CacheKey::from_target(&target),
+            &target,
+            &tools,
+            Duration::from_secs(60),
+        );
+        assert!(cache.load(&target).is_none());
+        let (cache, target) = populate(&directory);
+        let path = cache.entry_path(&target);
+        let mut entry: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        entry["tools"] = serde_json::to_value(tools).unwrap();
+        fs::write(&path, entry.to_string()).unwrap();
+        assert!(cache.load(&target).is_none());
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn disk_profiles_preserve_dynamic_arguments_and_safe_public_defaults() {
+    use reify_core::profiles::local::cacheable_tools;
+    let (target, mut tools) = target_and_tools();
+    tools[0].definition.input_schema["properties"] = json!({"body":{"type":"object"}, "locale":{"type":"string","default":"en-US","enum":["en-US","fr"]}});
+    tools[0].execution.body_template = Some(json!("{body}"));
+    tools[0]
+        .execution
+        .path_parameter_defaults
+        .insert("locale".into(), "en-US".into());
+    assert!(cacheable_tools(&target, &tools));
+    tools[0].execution.upstream_url_template = "https://api.example.test/products".into();
+    assert!(cacheable_tools(&target, &tools));
+    tools[0].execution.upstream_url_template = "https://notexample.test/products".into();
+    assert!(!cacheable_tools(&target, &tools));
+}

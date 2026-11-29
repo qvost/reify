@@ -22,5 +22,6 @@ pub mod html;
 pub mod http_headers;
 pub mod mcp;
 pub mod profiles;
+pub mod security;
 pub mod tenant;
 pub use error::ReifyError;

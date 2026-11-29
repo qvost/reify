@@ -129,15 +129,9 @@ pub fn selected_tools<'a>(
                 .iter()
                 .filter(|keyword| {
                     let keyword = keyword.to_ascii_lowercase();
-                    tokens.iter().any(|token| {
-                        keyword == *token
-                            || keyword
-                                .strip_suffix('s')
-                                .is_some_and(|singular| singular == *token)
-                            || token
-                                .strip_suffix('s')
-                                .is_some_and(|singular| singular == keyword)
-                    })
+                    tokens
+                        .iter()
+                        .any(|token| singular(&keyword) == singular(token))
                 })
                 .count();
             (tool, score)
@@ -329,4 +323,36 @@ pub fn signature(tool: &PrewarmedTool) -> String {
 /// Match a profile from an HTTP(S) URL string for lightweight callers.
 pub fn lookup_str(url: &str, goal: Option<&str>) -> Option<&'static PrewarmedProfile> {
     Url::parse(url).ok().and_then(|url| lookup(&url, goal))
+}
+
+// Shared by embedded and signed profile selection. These are goal words, not
+// arbitrary English prose; retain singular -s endings and common invariants.
+fn singular(word: &str) -> String {
+    if matches!(word, "news" | "series" | "species" | "alias")
+        || word.ends_with("ss")
+        || word.ends_with("us")
+        || word.ends_with("is")
+    {
+        return word.to_owned();
+    }
+    if let Some(base) = word.strip_suffix("ies").filter(|base| base.len() > 1) {
+        return match word {
+            "cookies" | "movies" | "pies" | "ties" => word[..word.len() - 1].to_owned(),
+            _ => format!("{base}y"),
+        };
+    }
+    if ["sses", "shes", "ches", "xes", "zes"]
+        .iter()
+        .any(|suffix| word.ends_with(suffix))
+        || matches!(
+            word,
+            "statuses" | "aliases" | "buses" | "heroes" | "potatoes" | "tomatoes" | "echoes"
+        )
+    {
+        return word[..word.len() - 2].to_owned();
+    }
+    word.strip_suffix('s')
+        .filter(|_| word.len() > 3)
+        .unwrap_or(word)
+        .to_owned()
 }

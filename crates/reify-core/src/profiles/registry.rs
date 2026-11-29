@@ -356,11 +356,9 @@ impl VerifiedProfile {
                 keywords
                     .iter()
                     .filter(|keyword| {
-                        tokens.iter().any(|token| {
-                            keyword.as_str() == *token
-                                || keyword.strip_suffix('s') == Some(*token)
-                                || token.strip_suffix('s') == Some(keyword.as_str())
-                        })
+                        tokens
+                            .iter()
+                            .any(|token| super::singular(keyword) == super::singular(token))
                     })
                     .count()
             })
