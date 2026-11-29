@@ -25,7 +25,8 @@ impl Fixture {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = requests.clone();
-        let html = Arc::new(html);
+        // These fixtures exercise the browser path even for otherwise static forms.
+        let html = Arc::new(format!("<script>void fetch;</script>{html}"));
         let task = tokio::spawn(async move {
             loop {
                 let (mut socket, _) = listener.accept().await.unwrap();
@@ -65,6 +66,16 @@ impl Fixture {
                             "text/html",
                             "<script src='/delayed-script.js'></script>".into(),
                         )
+                    } else if path.starts_with("/slow.png") || path.starts_with("/telemetry/") {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        ("application/octet-stream", String::new())
+                    } else if path.starts_with("/graphql") {
+                        let body = if path.contains("schema=1") {
+                            json!({"data":{"__schema":{"queryType":{"name":"Query"},"types":[]}}})
+                        } else {
+                            json!({"data":{"books":[{"id":1}]}})
+                        };
+                        ("application/json", body.to_string())
                     } else if path.starts_with("/api/") {
                         if path.starts_with("/api/hang") {
                             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -92,7 +103,7 @@ impl Fixture {
                         ""
                     };
                     let reply = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\n{forged}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nAccess-Control-Allow-Origin: *\r\n{forged}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = socket.write_all(reply.as_bytes()).await;
@@ -119,10 +130,6 @@ impl Fixture {
             .await
         {
             Ok(output) => Some(output),
-            Err(reify_core::ReifyError::ExecutionError(message)) => {
-                eprintln!("skipping DOM integration test in restricted sandbox: {message}");
-                None
-            }
             Err(error) => panic!("DOM probe failed: {error}"),
         }
     }
@@ -146,8 +153,7 @@ impl Drop for Fixture {
 
 #[tokio::test]
 async fn empty_passive_capture_excites_debounced_search_and_reads_body() {
-    // Keep the debounce inside the capture quiet window rather than racing its deadline.
-    let Some(fixture) = Fixture::new(r#"<input type="search" oninput="setTimeout(() => fetch('/api/search?q='+encodeURIComponent(this.value)), 100)">"#.into()).await else { return; };
+    let Some(fixture) = Fixture::new(r#"<input type="search" oninput="setTimeout(() => fetch('/api/search?q='+encodeURIComponent(this.value)), 300)">"#.into()).await else { return; };
     let Some(output) = fixture.probe(None).await else {
         return;
     };
@@ -167,6 +173,296 @@ async fn empty_passive_capture_excites_debounced_search_and_reads_body() {
         compiled.tools[0].definition.input_schema["properties"]["q"]["type"],
         "string"
     );
+}
+
+#[tokio::test]
+async fn accessible_search_inputs_and_public_form_context_capture_debounced_requests() {
+    for control in [
+        r#"<input role="searchbox">"#,
+        r#"<input role="combobox">"#,
+        r#"<div role="searchbox" contenteditable="true"></div>"#,
+        r#"<textarea aria-label="Search catalog"></textarea>"#,
+        r#"<form><p>Search user and account listings</p><input type="search" onkeydown="event.preventDefault()"></form>"#,
+        r#"<form role="search"><p>Search user and account listings</p><input type="search" onkeydown="event.preventDefault()"></form>"#,
+    ] {
+        let html = format!(
+            r#"{control}<script>document.querySelector('input, textarea, [contenteditable]').addEventListener('input', event => setTimeout(() => fetch('/api/search?q='+encodeURIComponent(event.target.value || event.target.textContent)), 300));</script>"#
+        );
+        let Some(fixture) = Fixture::new(html).await else {
+            return;
+        };
+        let Some(output) = fixture.probe(Some("search books")).await else {
+            return;
+        };
+        assert!(
+            output
+                .frames
+                .iter()
+                .any(|frame| frame.url.query() == Some("q=books")),
+            "{control}"
+        );
+        fixture.assert_no_unsafe_requests();
+    }
+}
+
+#[tokio::test]
+async fn public_standalone_facets_dispatch_once_and_keep_clean_option_values() {
+    for control in [
+        r#"<select aria-label="Category" onchange="fetch('/api/catalog?category='+encodeURIComponent(this.value))"><option value="all">All</option><option value="Arts, crafts & design">Arts</option></select>"#,
+        r#"<search><select aria-label="Results per page" onchange="fetch('/api/catalog?limit='+this.value)"><option value="10">10</option><option value="25">25</option></select></search>"#,
+        r#"<label>Category <input type="checkbox" onchange="fetch('/api/catalog?category=books')"></label>"#,
+        r#"<input type="radio" aria-label="Category books" onchange="fetch('/api/catalog?category=books')">"#,
+        r#"<button role="switch" aria-label="Filter books" aria-checked="false" onclick="fetch('/api/catalog?category=books')"></button>"#,
+        r#"<div role="listbox" aria-label="Category"><div role="option" aria-selected="false" onclick="fetch('/api/catalog?category=books')">Books</div></div>"#,
+    ] {
+        let Some(fixture) = Fixture::new(control.into()).await else {
+            return;
+        };
+        let Some(output) = fixture.probe(Some("filter catalog")).await else {
+            return;
+        };
+        assert_eq!(output.frames.len(), 1, "{control}");
+        assert_eq!(output.frames[0].url.path(), "/api/catalog");
+        if control.starts_with("<select") {
+            assert!(
+                output.frames[0]
+                    .url
+                    .query_pairs()
+                    .any(|(key, value)| key == "category" && value == "Arts, crafts & design")
+            );
+        }
+        fixture.assert_no_unsafe_requests();
+    }
+}
+
+#[tokio::test]
+async fn reveal_search_and_facet_passes_are_chained_without_repeating_search() {
+    let Some(fixture) = Fixture::new(r#"
+        <button aria-controls="drawer" onclick="document.getElementById('drawer').hidden=false;this.setAttribute('aria-expanded','true')">Search</button>
+        <section id="drawer" hidden>
+          <input type="search" oninput="setTimeout(()=>{fetch('/api/search?q='+this.value);document.getElementById('facet').hidden=false},300)">
+          <select id="facet" hidden aria-label="Category" onchange="fetch('/api/catalog?category='+this.value)"><option value="all">All</option><option value="books">Books</option></select>
+        </section>"#.into()).await else { return };
+    let Some(output) = fixture.probe(Some("search books")).await else {
+        return;
+    };
+    assert_eq!(
+        output
+            .frames
+            .iter()
+            .filter(|frame| frame.url.path() == "/api/search")
+            .count(),
+        1
+    );
+    assert!(
+        output
+            .frames
+            .iter()
+            .any(|frame| frame.url.path() == "/api/catalog")
+    );
+    fixture.assert_no_unsafe_requests();
+}
+
+#[tokio::test]
+async fn cold_navigation_blocks_nonessential_downloads_before_they_can_delay_load() {
+    let Some(fixture) = Fixture::new(
+        r#"<img src="/slow.png"><script>fetch('/api/books');fetch('/telemetry/collect')</script>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(None).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 1);
+    assert_eq!(output.frames[0].url.path(), "/api/books");
+    assert!(
+        output.duration_ms < 1500,
+        "cold navigation took {}ms",
+        output.duration_ms
+    );
+    let requests = fixture.requests.lock().unwrap();
+    assert!(
+        !requests
+            .iter()
+            .any(|path| path.starts_with("/slow.png") || path.starts_with("/telemetry/"))
+    );
+}
+
+#[tokio::test]
+async fn clean_api_capture_skips_the_rendered_dom_layout_walk() {
+    let Some(fixture) = Fixture::new(r#"<a href="/catalog">Catalog</a><script>fetch('/api/books');window.getComputedStyle=()=>{throw new Error('unnecessary layout walk')}</script>"#.into()).await else { return };
+    let Some(output) = fixture.probe(None).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 1);
+    assert!(output.rendered_document.is_none());
+    assert_eq!(output.document_links[0].path(), "/catalog");
+}
+
+#[tokio::test]
+async fn graphql_search_posts_are_captured_but_handler_mutations_never_reach_the_server() {
+    let Some(fixture) = Fixture::new(r#"<input type="search" oninput="fetch('/graphql',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:'query Books($q: String) { books(q: $q) { ...Book } } fragment Book on Book { id }',variables:{q:this.value}})});fetch('/graphql?unsafe=mutation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:'mutation { touch }'})})">"#.into()).await else { return };
+    let Some(output) = fixture.probe(Some("search books")).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 2);
+    assert_eq!(output.frames[0].method, "POST");
+    assert_eq!(
+        output.frames[0].request_body.as_ref().unwrap()["variables"]["q"],
+        "books"
+    );
+    assert_eq!(
+        output.frames[0].response_body,
+        Some(json!({"data":{"books":[{"id":1}]}}))
+    );
+    assert!(
+        output.frames[1].request_body.as_ref().unwrap()["query"]
+            .as_str()
+            .unwrap()
+            .contains("__schema")
+    );
+    fixture.assert_no_unsafe_requests();
+    assert!(
+        !fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|path| path.contains("unsafe"))
+    );
+}
+
+#[tokio::test]
+async fn observed_graphql_endpoint_gets_one_passive_introspection_attempt() {
+    let Some(fixture) = Fixture::new(r#"<script>fetch('/graphql')</script>"#.into()).await else {
+        return;
+    };
+    let Some(output) = fixture.probe(None).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 2);
+    assert_eq!(output.frames[0].method, "GET");
+    let introspection = &output.frames[1];
+    assert_eq!(introspection.method, "POST");
+    assert!(
+        introspection.request_body.as_ref().unwrap()["query"]
+            .as_str()
+            .unwrap()
+            .contains("__schema")
+    );
+    assert_eq!(
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| path.as_str() == "/graphql")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn hidden_graphql_mutations_and_inline_credentials_are_blocked_before_dispatch() {
+    let queries = json!([
+        "query Books { books { id } } # comment\rmutation Touch { touch }",
+        r#"query Books { books(q: "Bearer fixture") { id } }"#,
+        r#"query Books { books(q: "\u0042earer fixture") { id } }"#,
+        r#"query Books { books(apiKey: "fixture") { id } }"#,
+    ]);
+    let html = format!(
+        r#"<input type="search"><script>
+        document.querySelector('input').oninput=event=>{{
+            for(const query of {queries}) fetch('/graphql?unsafe=inline',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{query,operationName:query.includes('mutation Touch')?'Touch':'Books'}})}}).catch(()=>{{}});
+            fetch('/api/search?q='+encodeURIComponent(event.target.value));
+        }};
+    </script>"#
+    );
+    let Some(fixture) = Fixture::new(html).await else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("search books")).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 1);
+    assert_eq!(output.frames[0].url.path(), "/api/search");
+    fixture.assert_no_unsafe_requests();
+}
+
+#[tokio::test]
+async fn existing_graphql_schema_skips_passive_introspection() {
+    let Some(fixture) = Fixture::new(r#"<script>fetch('/graphql?schema=1')</script>"#.into()).await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(None).await else {
+        return;
+    };
+    assert_eq!(output.frames.len(), 1);
+    assert!(
+        output.frames[0]
+            .response_body
+            .as_ref()
+            .unwrap()
+            .pointer("/data/__schema")
+            .is_some()
+    );
+    assert_eq!(
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|path| path.starts_with("/graphql"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn safe_search_can_capture_a_first_party_subdomain_api() {
+    let Some(mut fixture) = Fixture::new(r#"<input type="search" oninput="const url=new window.URL('/api/search',location.href);url.hostname='api.'+location.hostname;url.searchParams.set('q',this.value);fetch(url)">"#.into()).await else { return };
+    fixture.url = fixture.url.replace("127.0.0.1", "localhost");
+    let Some(output) = fixture.probe(Some("search books")).await else {
+        return;
+    };
+    assert_eq!(
+        output.frames.len(),
+        1,
+        "requests={:?}",
+        fixture.requests.lock().unwrap()
+    );
+    assert_eq!(output.frames[0].url.host_str(), Some("api.localhost"));
+    assert_eq!(output.frames[0].url.query(), Some("q=books"));
+    assert!(output.frames[0].response_body.is_some());
+}
+
+#[tokio::test]
+async fn private_or_scripted_facets_and_unrelated_textareas_are_not_activated() {
+    for control in [
+        r#"<select aria-label="Category"><option value="all">All</option><option value="javascript:alert(1)">Bad</option></select>"#,
+        r#"<select aria-label="Category"><option value="all">All</option><option value="Bearer private">Bad</option></select>"#,
+        r#"<select aria-label="Category"><option value="all">All</option><option value="delete account">Bad</option></select>"#,
+        r#"<select aria-label="Category"><option value="all">All</option><option value="books">Delete account</option></select>"#,
+        r#"<select aria-label="Category"><option value="all">All</option><option value="books" label="Delete account">Books</option></select>"#,
+        r#"<select aria-label="Category"><option value="all">All</option><optgroup label="Delete account"><option value="books">Books</option></optgroup></select>"#,
+        r#"<input type="checkbox" aria-label="Account status">"#,
+        r#"<input type="password" role="searchbox">"#,
+        r#"<textarea aria-label="Message"></textarea>"#,
+        r#"<form><input type="search"><input type="password"></form>"#,
+        r#"<form method="post"><textarea aria-label="Search"></textarea></form>"#,
+        r#"<button role="switch" aria-label="Filter account" aria-checked="false"></button>"#,
+    ] {
+        let Some(fixture) = Fixture::new(format!(r#"{control}<script>for(const name of ['focusin','input','change','click','submit'])document.addEventListener(name,()=>fetch('/api/unsafe-control'));</script>"#)).await else { return };
+        let Some(output) = fixture.probe(Some("filter catalog")).await else {
+            return;
+        };
+        assert!(output.frames.is_empty(), "{control}");
+        fixture.assert_no_unsafe_requests();
+    }
 }
 
 #[tokio::test]

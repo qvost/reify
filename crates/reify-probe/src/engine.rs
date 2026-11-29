@@ -28,7 +28,14 @@ const MAX_FRAMES: usize = 512;
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_RENDERED_HTML: usize = 512 * 1024;
 const NETWORK_QUIET_WINDOW: Duration = Duration::from_millis(200);
+const DEBOUNCED_SEARCH_QUIET_WINDOW: Duration = Duration::from_millis(450);
+const DEBOUNCED_SEARCH_CAP: Duration = Duration::from_millis(1500);
 const NAVIGATION_CAP: Duration = Duration::from_secs(10);
+const DOM_READY_FORM: &str = r#"new Promise(resolve=>{
+ const ready=()=>resolve(!!document.querySelector('form input[type=search], form input[name=q], form input[name=query], form [role=searchbox], form [role=combobox]'));
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});
+ else ready();
+})"#;
 const RENDERED_DOM_SNAPSHOT: &str = r#"(()=>{
  const root=document.documentElement;
  if(!root)return {url:location.href,title:document.title,links:[],html:''};
@@ -43,14 +50,13 @@ const RENDERED_DOM_SNAPSHOT: &str = r#"(()=>{
  const escapeAttribute=value=>escapeText(value).replace(/"/g,'&quot;');
  const visuallyHidden=element=>{
   const style=getComputedStyle(element);
-  if(style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||Number(style.opacity)===0)return true;
-  const rect=element.getBoundingClientRect();
-  if((style.position==='absolute'||style.position==='fixed')&&(rect.right< -1000||rect.bottom< -1000))return true;
+  if(style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||Number(style.opacity)<=0)return true;
+  if((style.position==='absolute'||style.position==='fixed')&&(parseFloat(style.left)<=-1000||parseFloat(style.top)<=-1000))return true;
   const clipPath=style.clipPath.replace(/\s/g,'').toLowerCase();
   if(clipPath==='inset(50%)'||clipPath==='inset(100%)'||clipPath==='circle(0)'||clipPath.startsWith('circle(0px'))return true;
   const clipped=style.clip.replace(/\s/g,'').toLowerCase()==='rect(0px,0px,0px,0px)';
-  return clipped&&(rect.width<=1||rect.height<=1)
-   ||((style.position==='absolute'||style.position==='fixed')&&(rect.width<=1&&rect.height<=1)&&(style.overflow==='hidden'||style.overflow==='clip'));
+  return clipped
+   ||((style.position==='absolute'||style.position==='fixed')&&[style.width,style.height].every(value=>parseFloat(value)>=0&&parseFloat(value)<=1)&&(style.overflow==='hidden'||style.overflow==='clip'));
  };
  const copy=(source,depth)=>{
   if(depth>maxDepth||nodes>=maxNodes||remaining<=0)return '';
@@ -204,8 +210,7 @@ impl ProbeEngine {
             ..self.clone()
         }
     }
-    /// Interactive goals use Chromium directly. Other goals first look for SSR
-    /// state or a static document with a bounded HTTP request.
+    /// Read-only goals first look for SSR state or a static document with a bounded HTTP request.
     /// Observe Chromium through page load and a short network-quiet window.
     /// One deadline covers both paths. SSR gets at most 500ms or a quarter of
     /// the budget, leaving time for browser fallback.
@@ -249,7 +254,6 @@ impl ProbeEngine {
         tokio::time::timeout(timeout, async {
             let budget = (timeout / 4).min(Duration::from_millis(500));
             let mut output = if self.initial_auth.is_some()
-                || action::is_interactive(target.goal.as_deref())
                 || crate::mutation::requested(target.goal.as_deref())
             {
                 self.run(target).await?
@@ -397,6 +401,22 @@ impl ProbeEngine {
             cdp.command("Runtime.enable",json!({}),Some(&session)),
             cdp.command("Network.enable",json!({"maxPostDataSize":MAX_BODY,"maxResourceBufferSize":MAX_BODY,"maxTotalBufferSize":16*MAX_BODY}),Some(&session))
         )?;
+        cdp.command(
+            "Network.setBlockedURLs",
+            json!({"urls":filter::blocked_urls(false)}),
+            Some(&session),
+        )
+        .await?;
+        cdp.command(
+            "Fetch.enable",
+            json!({"patterns":[
+                {"urlPattern":"*","resourceType":"Image","requestStage":"Request"},
+                {"urlPattern":"*","resourceType":"Media","requestStage":"Request"},
+                {"urlPattern":"*","resourceType":"Font","requestStage":"Request"}
+            ]}),
+            Some(&session),
+        )
+        .await?;
         if let Some(auth) = &self.initial_auth {
             let headers = auth.to_headers()?;
             if let Some(cookie) = headers.get("cookie").and_then(|value| value.to_str().ok()) {
@@ -436,23 +456,36 @@ impl ProbeEngine {
                 .await?;
             }
         }
-        let navigation = cdp
-            .command(
-                "Page.navigate",
-                json!({"url":target.url.as_str()}),
-                Some(&session),
-            )
-            .await?;
-        if navigation.get("errorText").is_some() {
-            return Err(failure(
-                "page navigation",
-                "Chromium reported a navigation error",
-            ));
-        }
         let mut capture = Capture::default();
-        capture
-            .observe(cdp, &session, &target.url, events, None)
-            .await?;
+        let navigate = async {
+            let navigation = cdp
+                .command(
+                    "Page.navigate",
+                    json!({"url":target.url.as_str()}),
+                    Some(&session),
+                )
+                .await
+                .map_err(|error| failure("page navigation", error))?;
+            if let Some(error) = navigation
+                .get("errorText")
+                .and_then(Value::as_str)
+                .filter(|error| !error.is_empty())
+            {
+                return Err(failure("page navigation", classify_navigation_error(error)));
+            }
+            Ok(())
+        };
+        // Request interception must be serviced while navigation is committing.
+        tokio::try_join!(
+            navigate,
+            capture.observe(
+                cdp,
+                &session,
+                &target.url,
+                events,
+                Some(tokio::time::Instant::now() + NAVIGATION_CAP)
+            )
+        )?;
         if crate::mutation::requested(target.goal.as_deref()) {
             for frame in crate::mutation::inspect(cdp, &session, &target.url).await? {
                 if capture.next >= MAX_FRAMES as u64 {
@@ -468,7 +501,7 @@ impl ProbeEngine {
                 .goal
                 .as_deref()
                 .is_some_and(|goal| !capture.matches_goal(goal));
-        if needs_action {
+        if needs_action || !capture.graphql_endpoints().is_empty() {
             let page = cdp
                 .command(
                     "Runtime.evaluate",
@@ -494,11 +527,13 @@ impl ProbeEngine {
             .await?;
             cdp.command(
                 "Network.setBlockedURLs",
-                json!({"urls":["ws://*", "wss://*"]}),
+                json!({"urls":filter::blocked_urls(true)}),
                 Some(&session),
             )
             .await?;
-            if let Some(first) = action::excite(cdp, &session, target.goal.as_deref()).await? {
+            if needs_action
+                && let Some(first) = action::excite(cdp, &session, target.goal.as_deref()).await?
+            {
                 if let Some(discovery) = &mut capture.discovery {
                     discovery.select(&first);
                 }
@@ -506,10 +541,17 @@ impl ProbeEngine {
                 let navigations = capture.document_requests;
                 // Non-navigating passes share this deadline. An admitted
                 // document gets its own finite cap inside observe.
-                let deadline = tokio::time::Instant::now() + Duration::from_millis(750);
+                capture.awaiting_search = first.search_input && first.destination.is_none();
+                let deadline = tokio::time::Instant::now()
+                    + if capture.awaiting_search {
+                        DEBOUNCED_SEARCH_CAP
+                    } else {
+                        Duration::from_millis(750)
+                    };
                 capture
                     .observe(cdp, &session, &target.url, events, Some(deadline))
                     .await?;
+                let mut searched = first.search_input && first.destination.is_none();
                 if first.revealed
                     && !first.search_input
                     && first.destination.is_none()
@@ -531,19 +573,95 @@ impl ProbeEngine {
                     )
                     .await?
                 {
+                    searched = second.search_input && second.destination.is_none();
                     if let Some(discovery) = &mut capture.discovery {
                         discovery.select(&second);
                     }
+                    capture.awaiting_search = searched;
+                    let deadline = if searched {
+                        tokio::time::Instant::now() + DEBOUNCED_SEARCH_CAP
+                    } else {
+                        deadline
+                    };
                     capture
                         .observe(cdp, &session, &target.url, events, Some(deadline))
                         .await?;
                 }
+                if searched
+                    && capture.document_requests == navigations
+                    && let Some(facet) =
+                        action::excite_facets(cdp, &session, target.goal.as_deref(), &first.page)
+                            .await?
+                {
+                    if let Some(discovery) = &mut capture.discovery {
+                        discovery.select(&facet);
+                    }
+                    capture.awaiting_search = false;
+                    capture
+                        .observe(
+                            cdp,
+                            &session,
+                            &target.url,
+                            events,
+                            Some(tokio::time::Instant::now() + Duration::from_millis(750)),
+                        )
+                        .await?;
+                }
+            }
+            for endpoint in capture.graphql_endpoints() {
+                let query = introspection_query();
+                let body = json!({"query":query});
+                if !capture
+                    .discovery
+                    .as_ref()
+                    .is_some_and(|discovery| discovery.allows(&endpoint, "POST", None, Some(&body)))
+                {
+                    continue;
+                }
+                let expression = format!(
+                    "void fetch({},{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({}),credentials:'same-origin',redirect:'error'}}).catch(()=>{{}})",
+                    json!(endpoint),
+                    body
+                );
+                cdp.command(
+                    "Runtime.evaluate",
+                    json!({"expression":expression}),
+                    Some(&session),
+                )
+                .await?;
+                capture
+                    .observe(
+                        cdp,
+                        &session,
+                        &target.url,
+                        events,
+                        Some(tokio::time::Instant::now() + Duration::from_millis(750)),
+                    )
+                    .await?;
             }
         }
+        let has_api = capture.completed.iter().any(|(_, frame)| {
+            !frame.is_ssr_projection()
+                && (200..300).contains(&frame.status_code)
+                && (filter::is_html_form(frame)
+                    || frame.response_body.is_some()
+                        && filter::is_api(
+                            frame,
+                            frame
+                                .response_headers
+                                .get("content-type")
+                                .map_or("", String::as_str),
+                        ))
+        });
+        let expression = if has_api {
+            "(()=>({url:location.href,title:document.title,links:Array.from(document.querySelectorAll('a[href]')).slice(0,512).map(a=>a.href)}))()"
+        } else {
+            RENDERED_DOM_SNAPSHOT
+        };
         let page = cdp
             .command(
                 "Runtime.evaluate",
-                json!({"expression": RENDERED_DOM_SNAPSHOT, "returnByValue":true}),
+                json!({"expression": expression, "returnByValue":true}),
                 Some(&session),
             )
             .await?;
@@ -601,6 +719,40 @@ impl ProbeEngine {
         })
     }
 }
+fn classify_navigation_error(error: &str) -> &'static str {
+    if error.contains("ERR_HTTP_RESPONSE_CODE_FAILURE")
+        || error.contains("ERR_HTTP_INVALID_RESPONSE")
+    {
+        "upstream returned an HTTP error response"
+    } else if error.contains("ERR_NAME_")
+        || error.contains("ERR_DNS_")
+        || error.contains("ERR_CONNECTION_")
+        || error.contains("ERR_INTERNET_DISCONNECTED")
+        || error.contains("ERR_ADDRESS_")
+    {
+        "DNS or network connection error"
+    } else if error.contains("ERR_CERT_")
+        || error.contains("ERR_SSL_")
+        || error.contains("ERR_TLS_")
+    {
+        "TLS handshake or certificate error"
+    } else if error.contains("TIMED_OUT") || error.contains("TIMEOUT") {
+        "navigation timed out"
+    } else {
+        "Chromium reported a navigation error"
+    }
+}
+
+fn introspection_query() -> String {
+    let mut reference = "kind name".to_owned();
+    for _ in 0..7 {
+        reference = format!("kind name ofType {{ {reference} }}");
+    }
+    let input = format!("name description defaultValue type {{ {reference} }}");
+    format!(
+        "query ReifyIntrospection {{ __schema {{ queryType {{ name }} mutationType {{ name }} subscriptionType {{ name }} types {{ kind name description fields(includeDeprecated: true) {{ name description args {{ {input} }} type {{ {reference} }} }} inputFields {{ {input} }} enumValues(includeDeprecated: true) {{ name description }} interfaces {{ kind name }} possibleTypes {{ kind name }} }} }} }}"
+    )
+}
 fn bounded_rendered_document(url: &Url, html: Option<&str>) -> Option<RenderedDocument> {
     let html = html.filter(|s| !s.trim().is_empty())?;
     let truncated = if html.len() > MAX_RENDERED_HTML {
@@ -621,6 +773,7 @@ struct Navigation {
     request_id: String,
     deadline: tokio::time::Instant,
     html_complete: bool,
+    html_response: bool,
 }
 impl Navigation {
     fn new(request_id: &str) -> Self {
@@ -628,6 +781,7 @@ impl Navigation {
             request_id: request_id.to_owned(),
             deadline: tokio::time::Instant::now() + NAVIGATION_CAP,
             html_complete: false,
+            html_response: false,
         }
     }
 }
@@ -640,8 +794,40 @@ struct Capture {
     next: u64,
     discovery: Option<crate::discovery::Discovery>,
     document_requests: u64,
+    awaiting_search: bool,
 }
 impl Capture {
+    fn graphql_endpoints(&self) -> Vec<Url> {
+        let mut endpoints = Vec::new();
+        for (_, frame) in &self.completed {
+            if frame.is_ssr_projection()
+                || !frame
+                    .url
+                    .path_segments()
+                    .is_some_and(|mut parts| parts.any(|part| part.eq_ignore_ascii_case("graphql")))
+            {
+                continue;
+            }
+            let mut endpoint = frame.url.clone();
+            endpoint.set_query(None);
+            endpoint.set_fragment(None);
+            if !endpoints.contains(&endpoint)
+                && !self.completed.iter().any(|(_, other)| {
+                    other.url.origin() == endpoint.origin()
+                        && other.url.path() == endpoint.path()
+                        && other.response_body.as_ref().is_some_and(|body| {
+                            body.pointer("/data/__schema").is_some_and(Value::is_object)
+                        })
+                })
+            {
+                endpoints.push(endpoint);
+                if endpoints.len() == 4 {
+                    break;
+                }
+            }
+        }
+        endpoints
+    }
     fn has_pending_requests(&self) -> bool {
         self.pending.values().any(|(_, frame)| {
             !frame
@@ -651,13 +837,25 @@ impl Capture {
         })
     }
     fn matches_goal(&self, goal: &str) -> bool {
-        fn fields_match(value: &Value, keywords: &[&str], depth: usize) -> bool {
+        fn stem(word: &str) -> String {
+            let word = word.to_lowercase();
+            if word.len() > 4
+                && let Some(root) = word.strip_suffix("ies")
+            {
+                return format!("{root}y");
+            }
+            if word.len() > 3 && !word.ends_with("ss") {
+                return word.strip_suffix('s').unwrap_or(&word).to_owned();
+            }
+            word
+        }
+        fn fields_match(value: &Value, keywords: &[String], depth: usize) -> bool {
             if depth >= 64 {
                 return false;
             }
             match value {
                 Value::Object(fields) => fields.iter().any(|(name, value)| {
-                    let name = name.to_lowercase();
+                    let name = stem(name);
                     keywords.iter().any(|keyword| name.contains(keyword))
                         || fields_match(value, keywords, depth + 1)
                 }),
@@ -668,15 +866,25 @@ impl Capture {
             }
         }
         let keywords: Vec<_> = goal
+            .to_lowercase()
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| {
                 word.len() > 2 && !["the", "for", "and", "with", "please"].contains(word)
             })
+            .map(stem)
             .collect();
         keywords.is_empty()
             || self.completed.iter().any(|(_, frame)| {
-                let endpoint = frame.url.as_str().to_lowercase();
-                keywords.iter().any(|keyword| endpoint.contains(keyword))
+                let endpoint: Vec<_> = frame
+                    .url
+                    .as_str()
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|word| !word.is_empty())
+                    .map(stem)
+                    .collect();
+                keywords
+                    .iter()
+                    .any(|keyword| endpoint.iter().any(|word| word.contains(keyword)))
                     || [&frame.request_body, &frame.response_body]
                         .iter()
                         .any(|body| {
@@ -694,14 +902,30 @@ impl Capture {
         deadline: Option<tokio::time::Instant>,
     ) -> Result<(), ReifyError> {
         let mut bodies = FuturesUnordered::new();
-        let mut document_ready = deadline.is_some();
+        let mut readiness = FuturesUnordered::new();
+        let mut document_ready = self.discovery.is_some();
         let mut navigation: Option<Navigation> = None;
+        let mut scripts = std::collections::HashSet::new();
         let mut last_activity = tokio::time::Instant::now();
         loop {
-            let quiet = last_activity + NETWORK_QUIET_WINDOW;
+            let quiet = last_activity
+                + if self.awaiting_search {
+                    DEBOUNCED_SEARCH_QUIET_WINDOW
+                } else {
+                    NETWORK_QUIET_WINDOW
+                };
             // Redirects and event chatter cannot reset the first admitted
             // document's cap. The outer probe deadline still covers every await.
-            let effective_deadline = navigation.as_ref().map(|nav| nav.deadline).or(deadline);
+            let effective_deadline = navigation
+                .as_ref()
+                .map(|nav| {
+                    if self.discovery.is_none() {
+                        deadline.map_or(nav.deadline, |deadline| deadline.min(nav.deadline))
+                    } else {
+                        nav.deadline
+                    }
+                })
+                .or(deadline);
             tokio::select! {
                 biased;
                 _ = async {
@@ -725,13 +949,23 @@ impl Capture {
                     self.completed.push((sequence, frame));
                     last_activity = tokio::time::Instant::now();
                 }
+                Some(ready) = readiness.next(), if !readiness.is_empty() => {
+                    let ready: Result<Value, ReifyError> = ready;
+                    if ready.is_ok_and(|response| response["result"]["value"] == true) {
+                        document_ready = true;
+                        last_activity = tokio::time::Instant::now();
+                    }
+                }
+                _ = tokio::time::sleep_until(quiet), if document_ready && !self.has_pending_requests() && bodies.is_empty() => break,
                 event = events.recv() => {
                     let mut event = event.ok_or_else(|| failure("CDP events", "socket closed or event queue overflowed"))?;
                     if event.session_id.as_deref() != Some(session) { continue; }
                     if event.method == "Fetch.requestPaused" {
                         let request = &event.params["request"];
+                        let kind = event.params["resourceType"].as_str().unwrap_or("");
+                        let body = request.as_object().and_then(crate::discovery::graphql_query_body);
                         let allowed = request["url"].as_str().and_then(|url| Url::parse(url).ok())
-                            .filter(|url| self.discovery.as_ref().is_some_and(|discovery| discovery.allows(url, request["method"].as_str().unwrap_or(""), event.params["networkId"].as_str())));
+                            .filter(|url| !filter::nonessential_type(kind) && !filter::is_tracker(url) && self.discovery.as_ref().is_none_or(|discovery| discovery.allows(url, request["method"].as_str().unwrap_or(""), event.params["networkId"].as_str(), body.as_ref())));
                         let allowed_request = allowed.is_some();
                         if allowed_request && deadline.is_some()
                             && event.params["resourceType"] == "Document"
@@ -741,6 +975,7 @@ impl Capture {
                             if nav.request_id != id || !nav.html_complete {
                                 nav.request_id = id.to_owned();
                                 nav.html_complete = false;
+                                nav.html_response = false;
                                 document_ready = false;
                             }
                         }
@@ -757,15 +992,23 @@ impl Capture {
                             "Fetch.failRequest"
                         };
                         cdp.command(method, params, Some(session)).await?;
-                        if !navigation.as_ref().is_some_and(|nav| nav.html_complete)
-                            || (allowed_request && !filter::is_static_type(event.params["resourceType"].as_str().unwrap_or("")))
-                        {
+                        let settled_navigation = navigation.as_ref().is_some_and(|nav| nav.html_complete || document_ready)
+                            || self.discovery.is_none() && document_ready;
+                        if !settled_navigation || allowed_request && !filter::is_static_type(kind) {
+                            if allowed_request && matches!(kind, "Fetch" | "XHR") { self.awaiting_search = false; }
                             last_activity = tokio::time::Instant::now();
                         }
                         continue;
                     }
                     let document_request = (event.method == "Network.requestWillBeSent" && event.params["type"] == "Document")
                         .then(|| event.params["requestId"].as_str().map(str::to_owned)).flatten();
+                    if let Some(id) = event.params["requestId"].as_str() {
+                        if event.method == "Network.requestWillBeSent" && event.params["type"] == "Script" && scripts.len() < MAX_FRAMES {
+                            scripts.insert(id.to_owned());
+                        } else if matches!(event.method.as_str(), "Network.loadingFinished" | "Network.loadingFailed") {
+                            scripts.remove(id);
+                        }
+                    }
                     if document_request.is_some() { self.document_requests = self.document_requests.saturating_add(1); }
                     // Search HTML can stand alone. Other form navigations may
                     // still need their blocking scripts to expose API traffic.
@@ -776,8 +1019,17 @@ impl Capture {
                                     filter::is_html_form(frame) && crate::discovery::search_response(&frame.url)
                                 })
                         });
+                    let completed_document = event.method == "Network.loadingFinished"
+                        && navigation.as_ref().is_some_and(|nav| nav.html_response && event.params["requestId"].as_str() == Some(nav.request_id.as_str()));
+                    if event.method == "Network.responseReceived" && let Some(nav) = &mut navigation
+                        && event.params["requestId"].as_str() == Some(nav.request_id.as_str())
+                    {
+                        nav.html_response = event.params["response"]["mimeType"].as_str().is_some_and(|mime| matches!(mime, "text/html" | "application/xhtml+xml"));
+                    }
                     if event.method == "Page.loadEventFired" { document_ready = true; last_activity = tokio::time::Instant::now(); }
-                    let was_pending=self.has_pending_requests();
+                    let id = event.params["requestId"].as_str().map(str::to_owned);
+                    let was_pending = id.as_ref().is_some_and(|id| self.pending.contains_key(id));
+                    let api_request = event.method == "Network.requestWillBeSent" && matches!(event.params["type"].as_str(), Some("XHR" | "Fetch"));
                     if let Some((sequence, frame)) = self.event(&mut event, target)? {
                         if bodies.len() >= 16 { return Err(failure("capture", "response concurrency limit exceeded")); }
                         bodies.push(async move {
@@ -789,19 +1041,26 @@ impl Capture {
                         && self.pending.contains_key(&id)
                     {
                         document_ready = false;
-                        if deadline.is_some() {
+                        if deadline.is_some() || self.discovery.is_none() {
                             let nav = navigation.get_or_insert_with(|| Navigation::new(&id));
                             nav.request_id = id;
                             nav.html_complete = false;
+                            nav.html_response = false;
                         }
                     }
-                    if completed_html && let Some(nav) = &mut navigation {
+                    if completed_html && scripts.is_empty() && let Some(nav) = &mut navigation {
                         nav.html_complete = true;
                         document_ready = true;
                     }
-                    if was_pending || self.has_pending_requests() { last_activity = tokio::time::Instant::now(); }
+                    let retained = id.as_ref().is_some_and(|id| self.pending.contains_key(id));
+                    if api_request && retained { self.awaiting_search = false; }
+                    if was_pending || retained { last_activity = tokio::time::Instant::now(); }
+                    if completed_document && self.discovery.is_none() && !document_ready && readiness.is_empty() {
+                        // Await DOMContentLoaded in the page while continuing to
+                        // service network interception on the CDP connection.
+                        readiness.push(cdp.command("Runtime.evaluate", json!({"expression":DOM_READY_FORM, "returnByValue":true,"awaitPromise":true}), Some(session)));
+                    }
                 }
-                _ = tokio::time::sleep_until(quiet), if document_ready && !self.has_pending_requests() && bodies.is_empty() => break,
             }
         }
         Ok(())
@@ -884,11 +1143,15 @@ impl Capture {
                     Some(Value::String(method)) => method,
                     _ => return Err(metadata::invalid()),
                 };
+                let discovery_body = self
+                    .discovery
+                    .as_ref()
+                    .and_then(|_| crate::discovery::graphql_query_body(r));
                 if let Some(discovery) = &mut self.discovery {
                     // Invalidate provenance before scoping, including redirects
                     // that leave the origin and subsequently return to it.
                     discovery.request(&id, &url, &method, redirected);
-                    if !discovery.allows(&url, &method, Some(&id)) {
+                    if !discovery.allows(&url, &method, Some(&id), discovery_body.as_ref()) {
                         return Ok(None);
                     }
                 }
@@ -1204,7 +1467,47 @@ mod tests {
         capture.completed.push((sequence, frame));
         assert!(capture.matches_goal("items"));
         assert!(capture.matches_goal("stories"));
+        assert!(capture.matches_goal("ITEM"));
+        assert!(capture.matches_goal("story"));
+        assert!(capture.matches_goal("Stories"));
         assert!(!capture.matches_goal("catalog"));
+        capture.completed[0].1.url = Url::parse("https://example.com/api/stories").unwrap();
+        capture.completed[0].1.response_body = Some(json!([]));
+        assert!(capture.matches_goal("story"));
+        assert!(capture.matches_goal("stories"));
+    }
+
+    #[test]
+    fn navigation_errors_report_only_a_safe_category() {
+        for (error, category) in [
+            (
+                "net::ERR_HTTP_RESPONSE_CODE_FAILURE",
+                "upstream returned an HTTP error response",
+            ),
+            (
+                "net::ERR_NAME_NOT_RESOLVED",
+                "DNS or network connection error",
+            ),
+            (
+                "net::ERR_CONNECTION_REFUSED",
+                "DNS or network connection error",
+            ),
+            (
+                "net::ERR_SSL_PROTOCOL_ERROR",
+                "TLS handshake or certificate error",
+            ),
+            (
+                "net::ERR_CERT_AUTHORITY_INVALID",
+                "TLS handshake or certificate error",
+            ),
+            ("net::ERR_TIMED_OUT", "navigation timed out"),
+            (
+                "secret upstream text",
+                "Chromium reported a navigation error",
+            ),
+        ] {
+            assert_eq!(classify_navigation_error(error), category);
+        }
     }
 
     #[test]
@@ -1385,7 +1688,7 @@ mod ssr_tests {
     #[tokio::test]
     async fn ssr_hit_returns_state_without_ever_starting_chromium() {
         let engine = ProbeEngine::with_chromium("/missing/reify-test-chromium");
-        let target = Target::new("https://example.com/items", None).unwrap();
+        let target = Target::new("https://example.com/items", Some("search items".into())).unwrap();
         let frame = CapturedFrame {
             id: Uuid::new_v4(),
             url: target.url.clone(),
@@ -1654,6 +1957,156 @@ mod settle_tests {
     use super::*;
     use futures_util::SinkExt;
     use tokio_tungstenite::{accept_async, tungstenite::Message};
+
+    async fn observe_sequence(
+        mut capture: Capture,
+        script: Vec<(u64, &'static str, Value)>,
+        cap: Duration,
+    ) -> (Duration, Capture, Vec<String>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let commands = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = commands.clone();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let request: Value = serde_json::from_str(&text).unwrap();
+                let method = request["method"].as_str().unwrap();
+                recorded.lock().unwrap().push(method.to_owned());
+                let result = match method {
+                    "Runtime.evaluate" => json!({"result":{"value":true}}),
+                    "Network.getResponseBody" => {
+                        json!({"body":"{\"items\":[1]}","base64Encoded":false})
+                    }
+                    "Page.stopLoading" | "Fetch.continueRequest" | "Fetch.failRequest" => json!({}),
+                    _ => panic!("unexpected command: {method}"),
+                };
+                socket
+                    .send(Message::Text(
+                        json!({"id":request["id"],"result":result}).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = CdpClient::connect(&format!("ws://{address}"))
+            .await
+            .unwrap();
+        let (sender, mut events) = tokio::sync::mpsc::channel(64);
+        let started = tokio::time::Instant::now();
+        let emitter = tokio::spawn(async move {
+            for (millis, method, params) in script {
+                tokio::time::sleep_until(started + Duration::from_millis(millis)).await;
+                sender
+                    .send(CdpEvent {
+                        method: method.into(),
+                        session_id: Some("page".into()),
+                        params,
+                    })
+                    .await
+                    .unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+        capture
+            .observe(
+                &client,
+                "page",
+                &"https://example.com/".parse().unwrap(),
+                &mut events,
+                Some(started + cap),
+            )
+            .await
+            .unwrap();
+        let elapsed = started.elapsed();
+        emitter.abort();
+        server.abort();
+        let commands = commands.lock().unwrap().clone();
+        (elapsed, capture, commands)
+    }
+
+    #[tokio::test]
+    async fn cold_observation_stops_a_document_that_never_becomes_ready() {
+        let script = vec![(
+            0,
+            "Network.requestWillBeSent",
+            json!({"requestId":"document","type":"Document","request":{"url":"https://example.com/","method":"GET","headers":{}}}),
+        )];
+        let (elapsed, _, commands) =
+            observe_sequence(Capture::default(), script, Duration::from_millis(400)).await;
+        assert!(elapsed >= Duration::from_millis(400));
+        assert!(elapsed < Duration::from_millis(700), "elapsed={elapsed:?}");
+        assert_eq!(commands, ["Page.stopLoading"]);
+    }
+
+    #[tokio::test]
+    async fn cold_html_and_dom_ready_form_settle_despite_tracking_and_foreign_chatter() {
+        let mut script = vec![
+            (
+                0,
+                "Network.requestWillBeSent",
+                json!({"requestId":"document","type":"Document","request":{"url":"https://example.com/","method":"GET","headers":{}}}),
+            ),
+            (
+                5,
+                "Network.responseReceived",
+                json!({"requestId":"document","response":{"status":200,"mimeType":"text/html","headers":{}}}),
+            ),
+            (
+                10,
+                "Network.loadingFinished",
+                json!({"requestId":"document"}),
+            ),
+        ];
+        for millis in (20..1000).step_by(20) {
+            for url in [
+                "https://example.com/telemetry/collect",
+                "https://evil.test/api/poll",
+            ] {
+                script.push((millis, "Network.requestWillBeSent", json!({"requestId":"noise","type":"XHR","request":{"url":url,"method":"GET","headers":{}}})));
+            }
+        }
+        let (elapsed, capture, commands) =
+            observe_sequence(Capture::default(), script, NAVIGATION_CAP).await;
+        assert!(elapsed < Duration::from_millis(700), "elapsed={elapsed:?}");
+        assert!(capture.completed.is_empty());
+        assert_eq!(commands, ["Runtime.evaluate"]);
+    }
+
+    #[tokio::test]
+    async fn debounced_frameless_search_waits_for_its_first_api_then_uses_normal_quiet() {
+        let capture = Capture {
+            discovery: Some(crate::discovery::Discovery::new(
+                "https://example.com/".parse().unwrap(),
+                "books".into(),
+            )),
+            awaiting_search: true,
+            ..Capture::default()
+        };
+        let script = vec![
+            (
+                300,
+                "Network.requestWillBeSent",
+                json!({"requestId":"search","type":"Fetch","request":{"url":"https://example.com/api/search?q=books","method":"GET","headers":{}}}),
+            ),
+            (
+                310,
+                "Network.responseReceived",
+                json!({"requestId":"search","response":{"status":200,"mimeType":"application/json","headers":{}}}),
+            ),
+            (
+                320,
+                "Network.loadingFinished",
+                json!({"requestId":"search"}),
+            ),
+        ];
+        let (elapsed, capture, _) = observe_sequence(capture, script, DEBOUNCED_SEARCH_CAP).await;
+        assert!(elapsed >= Duration::from_millis(500), "elapsed={elapsed:?}");
+        assert!(elapsed < Duration::from_millis(700), "elapsed={elapsed:?}");
+        assert_eq!(capture.completed.len(), 1);
+        assert!(!capture.awaiting_search);
+    }
 
     async fn observe_with_delayed_request(delay: Option<Duration>) -> Option<(Duration, Capture)> {
         let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {

@@ -1,7 +1,10 @@
 //! Request policy and per-request provenance for bounded, read-only discovery.
-use crate::action::{
-    ActionResult, FormConstraints, FormControl, safe_hidden_control, secret_like_value,
+use crate::action::{ActionResult, FormConstraints, FormControl};
+use reify_core::security::{
+    hidden_name_is_private as private_name, is_first_party_host, safe_hidden_control,
+    secret_like_value, unsafe_form_text,
 };
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use url::Url;
 
@@ -24,80 +27,7 @@ fn unsafe_text(text: &str) -> bool {
     if decoded.contains(['%', '\u{fffd}']) {
         return true;
     }
-    let mut separated = String::with_capacity(decoded.len());
-    let mut previous_lower = false;
-    for c in decoded.chars() {
-        if previous_lower && c.is_ascii_uppercase() {
-            separated.push(' ');
-        }
-        previous_lower = c.is_ascii_lowercase();
-        separated.push(c.to_ascii_lowercase());
-    }
-    let words: Vec<_> = separated.split(|c: char| !c.is_alphanumeric()).collect();
-    words.iter().any(|word| {
-        [
-            "delete",
-            "remove",
-            "create",
-            "update",
-            "send",
-            "checkout",
-            "pay",
-            "buy",
-            "logout",
-            "signout",
-            "purchase",
-            "reset",
-            "destroy",
-            "unsubscribe",
-        ]
-        .contains(word)
-    }) || words
-        .windows(2)
-        .any(|pair| pair == ["log", "out"] || pair == ["sign", "out"])
-}
-
-fn private_name(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    [
-        "password",
-        "passwd",
-        "signature",
-        "email",
-        "phone",
-        "address",
-        "account",
-        "user",
-        "customer",
-        "token",
-        "secret",
-        "csrf",
-        "xsrf",
-        "session",
-        "credential",
-        "cookie",
-        "payment",
-        "card",
-    ]
-    .iter()
-    .any(|word| name.contains(word))
-        || name.replace(['_', '-'], "").contains("apikey")
-        || name
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| {
-                matches!(
-                    word,
-                    "auth"
-                        | "authorization"
-                        | "key"
-                        | "keys"
-                        | "sid"
-                        | "jwt"
-                        | "nonce"
-                        | "otp"
-                        | "pwd"
-                )
-            })
+    unsafe_form_text(&decoded)
 }
 
 fn safe_url(url: &Url) -> bool {
@@ -149,7 +79,7 @@ fn search_path(url: &Url) -> bool {
     url.path().split('/').any(|part| {
         matches!(
             part.split('.').next().unwrap_or(""),
-            "search" | "query" | "find"
+            "search" | "query" | "find" | "browse" | "catalog" | "s" | "results"
         )
     })
 }
@@ -157,12 +87,219 @@ fn search_path(url: &Url) -> bool {
 fn search_key(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "q" | "query" | "search" | "term" | "keyword" | "keywords"
+        "q" | "query"
+            | "search"
+            | "term"
+            | "keyword"
+            | "keywords"
+            | "s"
+            | "k"
+            | "text"
+            | "search_query"
     )
 }
 
 pub(crate) fn search_response(url: &Url) -> bool {
     search_path(url) && url.query_pairs().any(|(name, _)| search_key(&name))
+}
+
+fn next_query_byte(bytes: &mut std::iter::Peekable<std::str::Bytes<'_>>) -> Option<u8> {
+    loop {
+        match bytes.next()? {
+            b'#' => {
+                for byte in bytes.by_ref() {
+                    if matches!(byte, b'\r' | b'\n') {
+                        break;
+                    }
+                }
+            }
+            b' ' | b'\r' | b'\n' | b'\t' | b',' => {}
+            byte => return Some(byte),
+        }
+    }
+}
+
+fn public_string(value: &str) -> bool {
+    value.len() <= 256 && !value.chars().any(char::is_control) && !secret_like_value(value)
+}
+
+/// Admit one query operation and its fragments. Inspect the complete document,
+/// including decoded inline inputs, before dispatching any request bytes.
+fn read_only_query(query: &str) -> bool {
+    if query.len() > 64 * 1024 || query.contains("\"\"\"") {
+        return false;
+    }
+    let mut bytes = query.bytes().peekable();
+    let mut delimiters = Vec::new();
+    let mut root_selection = false;
+    let mut complete = true;
+    let mut operation = false;
+    while let Some(byte) = next_query_byte(&mut bytes) {
+        match byte {
+            b'"' => {
+                if complete || !delimiters.contains(&b'(') {
+                    return false;
+                }
+                let start = query.len() - bytes.len() - 1;
+                let mut closed = false;
+                while let Some(byte) = bytes.next() {
+                    match byte {
+                        b'\\' => {
+                            if bytes.next().is_none() {
+                                return false;
+                            }
+                        }
+                        b'"' => {
+                            closed = true;
+                            break;
+                        }
+                        0..=31 => return false,
+                        _ => {}
+                    }
+                }
+                if !closed
+                    || !serde_json::from_str::<String>(&query[start..query.len() - bytes.len()])
+                        .is_ok_and(|value| public_string(&value))
+                {
+                    return false;
+                }
+            }
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+                let mut name = String::from(char::from(byte));
+                while bytes
+                    .peek()
+                    .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+                {
+                    if let Some(byte) = bytes.next() {
+                        name.push(char::from(byte));
+                    }
+                }
+                if matches!(name.as_str(), "mutation" | "subscription") {
+                    return false;
+                }
+                if complete {
+                    match name.as_str() {
+                        "query" if !operation => operation = true,
+                        "fragment" => {}
+                        _ => return false,
+                    }
+                    complete = false;
+                    root_selection = false;
+                }
+                if delimiters.contains(&b'(')
+                    && next_query_byte(&mut bytes.clone()) == Some(b':')
+                    && (private_name(&name) || unsafe_form_text(&name))
+                {
+                    return false;
+                }
+            }
+            b'{' | b'(' | b'[' => {
+                if delimiters.len() >= 64 {
+                    return false;
+                }
+                if complete {
+                    if byte != b'{' || operation {
+                        return false;
+                    }
+                    operation = true;
+                    complete = false;
+                    root_selection = false;
+                }
+                root_selection |= byte == b'{' && delimiters.is_empty();
+                delimiters.push(byte);
+            }
+            b'}' | b')' | b']' => {
+                let expected = match byte {
+                    b'}' => b'{',
+                    b')' => b'(',
+                    _ => b'[',
+                };
+                if delimiters.pop() != Some(expected) {
+                    return false;
+                }
+                complete = root_selection && delimiters.is_empty();
+            }
+            b'0'..=b'9' | b'-' | b'.' | b':' | b'$' | b'!' | b'=' | b'@' if !complete => {}
+            _ => return false,
+        }
+    }
+    complete && operation && delimiters.is_empty()
+}
+
+fn public_variables(value: &Value, depth: usize) -> bool {
+    if depth >= 16 {
+        return false;
+    }
+    match value {
+        Value::Object(fields) => {
+            fields.len() <= 64
+                && fields.iter().all(|(name, value)| {
+                    !private_name(name)
+                        && !unsafe_form_text(name)
+                        && public_variables(value, depth + 1)
+                })
+        }
+        Value::Array(values) => {
+            values.len() <= 64
+                && values
+                    .iter()
+                    .all(|value| public_variables(value, depth + 1))
+        }
+        Value::String(value) => public_string(value),
+        _ => true,
+    }
+}
+
+pub(crate) fn graphql_query_body(request: &serde_json::Map<String, Value>) -> Option<Value> {
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct Envelope {
+        query: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        variables: Option<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        operation_name: Option<String>,
+    }
+    let body = request
+        .get("postData")?
+        .as_str()
+        .filter(|body| body.len() <= 64 * 1024)?;
+    let headers = request.get("headers")?.as_object()?;
+    let mime = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))?
+        .1
+        .as_str()?;
+    if !mime
+        .split(';')
+        .next()?
+        .trim()
+        .eq_ignore_ascii_case("application/json")
+    {
+        return None;
+    }
+    serde_json::to_value(serde_json::from_str::<Envelope>(body).ok()?).ok()
+}
+
+fn read_only_graphql(body: &Value) -> bool {
+    body.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .all(|name| matches!(name.as_str(), "query" | "variables" | "operationName"))
+            && body["query"].as_str().is_some_and(read_only_query)
+            && fields.get("operationName").is_none_or(|name| {
+                name.is_null()
+                    || name.as_str().is_some_and(|name| {
+                        name.len() <= 128
+                            && name
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                    })
+            })
+            && fields
+                .get("variables")
+                .is_none_or(|value| public_variables(value, 0))
+    })
 }
 
 impl Discovery {
@@ -180,16 +317,36 @@ impl Discovery {
             .then(|| action.form.clone());
     }
 
-    /// Exact origin is mandatory. A verified native form may cross HTTP only
+    /// Subdomains share the page's scheme and port. A verified native form may cross HTTP only
     /// on its same-host canonical trailing-slash redirect chain; it never widens
     /// the capture scope or qualifies an HTTP response as a trusted search tool.
-    pub(crate) fn allows(&self, url: &Url, method: &str, request_id: Option<&str>) -> bool {
-        method == "GET"
-            && safe_url(url)
-            && (url.origin() == self.page.origin()
-                || request_id
-                    .and_then(|id| self.requests.get(id))
-                    .is_some_and(|(previous, form)| canonical(previous, url, form)))
+    pub(crate) fn allows(
+        &self,
+        url: &Url,
+        method: &str,
+        request_id: Option<&str>,
+        body: Option<&Value>,
+    ) -> bool {
+        let scope = url.origin() == self.page.origin()
+            || url.scheme() == self.page.scheme()
+                && url.port_or_known_default() == self.page.port_or_known_default()
+                && url.host_str() != self.page.host_str()
+                && self
+                    .page
+                    .host_str()
+                    .zip(url.host_str())
+                    .is_some_and(|(page, host)| is_first_party_host(page, host));
+        safe_url(url)
+            && match method {
+                "GET" => {
+                    scope
+                        || request_id
+                            .and_then(|id| self.requests.get(id))
+                            .is_some_and(|(previous, form)| canonical(previous, url, form))
+                }
+                "POST" => scope && body.is_some_and(read_only_graphql),
+                _ => false,
+            }
     }
 
     pub(crate) fn request(&mut self, id: &str, url: &Url, method: &str, redirected: bool) {
@@ -368,13 +525,14 @@ mod tests {
         {
             let url = url.parse().unwrap();
             discovery.request("search", &url, "GET", index > 0);
-            assert!(discovery.allows(&url, "GET", Some("search")));
+            assert!(discovery.allows(&url, "GET", Some("search"), None));
             assert_eq!(discovery.controls("search", &url).is_some(), index != 1);
         }
         assert!(!discovery.allows(
             &"http://arxiv.org/search/?query=papers".parse().unwrap(),
             "GET",
-            Some("unrelated")
+            Some("unrelated"),
+            None
         ));
         discovery.finish("search");
         assert!(
@@ -438,7 +596,7 @@ mod tests {
             ("GET", "https://arxiv.org/search?session=private"),
         ] {
             assert!(
-                !discovery.allows(&url.parse().unwrap(), method, None),
+                !discovery.allows(&url.parse().unwrap(), method, None, None),
                 "{method} {url}"
             );
         }
@@ -486,6 +644,187 @@ mod tests {
                 .parse()
                 .unwrap();
             assert!(!safe_url(&url), "{value}");
+        }
+    }
+
+    #[test]
+    fn first_party_subdomains_keep_scheme_port_and_hostname_boundaries() {
+        let discovery = Discovery::new("https://example.com/".parse().unwrap(), "books".into());
+        for allowed in [
+            "https://example.com/api/search",
+            "https://api.example.com/catalog",
+            "https://nested.api.example.com/results",
+        ] {
+            assert!(
+                discovery.allows(&allowed.parse().unwrap(), "GET", None, None),
+                "{allowed}"
+            );
+        }
+        for denied in [
+            "https://example.com.evil.test/search",
+            "https://notexample.com/search",
+            "https://other.test/search",
+            "http://api.example.com/search",
+            "https://api.example.com:8443/search",
+            "https://api.example.com/search?token=private",
+            "https://private@api.example.com/search",
+        ] {
+            assert!(
+                !discovery.allows(&denied.parse().unwrap(), "GET", None, None),
+                "{denied}"
+            );
+        }
+        let discovery = Discovery::new("https://www.example.com/".parse().unwrap(), "books".into());
+        assert!(!discovery.allows(
+            &"https://api.example.com/search".parse().unwrap(),
+            "GET",
+            None,
+            None
+        ));
+    }
+
+    #[test]
+    fn graphql_post_requires_a_complete_bounded_read_only_json_envelope() {
+        let discovery = Discovery::new("https://example.com/".parse().unwrap(), "books".into());
+        let endpoint = "https://api.example.com/graphql".parse().unwrap();
+        for query in [
+            "{ books { title } }",
+            "query Books($q: String) { books(q: $q) { id } }",
+            "# comment\nquery { books { id } }",
+            "query { books(text: \"mutation\") { id } }",
+        ] {
+            let body = serde_json::json!({"query":query,"variables":{"q":"books"}});
+            assert!(
+                discovery.allows(&endpoint, "POST", None, Some(&body)),
+                "{query}"
+            );
+        }
+        for body in [
+            serde_json::json!({"query":"mutation { publish { id } }"}),
+            serde_json::json!({"query":"query { books { id } } mutation { touch }"}),
+            serde_json::json!({"query":"# query\nmutation { touch }"}),
+            serde_json::json!({"query":"subscription { books { id } }"}),
+            serde_json::json!({"query":"query { books { id }"}),
+            serde_json::json!({"query":"query { books }", "extensions":{"operation":"private"}}),
+            serde_json::json!({"query":"query { books }", "variables":{"token":"private"}}),
+            serde_json::json!({"query":"query { books }", "variables":{"q":"Bearer private"}}),
+            serde_json::json!({"query":"{".repeat(65) + &"}".repeat(65)}),
+            serde_json::json!({"query":" ".repeat(65537)}),
+            serde_json::json!([{"query":"query { books }"}]),
+        ] {
+            assert!(
+                !discovery.allows(&endpoint, "POST", None, Some(&body)),
+                "{body}"
+            );
+        }
+        let body = serde_json::json!({"query":"{ books { id } }"});
+        assert!(!discovery.allows(
+            &"https://evil.test/graphql".parse().unwrap(),
+            "POST",
+            None,
+            Some(&body)
+        ));
+        assert!(!discovery.allows(&endpoint, "POST", None, None));
+        assert!(!discovery.allows(&endpoint, "PUT", None, Some(&body)));
+        let request =
+            |data, mime| serde_json::json!({"headers":{"Content-Type":mime},"postData":data});
+        for (data, mime) in [
+            (
+                r#"{"query":"mutation { touch }","query":"{ books }"}"#,
+                "application/json",
+            ),
+            (
+                r#"{"query":"{ books }"}"#,
+                "application/x-www-form-urlencoded",
+            ),
+        ] {
+            assert!(graphql_query_body(request(data, mime).as_object().unwrap()).is_none());
+        }
+    }
+
+    #[test]
+    fn graphql_comments_end_at_carriage_return_or_line_feed() {
+        let discovery = Discovery::new("https://example.com/".parse().unwrap(), "books".into());
+        let endpoint = "https://example.com/graphql".parse().unwrap();
+        for ending in ["\r", "\r\n", "\n"] {
+            let body = serde_json::json!({"query":format!("query Books {{ books {{ id }} }} # comment{ending}mutation Touch {{ touch }}"),"operationName":"Touch"});
+            assert!(
+                !discovery.allows(&endpoint, "POST", None, Some(&body)),
+                "{ending:?}"
+            );
+            let body = serde_json::json!({"query":format!("# comment{ending}query Books {{ books {{ id }} }}"),"operationName":"Books"});
+            assert!(
+                discovery.allows(&endpoint, "POST", None, Some(&body)),
+                "{ending:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn graphql_inline_inputs_use_the_public_variable_policy() {
+        for query in [
+            r#"{ books(q: "Bearer private") { id } }"#,
+            r#"{ books(q: "\u0042earer private") { id } }"#,
+            r#"{ books(q: "line\nbreak") { id } }"#,
+            r#"{ books(apiKey: "fixture") { id } }"#,
+            "{ books(token # comment\r: \"fixture\") { id } }",
+            r#"{ books(input: {credentials: "fixture"}) { id } }"#,
+        ] {
+            assert!(!read_only_query(query), "{query}");
+        }
+        assert!(!read_only_query(&format!(
+            "{{ books(q: \"{}\") {{ id }} }}",
+            "a".repeat(257)
+        )));
+        assert!(read_only_query(r#"{ books(q: "public books") { id } }"#));
+    }
+
+    #[test]
+    fn graphql_fragments_are_read_only_without_admitting_another_operation() {
+        for query in [
+            "query Books { books { ...Book } } fragment Book on Book { id }",
+            "fragment Book on Book { id } query Books { books { ...Book } }",
+            "query Books($filter: Filter = {category: \"public\"}) { books(filter: $filter) { ...Book } } fragment Book on Book { id }",
+        ] {
+            assert!(read_only_query(query), "{query}");
+        }
+        for query in [
+            "query Books { books { ...Book } } fragment Book on Book { id } mutation Touch { touch }",
+            "fragment Book on Book { id } mutation Touch { touch }",
+            "fragment Book on Book { id }",
+        ] {
+            assert!(!read_only_query(query), "{query}");
+        }
+    }
+
+    #[test]
+    fn public_search_routes_and_query_aliases_keep_exact_term_provenance() {
+        for path in ["browse", "catalog", "s", "results"] {
+            for key in ["s", "k", "text", "search_query"] {
+                let page: Url = "https://example.com/".parse().unwrap();
+                let mut discovery = Discovery::new(page.clone(), "books".into());
+                discovery.select(&ActionResult {
+                    destination: None,
+                    form: None,
+                    page,
+                    revealed: false,
+                    search_input: true,
+                });
+                let url = format!("https://example.com/{path}?{key}=books")
+                    .parse()
+                    .unwrap();
+                assert!(search_response(&url));
+                discovery.request("search", &url, "GET", false);
+                assert_eq!(
+                    discovery.controls("search", &url).unwrap().controls[0].name,
+                    key
+                );
+                let unrelated = format!("https://example.com/{path}?{key}=other")
+                    .parse()
+                    .unwrap();
+                discovery.request("search", &unrelated, "GET", false);
+                assert!(discovery.controls("search", &unrelated).is_none());
+            }
         }
     }
 }

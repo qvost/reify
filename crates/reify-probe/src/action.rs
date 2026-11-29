@@ -1,6 +1,9 @@
 //! One bounded attempt to excite a safe discovery control in the current page.
 use crate::cdp::CdpClient;
-use reify_core::ReifyError;
+use reify_core::{
+    ReifyError,
+    security::{hidden_name_is_private, safe_hidden_control, secret_like_value, unsafe_form_text},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
@@ -66,164 +69,18 @@ struct RawControl {
     values: Option<Vec<String>>,
 }
 
-fn hidden_name_is_private(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    [
-        "password",
-        "passwd",
-        "signature",
-        "email",
-        "tel",
-        "phone",
-        "address",
-        "account",
-        "user",
-        "customer",
-        "token",
-        "secret",
-        "csrf",
-        "xsrf",
-        "session",
-        "credential",
-        "cookie",
-        "payment",
-        "card",
-        "delete",
-        "checkout",
-    ]
-    .iter()
-    .any(|word| name.contains(word))
-        || name.replace(['_', '-'], "").contains("apikey")
-        || name
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| {
-                matches!(
-                    word,
-                    "auth"
-                        | "authorization"
-                        | "key"
-                        | "keys"
-                        | "sid"
-                        | "jwt"
-                        | "nonce"
-                        | "otp"
-                        | "pwd"
-                )
-            })
-}
-
-fn unsafe_form_text(value: &str) -> bool {
-    let mut separated = String::with_capacity(value.len());
-    let mut previous_lower = false;
-    for character in value.chars() {
-        if previous_lower && character.is_ascii_uppercase() {
-            separated.push(' ');
-        }
-        previous_lower = character.is_ascii_lowercase();
-        separated.push(character.to_ascii_lowercase());
-    }
-    let words: Vec<_> = separated
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .collect();
-    words.iter().any(|word| {
-        [
-            "delete",
-            "remove",
-            "create",
-            "update",
-            "send",
-            "checkout",
-            "pay",
-            "buy",
-            "logout",
-            "signout",
-            "purchase",
-            "reset",
-            "destroy",
-            "unsubscribe",
-        ]
-        .contains(word)
-    }) || words
-        .windows(2)
-        .any(|pair| pair == ["log", "out"] || pair == ["sign", "out"])
-}
-
-pub(crate) fn secret_like_value(value: &str) -> bool {
-    let lowercase = value.to_ascii_lowercase();
-    let parts: Vec<_> = lowercase
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .collect();
-    let uuid_like = {
-        let segments: Vec<_> = value.split('-').collect();
-        segments.len() == 5
-            && [8, 4, 4, 4, 12]
-                .iter()
-                .zip(segments)
-                .all(|(length, segment)| {
-                    segment.len() == *length && segment.bytes().all(|byte| byte.is_ascii_hexdigit())
-                })
-    };
-    let jwt_like = {
-        let segments: Vec<_> = value.split('.').collect();
-        segments.len() == 3
-            && segments.iter().all(|segment| {
-                !segment.is_empty()
-                    && segment
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-            })
-    };
-    let credential_prefix = [
-        "bearer",
-        "basic",
-        "token",
-        "secret",
-        "csrf",
-        "xsrf",
-        "session",
-        "auth",
-        "sk-",
-        "sk_",
-        "ghp_",
-        "github_pat_",
-        "glpat-",
-        "xox",
-        "akia",
-        "eyj",
-    ]
-    .iter()
-    .any(|prefix| lowercase.starts_with(prefix));
-
-    uuid_like
-        || jwt_like
-        || credential_prefix
-        || value.len() >= 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || parts.iter().any(|part| {
-            matches!(
-                *part,
-                "secret" | "token" | "password" | "passwd" | "credential"
-            ) || part.len() >= 24
-                || part.len() >= 16 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-}
-
-pub(crate) fn safe_hidden_control(name: &str, value: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 128
-        && name
+fn safe_option_value(value: &str) -> bool {
+    value.len() <= 64
+        && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:[]-".contains(&byte))
-        && !hidden_name_is_private(name)
-        && !unsafe_form_text(name)
-        && !value.trim().is_empty()
-        && value.len() <= 64
-        && value.bytes().enumerate().all(|(index, byte)| {
-            byte.is_ascii_alphanumeric() || index > 0 && b"_.:-".contains(&byte)
-        })
-        && !hidden_name_is_private(value)
-        && !unsafe_form_text(value)
+            .all(|byte| byte.is_ascii_alphanumeric() || b" .,:&/()+_'!-".contains(&byte))
         && !secret_like_value(value)
+        && !unsafe_form_text(value)
+        && !value.split_once(':').is_some_and(|(prefix, _)| {
+            ["javascript", "vbscript", "data"]
+                .iter()
+                .any(|scheme| prefix.trim().eq_ignore_ascii_case(scheme))
+        })
 }
 
 fn parse_form(value: &serde_json::Value, destination: Option<&Url>) -> Option<FormConstraints> {
@@ -245,6 +102,8 @@ fn parse_form(value: &serde_json::Value, destination: Option<&Url>) -> Option<Fo
                 .name
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"_.:[]-".contains(&byte))
+            || hidden_name_is_private(&control.name)
+            || unsafe_form_text(&control.name)
             || !names.insert(control.name.clone())
         {
             return None;
@@ -254,7 +113,7 @@ fn parse_form(value: &serde_json::Value, destination: Option<&Url>) -> Option<Fo
             ("enum", Some(values))
                 if !values.is_empty()
                     && values.len() <= 64
-                    && values.iter().all(|value| value.len() <= 256)
+                    && values.iter().all(|value| safe_option_value(value))
                     && values.iter().collect::<HashSet<_>>().len() == values.len() =>
             {
                 Some(values)
@@ -340,6 +199,7 @@ pub(crate) fn probe_term(goal: Option<&str>) -> String {
             .iter()
             .any(|stop| word.eq_ignore_ascii_case(stop))
         })
+        .take(4)
         .collect::<Vec<_>>()
         .join(" ");
     if term.is_empty() {
@@ -358,18 +218,28 @@ pub async fn excite(
     session: &str,
     goal: Option<&str>,
 ) -> Result<Option<ActionResult>, ReifyError> {
-    excite_bounded(cdp, session, goal, None).await
+    excite_bounded(cdp, session, goal, None, false).await
 }
 
-/// The second pass may fill a newly revealed input, but never click another
-/// reveal toggle, tab, or pagination control. A navigation invalidates the pass.
+/// Later passes may fill a newly revealed input or activate a public facet.
+/// They never repeat a control or activate another reveal, tab or pagination control.
+/// A navigation invalidates the pass.
 pub(crate) async fn excite_after_reveal(
     cdp: &CdpClient,
     session: &str,
     goal: Option<&str>,
     page: &Url,
 ) -> Result<Option<ActionResult>, ReifyError> {
-    excite_bounded(cdp, session, goal, Some(page)).await
+    excite_bounded(cdp, session, goal, Some(page), false).await
+}
+
+pub(crate) async fn excite_facets(
+    cdp: &CdpClient,
+    session: &str,
+    goal: Option<&str>,
+    page: &Url,
+) -> Result<Option<ActionResult>, ReifyError> {
+    excite_bounded(cdp, session, goal, Some(page), true).await
 }
 
 async fn excite_bounded(
@@ -377,12 +247,14 @@ async fn excite_bounded(
     session: &str,
     goal: Option<&str>,
     expected_page: Option<&Url>,
+    facets_only: bool,
 ) -> Result<Option<ActionResult>, ReifyError> {
     let expression = format!(
         "({})({})",
         include_str!("action.js"),
         json!({"term": probe_term(goal), "goal": goal.map(|goal| goal.chars().take(256).collect::<String>()),
-            "inputOnly": expected_page.is_some(), "expectedPage": expected_page.map(Url::as_str)})
+            "inputOnly": expected_page.is_some(), "facetsOnly": facets_only,
+            "expectedPage": expected_page.map(Url::as_str)})
     );
     let response = cdp
         .command(
@@ -433,8 +305,45 @@ mod tests {
         assert_eq!(probe_term(None), "test");
         assert_eq!(probe_term(Some("please search for the")), "test");
         assert_eq!(probe_term(Some("find café stories")), "café stories");
+        assert_eq!(
+            probe_term(Some("please search for one two three four five six")),
+            "one two three four"
+        );
         assert_eq!(probe_term(Some(&"猫".repeat(100))).chars().count(), 64);
         assert!(!probe_term(Some("find x');fetch('/bad');//")).contains(['\'', ';', '(', ')']));
+    }
+
+    #[test]
+    fn public_option_values_allow_clean_punctuation_and_reject_scripts_controls_and_secrets() {
+        for value in [
+            "",
+            "Arts, crafts & design",
+            "English (US)",
+            "a/b",
+            "title:asc",
+            "A_B.C-1",
+            "data",
+        ] {
+            assert!(safe_option_value(value), "{value}");
+        }
+        for value in [
+            "javascript:alert(1)",
+            "data:text/plain",
+            "<script>",
+            "line\nbreak",
+            "Bearer private",
+            "550e8400-e29b-41d4-a716-446655440000",
+            "delete account",
+            "encoded%20value",
+        ] {
+            assert!(!safe_option_value(value), "{value}");
+        }
+        let destination = Url::parse("https://example.com/search").unwrap();
+        let form = json!({"destination":destination,"method":"GET","controls":[{"name":"category","kind":"enum","required":false,"values":["Arts, crafts & design"]}]});
+        assert!(parse_form(&form, Some(&destination)).is_some());
+        let mut unsafe_form = form;
+        unsafe_form["controls"][0]["values"][0] = json!("javascript:alert(1)");
+        assert!(parse_form(&unsafe_form, Some(&destination)).is_none());
     }
 
     #[test]
