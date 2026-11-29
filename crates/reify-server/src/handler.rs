@@ -676,6 +676,7 @@ pub(crate) async fn handle(
                 let Some(proxy) = state.proxy.get() else {
                     return tool_failure(id, "Cannot configure upstream client");
                 };
+                let proxy = proxy.for_mount(&state, key, cached).await;
                 if stream_response
                     && matches!(
                         tool.execution_mode,
@@ -874,6 +875,9 @@ pub(crate) async fn observe_drift(
 }
 
 fn redact_upstream_failure(result: &mut reify_core::mcp::ToolCallResult, status: u16, drift: bool) {
+    if crate::proxy::is_bridge_guidance(result) {
+        return;
+    }
     let message = if !(200..300).contains(&status) {
         Some(safe_http_failure_message(status))
     } else if drift {

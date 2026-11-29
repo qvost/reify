@@ -13,7 +13,6 @@ pub(super) fn shared_slots() -> Arc<Semaphore> {
 impl UpstreamProxy {
     pub(super) async fn execute_workflow(
         &self,
-        tool: &CompiledTool,
         prepared: &PreparedTool,
         input: &Value,
         auth: &AuthContext,
@@ -29,13 +28,22 @@ impl UpstreamProxy {
         json_size(input, WorkflowSpec::MAX_ARGUMENT_BYTES)?;
         prepared.validate_arguments(input)?;
         pipeline.preflight(input)?;
-        // Check every statically available credential before the first write.
-        // Bridge sessions are independently resolved afresh at each actual step.
-        if self.bridge.is_none() {
+        // Resolve every origin before dispatch, including steps with response-bound arguments.
+        tokio::time::timeout_at(deadline, async {
             for step in &pipeline.steps {
-                Self::validate_auth(&step.step.tool, auth, headers)?;
+                if let Some(bridge) = &self.bridge {
+                    let url = url::Url::parse(&step.step.tool.execution.upstream_url_template)
+                        .map_err(|_| failure("invalid workflow origin"))?;
+                    let current = bridge.auth_for(&url).await?.unwrap_or_default();
+                    Self::validate_auth(&step.step.tool, &current, &current.to_headers()?)?;
+                } else {
+                    Self::validate_auth(&step.step.tool, auth, headers)?;
+                }
             }
-        }
+            Ok::<_, ReifyError>(())
+        })
+        .await
+        .map_err(|_| failure("workflow preflight deadline exceeded"))??;
         let mut run = Run {
             completed: Vec::new(),
             current: None,
@@ -44,10 +52,16 @@ impl UpstreamProxy {
             bytes: 0,
             deadline,
         };
-        let _mutation = tool.is_mutation.then(|| {
-            self.cache.invalidate_all();
-            MutationGuard(self.cache.clone())
-        });
+        let _mutations: Vec<_> = pipeline
+            .steps
+            .iter()
+            .filter(|step| step.step.tool.is_mutation)
+            .map(|step| {
+                url::Url::parse(&step.step.tool.execution.upstream_url_template)
+                    .map(|url| self.origin_mutation_guard(&url))
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|_| failure("invalid workflow origin"))?;
         let result = tokio::time::timeout_at(
             deadline,
             self.run_workflow(pipeline, input, auth, headers, &mut run),
@@ -59,6 +73,40 @@ impl UpstreamProxy {
             Err(_) => run.failure("deadline_exceeded"),
         })
     }
+    async fn observe_workflow_step(&self, status: u16, content: &[ContentBlock]) {
+        let Some(context) = &self.execution else {
+            return;
+        };
+        let Some(generation) = context.generation.upgrade() else {
+            return;
+        };
+        if !context
+            .store
+            .current(&context.key)
+            .await
+            .is_some_and(|current| Arc::ptr_eq(&current, &generation))
+        {
+            return;
+        }
+        let Some((key, recovery)) = &context.recovery else {
+            return;
+        };
+        let Some(source) = recovery.upgrade() else {
+            return;
+        };
+        let Some(event) = crate::healing::detect(*key, status, content) else {
+            return;
+        };
+        if context
+            .store
+            .current(key)
+            .await
+            .is_some_and(|current| Arc::ptr_eq(&current, &source))
+        {
+            context.healing.submit_observed(event, &source);
+        }
+    }
+
     async fn run_workflow(
         &self,
         pipeline: &PreparedWorkflow,
@@ -88,17 +136,28 @@ impl UpstreamProxy {
                     &arguments,
                     auth,
                     headers,
-                    RequestPolicy::Workflow,
+                    RequestPolicy::Workflow {
+                        deadline: run.deadline,
+                        retry: !run.may_have_side_effects,
+                    },
                     None,
                 )
                 .await
                 .map_err(|_| "upstream_invocation_failed")?;
+            self.observe_workflow_step(response.status, &response.result.content)
+                .await;
             if response.result.is_error || !(200..300).contains(&response.status) {
                 return Err("upstream_step_failed");
             }
             let mut content = response.result.content.into_iter();
             let value = match (content.next(), content.next()) {
                 (Some(ContentBlock::Json { json }), None) => json,
+                (Some(ContentBlock::Text { text }), None)
+                    if step.step.tool.is_mutation
+                        && (response.status == 204 || text.is_empty()) =>
+                {
+                    Value::Null
+                }
                 _ => return Err("step_response_is_not_json"),
             };
             let bytes = json_size(
@@ -109,8 +168,16 @@ impl UpstreamProxy {
             run.bytes += bytes;
             // Ordinary tools need not declare an output schema. Where present,
             // the prepared step validator enforces it before any dependent call.
-            step.validate_response(&value)
-                .map_err(|_| "step_response_schema_mismatch")?;
+            if step.validate_response(&value).is_err() {
+                self.observe_workflow_step(
+                    200,
+                    &[ContentBlock::Text {
+                        text: "Upstream output does not match the tool's output schema".into(),
+                    }],
+                )
+                .await;
+                return Err("step_response_schema_mismatch");
+            }
             run.responses.push(value);
             run.completed.push(step.step.id.clone());
         }
@@ -120,6 +187,19 @@ impl UpstreamProxy {
             .map_err(|_| "invalid_workflow_output")
     }
 }
+// A recipe pins source plans. An old recipe must not heal a newer, different catalog.
+pub(super) fn source_matches(
+    recipe: &crate::store::CachedApp,
+    source: &crate::store::CachedApp,
+) -> bool {
+    recipe
+        .tools
+        .iter()
+        .filter_map(|tool| tool.execution.pipeline.as_ref())
+        .flat_map(|pipeline| &pipeline.steps)
+        .all(|step| source.tools.contains(&step.tool))
+}
+
 struct Run {
     completed: Vec<String>,
     current: Option<String>,
@@ -270,6 +350,80 @@ mod tests {
             response,
             Err(ReifyError::SchemaValidationError(_))
         ));
+        server.abort();
+    }
+    #[tokio::test]
+    async fn each_http_step_honors_the_remaining_run_deadline() {
+        let (base, _, server) = stalled_upstream().await;
+        let tool = compiled(&base);
+        let prepared = PreparedTool::new(&tool).unwrap();
+        let mut run = Run {
+            completed: Vec::new(),
+            current: None,
+            may_have_side_effects: false,
+            responses: Vec::new(),
+            bytes: 0,
+            deadline: tokio::time::Instant::now() + Duration::from_millis(80),
+        };
+        let result = tokio::time::timeout(
+            Duration::from_millis(500),
+            UpstreamProxy::new().unwrap().run_workflow(
+                prepared.pipeline().unwrap(),
+                &json!({}),
+                &AuthContext::default(),
+                &http::HeaderMap::new(),
+                &mut run,
+            ),
+        )
+        .await;
+        assert_eq!(result.unwrap(), Err("upstream_invocation_failed"));
+        server.abort();
+    }
+    #[tokio::test]
+    async fn every_bridge_step_is_preflighted_before_any_mutation() {
+        let (base, received, server) = stalled_upstream().await;
+        let mut tool = compiled(&base);
+        tool.execution.pipeline.as_mut().unwrap().steps[1]
+            .tool
+            .execution
+            .required_auth_keys
+            .push("authorization".into());
+        let bridge = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bridge_url = format!("http://{}/", bridge.local_addr().unwrap());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = calls.clone();
+        let router = axum::Router::new().route(
+            "/session/auth",
+            axum::routing::get(move || {
+                let calls = counted.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    axum::Json(json!({"auth":null}))
+                }
+            }),
+        );
+        let bridge = tokio::spawn(async move { axum::serve(bridge, router).await.unwrap() });
+        let mut proxy = UpstreamProxy::new().unwrap();
+        proxy.bridge = Some(
+            reify_bridge::BridgeClient::with_endpoint(
+                "workflow-token-0000".into(),
+                bridge_url.parse().unwrap(),
+            )
+            .unwrap(),
+        );
+        assert!(
+            proxy
+                .execute(&tool, &json!({}), &AuthContext::default())
+                .await
+                .is_err()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), received.notified())
+                .await
+                .is_err()
+        );
+        bridge.abort();
         server.abort();
     }
 }

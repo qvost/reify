@@ -27,6 +27,24 @@ use tokio::sync::Semaphore;
 /// Injectable asynchronous compiler boundary; production and fixture builders use
 /// the same mount and healing paths. No external mocking runtime is required.
 pub trait AppBuilder: Send + Sync + 'static {
+    /// Opt in to credential-free rendering of an observed, same-origin search GET.
+    /// The proxy supplies already-fetched HTML and enforces a four-second deadline.
+    /// Implementations must reject cross-origin traffic and all mutation methods.
+    fn render_document(
+        &self,
+        _tenant: TenantContext,
+        _url: url::Url,
+        _html: Arc<str>,
+        _budget: Duration,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<Option<reify_probe::RenderedDocument>, ReifyError>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(async { Ok(None) })
+    }
     /// Optional public-plan persistence. Disabled builders perform no disk I/O.
     fn local_profile_cache(&self) -> Option<LocalProfileCache> {
         None
@@ -120,6 +138,21 @@ impl BrowserAppBuilder {
     }
 }
 impl AppBuilder for BrowserAppBuilder {
+    fn render_document(
+        &self,
+        _tenant: TenantContext,
+        url: url::Url,
+        html: Arc<str>,
+        budget: Duration,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<Option<reify_probe::RenderedDocument>, ReifyError>>
+                + Send
+                + '_,
+        >,
+    > {
+        Box::pin(render_search_document(url, html, budget))
+    }
     fn local_profile_cache(&self) -> Option<LocalProfileCache> {
         self.profiles_enabled
             .then(|| self.local_profiles.clone())
@@ -246,6 +279,128 @@ impl AppBuilder for BrowserAppBuilder {
         })
     }
 }
+/// Render an already-fetched public search shell only when `REIFY_RENDER_SEARCH=1`.
+/// A fresh browser has no bridge credentials; intercepted traffic is GET-only,
+/// exact-origin, and stripped of cookies and authorization. The entire operation
+/// has a four-second cap and two shared admission slots, with no waiting queue.
+pub async fn render_search_document(
+    url: url::Url,
+    html: Arc<str>,
+    budget: Duration,
+) -> Result<Option<reify_probe::RenderedDocument>, ReifyError> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use reify_probe::{
+        cdp::CdpClient,
+        process::{ChromiumProcess, discover},
+    };
+    use serde_json::json;
+    static SLOTS: std::sync::LazyLock<Semaphore> = std::sync::LazyLock::new(|| Semaphore::new(2));
+    if std::env::var("REIFY_RENDER_SEARCH").ok().as_deref() != Some("1") {
+        return Ok(None);
+    }
+    let Ok(_permit) = SLOTS.try_acquire() else {
+        return Ok(None);
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || html.len() > 4 * 1024 * 1024
+        || reify_core::html::is_challenge_html(200, &html)
+    {
+        return Ok(None);
+    }
+    tokio::time::timeout(budget.min(Duration::from_secs(4)), async {
+        let binary = tokio::task::spawn_blocking(discover).await.map_err(|_| failure("renderer discovery failed"))??;
+        let browser = ChromiumProcess::launch(&binary).await?;
+        let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(budget.min(Duration::from_secs(4))).build().map_err(|_| failure("renderer HTTP client unavailable"))?;
+        let mut cdp = CdpClient::connect(browser.endpoint().as_str()).await?;
+        let mut events = cdp.take_events().ok_or_else(|| failure("renderer events unavailable"))?;
+        let created = cdp.command("Target.createBrowserContext", json!({}), None).await?;
+        let context = created["browserContextId"].as_str().ok_or_else(|| failure("renderer context unavailable"))?;
+        let created = cdp.command("Target.createTarget", json!({"url":"about:blank", "browserContextId":context}), None).await?;
+        let target = created["targetId"].as_str().ok_or_else(|| failure("renderer target unavailable"))?;
+        let attached = cdp.command("Target.attachToTarget", json!({"targetId":target, "flatten":true}), None).await?;
+        let session = attached["sessionId"].as_str().ok_or_else(|| failure("renderer session unavailable"))?;
+        cdp.command("Page.enable", json!({}), Some(session)).await?;
+        cdp.command("Network.enable", json!({}), Some(session)).await?;
+        cdp.command("Network.setBypassServiceWorker", json!({"bypass":true}), Some(session)).await?;
+        cdp.command("Network.setCacheDisabled", json!({"cacheDisabled":true}), Some(session)).await?;
+        // Block popups, workers, frames and all connections not mediated by Fetch.
+        cdp.command("Page.addScriptToEvaluateOnNewDocument", json!({"source":
+            "window.open=()=>null;for(const k of ['Worker','SharedWorker','WebSocket','EventSource','RTCPeerConnection'])Object.defineProperty(window,k,{value:undefined});navigator.serviceWorker?.register&&(navigator.serviceWorker.register=()=>Promise.reject());"
+        }), Some(session)).await?;
+        cdp.command("Fetch.enable", json!({"patterns":[{"urlPattern":"*","requestStage":"Request"}],"handleAuthRequests":true}), Some(session)).await?;
+        let navigation = cdp.command("Page.navigate", json!({"url":url.as_str()}), Some(session));
+        tokio::pin!(navigation);
+        let mut navigated = false;
+        let mut supplied = false;
+        let mut requests = 0usize;
+        let mut resource_bytes = 0usize;
+        let mut loaded = false;
+        let mut ticks = tokio::time::interval(Duration::from_millis(100));
+        let original_length = reify_core::html::Document::parse(html.as_bytes(), &url)?.markdown(None).trim().len();
+        let mut previous = String::new();
+        loop {
+            tokio::select! {
+                result = &mut navigation, if !navigated => { result?; navigated = true; }
+                event = events.recv() => {
+                    let Some(event) = event else { return Err(failure("renderer disconnected")); };
+                    if event.session_id.as_deref() != Some(session) { continue; }
+                    if event.method == "Fetch.authRequired" {
+                        cdp.command("Fetch.continueWithAuth", json!({"requestId":event.params["requestId"],"authChallengeResponse":{"response":"CancelAuth"}}), Some(session)).await?;
+                    } else if event.method == "Fetch.requestPaused" {
+                        requests += 1;
+                        if requests > 128 { return Ok(None); }
+                        let request = &event.params["request"];
+                        let destination = request["url"].as_str().and_then(|s| url::Url::parse(s).ok());
+                        let allowed = destination.as_ref().is_some_and(|next| next.origin() == url.origin() && next.username().is_empty() && next.password().is_none()) && request["method"] == "GET";
+                        let document = event.params["resourceType"] == "Document";
+                        let id = &event.params["requestId"];
+                        if !supplied && document && destination.as_ref() == Some(&url) && allowed {
+                            supplied = true;
+                            cdp.command("Fetch.fulfillRequest", json!({"requestId":id,"responseCode":200,"responseHeaders":[{"name":"Content-Type","value":"text/html; charset=utf-8"},{"name":"Content-Security-Policy","value":"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'self'"}],"body":STANDARD.encode(html.as_bytes())}), Some(session)).await?;
+                        } else if allowed && !document {
+                            // Chromium ignores Cookie overrides in continueRequest.
+                            // Fetch resources natively so no browser credentials can leave.
+                            let destination = destination.ok_or_else(|| failure("renderer resource URL unavailable"))?;
+                            let mut response = client.get(destination).send().await.map_err(|_| failure("renderer resource request failed"))?;
+                            let status = response.status().as_u16();
+                            if (300..400).contains(&status) || response.content_length().is_some_and(|size| size > 4 * 1024 * 1024) { return Ok(None); }
+                            let mime = response.headers().get(http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream").to_owned();
+                            let mut bytes = Vec::new();
+                            while let Some(chunk) = response.chunk().await.map_err(|_| failure("renderer resource read failed"))? {
+                                resource_bytes = resource_bytes.saturating_add(chunk.len());
+                                if bytes.len().saturating_add(chunk.len()) > 4 * 1024 * 1024 || resource_bytes > 16 * 1024 * 1024 { return Ok(None); }
+                                bytes.extend_from_slice(&chunk);
+                            }
+                            if mime.starts_with("text/html") && reify_core::html::is_challenge_html(status, &String::from_utf8_lossy(&bytes)) { return Ok(None); }
+                            cdp.command("Fetch.fulfillRequest", json!({"requestId":id,"responseCode":status,"responseHeaders":[{"name":"Content-Type","value":mime}],"body":STANDARD.encode(bytes)}), Some(session)).await?;
+                        } else {
+                            cdp.command("Fetch.failRequest", json!({"requestId":id,"errorReason":"BlockedByClient"}), Some(session)).await?;
+                        }
+                    } else if event.method == "Page.loadEventFired" { loaded = true; }
+                }
+                _ = ticks.tick(), if loaded => {
+                    let snapshot = cdp.command("Runtime.evaluate", json!({"returnByValue":true,"expression":r#"(()=>{const root=document.querySelector('main,[role=main],article')||document.body;let remaining=524000,nodes=0;const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');const walk=(n,depth=0)=>{if(depth>48||++nodes>16384||remaining<=0)return '';if(n.nodeType===3){const t=esc(n.textContent.slice(0,remaining/4));remaining-=new TextEncoder().encode(t).length;return t;}if(n.nodeType!==1||['SCRIPT','STYLE','NOSCRIPT','IFRAME','INPUT','TEXTAREA'].includes(n.tagName)||n.hidden||getComputedStyle(n).display==='none'||getComputedStyle(n).visibility==='hidden')return '';const tag=n.tagName.toLowerCase();const href=n.tagName==='A'?` href="${esc((n.getAttribute('href')||'').slice(0,2048))}"`:'';const open=`<${tag}${href}>`,close=`</${tag}>`;remaining-=new TextEncoder().encode(open+close).length;if(remaining<0)return '';let text='';for(const child of n.childNodes)text+=walk(child,depth+1);return open+text+close;};return {url:location.href,html:walk(root)};})()"#}), Some(session)).await?;
+                    let value = &snapshot["result"]["value"];
+                    let final_url = value["url"].as_str().and_then(|url| url::Url::parse(url).ok());
+                    let rendered = value["html"].as_str().unwrap_or_default();
+                    if final_url.as_ref() != Some(&url) || rendered.len() > 512 * 1024 { return Ok(None); }
+                    let markdown = reify_core::html::Document::parse(rendered.as_bytes(), &url)?.markdown(None);
+                    let text = markdown.trim();
+                    let no_results = ["no results", "no matching documents", "did not match any documents"]
+                        .iter().any(|marker| text.to_ascii_lowercase().contains(marker));
+                    let ready = text.len() >= 200 || no_results;
+                    if rendered == previous && ready && text.len() > original_length {
+                        return Ok(Some(reify_probe::RenderedDocument { url, html: Arc::from(rendered) }));
+                    }
+                    previous = rendered.to_owned();
+                }
+            }
+        }
+    }).await.map_err(|_| failure("search rendering deadline exceeded"))?
+}
+
 /// Build an embedded service plan without starting Chromium or accessing a network.
 pub fn prewarmed_app(target: Target) -> Result<Option<(&'static str, CachedApp)>, ReifyError> {
     crate::store::warm_profiles()?;

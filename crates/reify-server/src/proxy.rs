@@ -7,7 +7,7 @@ mod websocket_tests;
 mod workflow;
 use crate::{
     failure,
-    response_cache::{Entry, Key, ResponseCache, cache_policy, revalidated_headers},
+    response_cache::{Entry, Key as StoredKey, ResponseCache, cache_policy, revalidated_headers},
 };
 use bytes::Bytes;
 use chrono::Utc;
@@ -17,7 +17,7 @@ use reify_core::{
     ReifyError,
     cache::http::{CacheStatus, HttpCachePolicy, valid_etag},
     domain::{AuthContext, CompiledTool, ToolKind},
-    html::Document,
+    html::{Document, is_challenge_html},
     mcp::{CacheHint, CacheScope, ContentBlock, ToolCallResult, sanitize_untrusted_text},
 };
 use reify_telemetry::{ReifyTelemetry, ResponseCacheOutcome, SpanOperation};
@@ -26,9 +26,76 @@ use std::{
     collections::BTreeMap,
     io::{self, Write},
     pin::Pin,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
+
+const BRIDGE_GUIDANCE: &str = "Upstream authentication or browser verification is required. Open the site in your browser, complete sign-in or verification yourself, then run reify bridge with the same REIFY_BRIDGE_TOKEN and reify the target again. See crates/reify-bridge/README.md.";
+
+/// Exact-origin epochs fence in-flight fills without discarding other origins.
+/// Both representations and origin metadata retain fixed capacity limits.
+#[derive(Clone)]
+struct OriginCache {
+    entries: ResponseCache,
+    epochs: moka::sync::Cache<String, u64>,
+    next_epoch: Arc<AtomicU64>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Key {
+    stored: StoredKey,
+    origin: String,
+    epoch: u64,
+}
+impl OriginCache {
+    fn new() -> Self {
+        Self {
+            entries: ResponseCache::new(),
+            epochs: moka::sync::Cache::builder().max_capacity(4096).build(),
+            next_epoch: Arc::new(AtomicU64::new(1)),
+        }
+    }
+    fn key(&self, document: bool, url: &str) -> Key {
+        let origin = url::Url::parse(url)
+            .map(|url| url.origin().ascii_serialization())
+            .unwrap_or_default();
+        let epoch = self.epochs.get_with(origin.clone(), || {
+            self.next_epoch.fetch_add(1, Ordering::Relaxed)
+        });
+        Key {
+            stored: self.entries.key(document, &format!("{epoch}:{url}")),
+            origin,
+            epoch,
+        }
+    }
+    fn get(&self, key: &Key) -> Option<Arc<Entry>> {
+        (self.epochs.get(&key.origin) == Some(key.epoch))
+            .then(|| self.entries.get(&key.stored))
+            .flatten()
+    }
+    fn insert(&self, key: Key, entry: Arc<Entry>) {
+        if self.epochs.get(&key.origin) == Some(key.epoch) {
+            self.entries.insert(key.stored, entry);
+        }
+    }
+    fn remove(&self, key: &Key) {
+        self.entries.remove(&key.stored);
+    }
+    fn invalidate(&self, origin: &str) {
+        self.epochs.invalidate(origin);
+    }
+}
+
+impl Drop for OriginCache {
+    fn drop(&mut self) {
+        // Release cached representations when the last proxy/fill owner exits.
+        if Arc::strong_count(&self.next_epoch) == 1 {
+            self.entries.invalidate_all();
+        }
+    }
+}
 
 struct Fetched {
     status: u16,
@@ -36,6 +103,7 @@ struct Fetched {
     cache_status: CacheStatus,
     policy: Option<(HttpCachePolicy, Duration)>,
     read_error: Option<&'static str>,
+    headers: http::HeaderMap,
 }
 impl Fetched {
     fn stored(entry: &Entry, cache_status: CacheStatus, age: Duration) -> Self {
@@ -45,6 +113,7 @@ impl Fetched {
             cache_status,
             policy: Some((entry.policy, age)),
             read_error: None,
+            headers: entry.headers.clone(),
         }
     }
     fn failed(status: u16, message: &'static str) -> Self {
@@ -54,6 +123,7 @@ impl Fetched {
             cache_status: CacheStatus::Miss,
             policy: None,
             read_error: Some(message),
+            headers: http::HeaderMap::new(),
         }
     }
 }
@@ -136,13 +206,16 @@ impl FieldProjection {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RequestPolicy {
     Ordinary,
-    // A workflow step never reuses cached data or retries an overload response.
-    Workflow,
+    // Workflow reads can retry only before the first possible side effect.
+    Workflow {
+        deadline: tokio::time::Instant,
+        retry: bool,
+    },
 }
 pub(crate) type UpstreamChunks = Pin<Box<dyn Stream<Item = Result<Bytes, &'static str>> + Send>>;
 
 struct StreamFill {
-    cache: ResponseCache,
+    cache: OriginCache,
     key: Key,
     headers: http::HeaderMap,
     policy: HttpCachePolicy,
@@ -150,12 +223,132 @@ struct StreamFill {
     started: Instant,
 }
 
+// Sniff before publishing, while retaining incremental delivery for non-HTML streams.
+struct InspectedBody {
+    response: reqwest::Response,
+    completion: Option<crate::resilience::Completion>,
+    mutation: Option<MutationGuard>,
+    fill: Option<StreamFill>,
+    status: u16,
+    valid_stream_type: bool,
+    html: bool,
+    oversized: bool,
+    prefix: Option<Vec<u8>>,
+    size: usize,
+    done: bool,
+}
+impl InspectedBody {
+    fn finish(&mut self, failed: bool) {
+        self.done = true;
+        if let Some(completion) = self.completion.take() {
+            if failed {
+                completion.failure();
+            } else {
+                completion.success();
+            }
+        }
+        self.mutation.take();
+    }
+    async fn next(&mut self) -> Option<Result<Bytes, &'static str>> {
+        if self.done {
+            return None;
+        }
+        if self.oversized {
+            self.finish(false);
+            self.fill = None;
+            return Some(Err("upstream response exceeds 4 MiB"));
+        }
+        loop {
+            let chunk = match self.completion.as_ref() {
+                Some(completion) => completion.chunk(&mut self.response).await,
+                None => return None,
+            };
+            match chunk {
+                Ok(Some(chunk)) => {
+                    self.size = self.size.saturating_add(chunk.len());
+                    if self.size > MAX_RESPONSE {
+                        self.finish(false);
+                        self.fill = None;
+                        return Some(Err("upstream response exceeds 4 MiB"));
+                    }
+                    let chunk = if let Some(prefix) = &mut self.prefix {
+                        prefix.extend_from_slice(&chunk);
+                        let first = prefix.iter().find(|byte| !byte.is_ascii_whitespace());
+                        self.html |= first == Some(&b'<');
+                        if self.html || first.is_none() {
+                            continue;
+                        }
+                        Bytes::from(self.prefix.take().unwrap_or_default())
+                    } else {
+                        chunk
+                    };
+                    if !self.valid_stream_type {
+                        self.finish(true);
+                        self.fill = None;
+                        return Some(Err(
+                            "GraphQL subscription requires a successful SSE response",
+                        ));
+                    }
+                    if let Some(fill) = &mut self.fill {
+                        fill.bytes.extend_from_slice(&chunk);
+                    }
+                    return Some(Ok(chunk));
+                }
+                Ok(None) => {
+                    self.finish(false);
+                    let bytes = self.prefix.take().map(Bytes::from);
+                    if self.html
+                        && bytes.as_ref().is_some_and(|bytes| {
+                            is_challenge_html(self.status, &String::from_utf8_lossy(bytes))
+                        })
+                    {
+                        self.fill = None;
+                        return Some(Err(BRIDGE_GUIDANCE));
+                    }
+                    if !self.valid_stream_type {
+                        self.fill = None;
+                        return Some(Err(
+                            "GraphQL subscription requires a successful SSE response",
+                        ));
+                    }
+                    if let Some(mut fill) = self.fill.take() {
+                        if let Some(bytes) = &bytes {
+                            fill.bytes.extend_from_slice(bytes);
+                        }
+                        fill.policy.initial_age = fill
+                            .policy
+                            .initial_age
+                            .saturating_add(fill.started.elapsed());
+                        fill.cache.insert(
+                            fill.key,
+                            Arc::new(Entry::new(
+                                Bytes::from(fill.bytes),
+                                fill.headers,
+                                fill.policy,
+                            )),
+                        );
+                    }
+                    return bytes.filter(|bytes| !bytes.is_empty()).map(Ok);
+                }
+                Err(_) => {
+                    self.finish(true);
+                    self.fill = None;
+                    return Some(Err("cannot read upstream response"));
+                }
+            }
+        }
+    }
+}
+
 // Failed, canceled, or truncated writes can still have upstream side effects.
 // Fencing both ends also rejects cache fills that race an in-flight mutation.
-pub(crate) struct MutationGuard(ResponseCache);
+pub(crate) struct MutationGuard {
+    cache: OriginCache,
+    origin: String,
+}
 impl Drop for MutationGuard {
     fn drop(&mut self) {
-        self.0.invalidate_all();
+        self.cache.invalidate(&self.origin);
     }
 }
 
@@ -181,13 +374,65 @@ pub struct ProxyResponse {
 pub struct UpstreamProxy {
     client: reify_transport::Client,
     bridge: Option<reify_bridge::BridgeClient>,
-    cache: ResponseCache,
+    cache: OriginCache,
     resilience: crate::resilience::Resilience,
     websocket_slots: Arc<tokio::sync::Semaphore>,
     workflow_slots: Arc<tokio::sync::Semaphore>,
     telemetry: Option<ReifyTelemetry>,
+    execution: Option<ExecutionContext>,
+}
+#[derive(Clone)]
+struct ExecutionContext {
+    builder: Arc<dyn crate::server::AppBuilder>,
+    tenant: reify_core::tenant::TenantContext,
+    origin: url::Origin,
+    store: crate::store::ServerStore,
+    healing: crate::healing::SelfHealingCoordinator,
+    key: reify_core::cache::CacheKey,
+    generation: std::sync::Weak<crate::store::CachedApp>,
+    recovery: Option<(
+        reify_core::cache::CacheKey,
+        std::sync::Weak<crate::store::CachedApp>,
+    )>,
 }
 impl UpstreamProxy {
+    pub(crate) async fn for_mount(
+        &self,
+        state: &crate::server::State,
+        key: reify_core::cache::CacheKey,
+        app: &Arc<crate::store::CachedApp>,
+    ) -> Self {
+        // Recovery refreshes the matching source catalog, never the recipe mount.
+        let recovery = if app
+            .tools
+            .iter()
+            .any(|tool| tool.execution_mode == ToolKind::Workflow)
+        {
+            let source_key = reify_core::cache::CacheKey::from_target(&app.target);
+            state
+                .store
+                .current(&source_key)
+                .await
+                .filter(|source| workflow::source_matches(app, source))
+                .map(|source| (source_key, Arc::downgrade(&source)))
+        } else {
+            None
+        };
+        Self {
+            execution: Some(ExecutionContext {
+                builder: Arc::clone(&state.builder),
+                tenant: state.tenant.clone(),
+                origin: app.target.url.origin(),
+                store: state.store.clone(),
+                healing: state.healing.clone(),
+                key,
+                generation: Arc::downgrade(app),
+                recovery,
+            }),
+            ..self.clone()
+        }
+    }
+
     /// Configure a pooled client; no automatic retries of mutation methods.
     pub fn new() -> Result<Self, ReifyError> {
         Self::new_with_telemetry(None)
@@ -212,12 +457,13 @@ impl UpstreamProxy {
             .map_err(|_| failure("cannot construct upstream client"))?;
         Ok(Self {
             client,
-            cache: ResponseCache::new(),
+            cache: OriginCache::new(),
             resilience: crate::resilience::Resilience::new(),
             websocket_slots: crate::websocket::shared_slots(),
             workflow_slots: workflow::shared_slots(),
             bridge: reify_bridge::BridgeClient::from_env_for_tenant(&tenant)?,
             telemetry,
+            execution: None,
         })
     }
     fn observe_response_cache(&self, cacheable: bool, status: CacheStatus) {
@@ -293,7 +539,7 @@ impl UpstreamProxy {
     ) -> Result<ProxyResponse, ReifyError> {
         if tool.execution_mode == ToolKind::Workflow {
             return self
-                .execute_workflow(tool, prepared, arguments, auth, headers)
+                .execute_workflow(prepared, arguments, auth, headers)
                 .await;
         }
         self.execute_single_prepared(
@@ -403,9 +649,21 @@ impl UpstreamProxy {
         policy: RequestPolicy,
         rendered_fallback: Option<&reify_probe::RenderedDocument>,
     ) -> Result<ProxyResponse, ReifyError> {
-        let request = self
+        let mut request = self
             .prepare_request(tool, prepared, arguments, auth, headers)
             .await?;
+        if let RequestPolicy::Workflow { deadline, .. } = policy {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            *request.timeout_mut() = Some(
+                request
+                    .timeout()
+                    .copied()
+                    .unwrap_or(Duration::from_secs(20))
+                    .min(remaining),
+            );
+        }
+        let anonymous =
+            headers.is_empty() && request.body().is_none() && anonymous_request(&request);
         let document = tool.execution_mode.is_document();
         let document_url = document.then(|| request.url().clone());
         // Bridge credentials may rotate independently. Never bypass bridge/auth checks.
@@ -446,8 +704,16 @@ impl UpstreamProxy {
                 self.fetch(request, key, stored).await?
             }
         } else {
-            self.fetch_with_retries(request, key, None, policy == RequestPolicy::Ordinary)
-                .await?
+            self.fetch_with_retries(
+                request,
+                key,
+                None,
+                match policy {
+                    RequestPolicy::Ordinary => true,
+                    RequestPolicy::Workflow { retry, .. } => retry,
+                },
+            )
+            .await?
         };
         let Fetched {
             status,
@@ -455,10 +721,50 @@ impl UpstreamProxy {
             cache_status,
             policy,
             read_error,
+            headers: response_headers,
         } = fetched;
         if let Some(message) = read_error {
             return Ok(body_failure(status, message));
         }
+        let rendered_fallback = if status == 200
+            && anonymous
+            && tool.execution_mode == ToolKind::DocumentReader
+            && response_headers
+                .get(http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|mime| {
+                    mime.split(';')
+                        .next()
+                        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/html"))
+                })
+            && let (Some(context), Some(url)) = (&self.execution, &document_url)
+            && url.origin() == context.origin
+            && observed_search(tool, url)
+            && thin_search_shell(&bytes, url)?
+        {
+            tokio::time::timeout(
+                Duration::from_secs(4),
+                context.builder.render_document(
+                    context.tenant.clone(),
+                    url.clone(),
+                    Arc::from(String::from_utf8_lossy(&bytes).as_ref()),
+                    Duration::from_secs(4),
+                ),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+            .filter(|rendered| {
+                rendered.html.len() <= 512 * 1024
+                    && rendered.url.origin() == url.origin()
+                    && rendered_urls_match(&rendered.url, url)
+                    && !is_challenge_html(200, &rendered.html)
+            })
+            .or_else(|| rendered_fallback.cloned())
+        } else {
+            rendered_fallback.cloned()
+        };
         let document_url = document_url.filter(|_| (200..300).contains(&status));
         let cache_hint = policy.map(|(policy, age)| CacheHint {
             ttl_ms: policy.remaining(age).as_millis().min(u64::MAX as u128) as u64,
@@ -471,7 +777,7 @@ impl UpstreamProxy {
                 .get("section")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
-            let rendered_fallback = rendered_fallback.cloned();
+
             tokio::task::spawn_blocking(move || -> Result<ProxyResponse, ReifyError> {
                 let document = select_document(&bytes, &url, rendered_fallback.as_ref())?;
                 let block = match kind {
@@ -612,6 +918,7 @@ impl UpstreamProxy {
         }
         self.observe_response_cache(cacheable, CacheStatus::Miss);
         let mutation = self.mutation_guard(&request);
+        let upstream_url = request.url().clone();
         let start = Instant::now();
         let early = if key.is_some() {
             reify_transport::EarlyDataPolicy::Anonymous
@@ -623,109 +930,54 @@ impl UpstreamProxy {
             .execute(&self.client, request, early)
             .await?;
         let status = response.status().as_u16();
-        if crate::graphql::is_sse(tool)
-            && (!(200..300).contains(&status)
-                || !response
+        if auth_redirect(status, response.headers(), &upstream_url) {
+            completion.success();
+            return Ok(StreamingProxyResponse {
+                status,
+                cache_status: CacheStatus::Miss,
+                chunks: Box::pin(stream::once(async { Err(BRIDGE_GUIDANCE) })),
+            });
+        }
+        let valid_stream_type = !crate::graphql::is_sse(tool)
+            || (200..300).contains(&status)
+                && response
                     .headers()
                     .get(http::header::CONTENT_TYPE)
-                    .and_then(|v| v.to_str().ok())
+                    .and_then(|value| value.to_str().ok())
                     .is_some_and(|mime| {
                         mime.split(';').next().is_some_and(|mime| {
                             mime.trim().eq_ignore_ascii_case("text/event-stream")
                         })
-                    }))
-        {
-            completion.failure();
-            return Err(failure(
-                "GraphQL subscription requires a successful SSE response",
-            ));
-        }
-        let policy = if status == 200 && key.is_some() {
-            cache_policy(response.headers(), start.elapsed())
-        } else {
-            None
+                    });
+        let policy = (status == 200 && key.is_some())
+            .then(|| cache_policy(response.headers(), start.elapsed()))
+            .flatten();
+        let fill = key.zip(policy).map(|(key, policy)| StreamFill {
+            cache: self.cache.clone(),
+            key,
+            headers: response.headers().clone(),
+            policy,
+            bytes: Vec::new(),
+            started: Instant::now(),
+        });
+        let body = InspectedBody {
+            html: html_content_type(response.headers()),
+            oversized: response
+                .content_length()
+                .is_some_and(|size| size > MAX_RESPONSE as u64),
+            response,
+            completion: Some(completion),
+            mutation,
+            fill,
+            status,
+            valid_stream_type,
+            prefix: Some(Vec::new()),
+            size: 0,
+            done: false,
         };
-        let oversized = response
-            .content_length()
-            .is_some_and(|n| n > MAX_RESPONSE as u64);
-        let chunks = if oversized {
-            completion.success();
-            Box::pin(stream::once(async {
-                Err("upstream response exceeds 4 MiB")
-            })) as UpstreamChunks
-        } else {
-            let fill = key.zip(policy).map(|(key, policy)| StreamFill {
-                cache: self.cache.clone(),
-                key,
-                headers: response.headers().clone(),
-                policy,
-                bytes: Vec::new(),
-                started: Instant::now(),
-            });
-            Box::pin(stream::unfold(
-                (response, 0usize, false, fill, Some(completion), mutation),
-                |(mut response, mut size, done, mut fill, mut completion, mutation)| async move {
-                    if done {
-                        return None;
-                    }
-                    let chunk = match completion.as_ref() {
-                        Some(completion) => completion.chunk(&mut response).await,
-                        None => return None,
-                    };
-                    match chunk {
-                        Ok(Some(chunk)) => {
-                            if size.saturating_add(chunk.len()) > MAX_RESPONSE {
-                                if let Some(completion) = completion.take() {
-                                    completion.success();
-                                }
-                                Some((
-                                    Err("upstream response exceeds 4 MiB"),
-                                    (response, size, true, None, None, None),
-                                ))
-                            } else {
-                                size += chunk.len();
-                                if let Some(fill) = &mut fill {
-                                    fill.bytes.extend_from_slice(&chunk);
-                                }
-                                Some((
-                                    Ok(chunk),
-                                    (response, size, false, fill, completion, mutation),
-                                ))
-                            }
-                        }
-                        Ok(None) => {
-                            if let Some(completion) = completion.take() {
-                                completion.success();
-                            }
-                            if let Some(mut fill) = fill {
-                                fill.policy.initial_age = fill
-                                    .policy
-                                    .initial_age
-                                    .saturating_add(fill.started.elapsed());
-                                fill.cache.insert(
-                                    fill.key,
-                                    Arc::new(Entry::new(
-                                        Bytes::from(fill.bytes),
-                                        fill.headers,
-                                        fill.policy,
-                                    )),
-                                );
-                            }
-                            None
-                        }
-                        Err(_) => {
-                            if let Some(completion) = completion.take() {
-                                completion.failure();
-                            }
-                            Some((
-                                Err("cannot read upstream response"),
-                                (response, size, true, None, None, None),
-                            ))
-                        }
-                    }
-                },
-            )) as UpstreamChunks
-        };
+        let chunks = Box::pin(stream::unfold(body, |mut body| async move {
+            body.next().await.map(|chunk| (chunk, body))
+        })) as UpstreamChunks;
         Ok(StreamingProxyResponse {
             status,
             chunks: if crate::graphql::is_sse(tool) {
@@ -776,8 +1028,7 @@ impl UpstreamProxy {
             .websocket
             .as_ref()
             .and_then(|spec| spec.subprotocol.clone());
-        self.cache.invalidate_all();
-        let mutation = MutationGuard(self.cache.clone());
+        let mutation = self.origin_mutation_guard(request.url());
         let (response, completion) = tokio::time::timeout_at(
             deadline,
             self.resilience.execute(
@@ -813,17 +1064,14 @@ impl UpstreamProxy {
         tool: &CompiledTool,
         headers: &http::HeaderMap,
     ) -> Option<Key> {
-        (self.bridge.is_none()
-            && !matches!(
-                tool.execution_mode,
-                ToolKind::StreamSubscription | ToolKind::WebSocketSubscription
-            )
-            && headers.is_empty()
+        (!matches!(
+            tool.execution_mode,
+            ToolKind::StreamSubscription | ToolKind::WebSocketSubscription
+        ) && headers.is_empty()
             && tool.execution.required_auth_keys.is_empty()
             && request.method() == Method::GET
             && request.body().is_none()
-            && request.url().username().is_empty()
-            && request.url().password().is_none())
+            && anonymous_request(request))
         .then(|| {
             self.cache
                 .key(tool.execution_mode.is_document(), request.url().as_str())
@@ -831,10 +1079,16 @@ impl UpstreamProxy {
     }
 
     fn mutation_guard(&self, request: &reqwest::Request) -> Option<MutationGuard> {
-        reify_core::domain::is_mutating_method(request.method().as_str()).then(|| {
-            self.cache.invalidate_all();
-            MutationGuard(self.cache.clone())
-        })
+        reify_core::domain::is_mutating_method(request.method().as_str())
+            .then(|| self.origin_mutation_guard(request.url()))
+    }
+    fn origin_mutation_guard(&self, url: &url::Url) -> MutationGuard {
+        let origin = url.origin().ascii_serialization();
+        self.cache.invalidate(&origin);
+        MutationGuard {
+            cache: self.cache.clone(),
+            origin,
+        }
     }
 
     async fn fetch(
@@ -867,6 +1121,7 @@ impl UpstreamProxy {
                 .headers_mut()
                 .insert(http::header::IF_NONE_MATCH, etag.clone());
         }
+        let upstream_url = request.url().clone();
         let _mutation = self.mutation_guard(&request);
         let start = Instant::now();
         let early = if key.is_some() {
@@ -874,7 +1129,7 @@ impl UpstreamProxy {
         } else {
             reify_transport::EarlyDataPolicy::Disabled
         };
-        let (mut response, completion) = if retry {
+        let (response, completion) = if retry {
             self.resilience
                 .execute(&self.client, request, early)
                 .await?
@@ -926,40 +1181,34 @@ impl UpstreamProxy {
                 cache_status: CacheStatus::Hit,
                 policy: policy.map(|p| (p, Duration::ZERO)),
                 read_error: None,
+                headers,
             });
         }
-        if response
-            .content_length()
-            .is_some_and(|n| n > MAX_RESPONSE as u64)
-        {
+        if auth_redirect(status, &headers, &upstream_url) {
             completion.success();
             if let Some(key) = &key {
                 self.cache.remove(key);
             }
-            return Ok(Fetched::failed(status, "upstream response exceeds 4 MiB"));
+            return Ok(Fetched::failed(status, BRIDGE_GUIDANCE));
         }
-        let mut bytes = Vec::with_capacity(
-            response
-                .content_length()
-                .unwrap_or(0)
-                .min(MAX_RESPONSE as u64) as usize,
-        );
-        loop {
-            let chunk = match completion.chunk(&mut response).await {
-                Ok(Some(chunk)) => chunk,
-                Ok(None) => break,
-                Err(_) => {
-                    completion.failure();
-                    return Ok(Fetched::failed(status, "cannot read upstream response"));
+        let bytes = match read_response(response, completion).await {
+            Ok(bytes) => bytes,
+            Err(message) => {
+                if let Some(key) = &key {
+                    self.cache.remove(key);
                 }
-            };
-            if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE {
-                completion.success();
-                return Ok(Fetched::failed(status, "upstream response exceeds 4 MiB"));
+                return Ok(Fetched::failed(status, message));
             }
-            bytes.extend_from_slice(&chunk);
+        };
+        if (html_content_type(&headers)
+            || bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'<'))
+            && is_challenge_html(status, &String::from_utf8_lossy(&bytes))
+        {
+            if let Some(key) = &key {
+                self.cache.remove(key);
+            }
+            return Ok(Fetched::failed(status, BRIDGE_GUIDANCE));
         }
-        completion.success();
         let bytes = if let Some(expected) = grpc.filter(|_| (200..300).contains(&status)) {
             let actual = headers
                 .get(http::header::CONTENT_TYPE)
@@ -990,7 +1239,7 @@ impl UpstreamProxy {
                 }
             }
         } else {
-            bytes
+            bytes.to_vec()
         };
         let bytes = Bytes::from(bytes);
         let policy = (status == 200 && key.is_some())
@@ -1013,6 +1262,7 @@ impl UpstreamProxy {
             cache_status: CacheStatus::Miss,
             policy: policy.map(|p| (p, Duration::ZERO)),
             read_error: None,
+            headers,
         })
     }
 
@@ -1171,6 +1421,60 @@ pub(crate) fn body_result(status: u16, bytes: Vec<u8>) -> ProxyResponse {
     result_with_content(status, block)
 }
 
+fn html_content_type(headers: &http::HeaderMap) -> bool {
+    headers
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|mime| {
+            matches!(
+                mime.split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "text/html" | "application/xhtml+xml"
+            )
+        })
+}
+async fn read_response(
+    mut response: reqwest::Response,
+    completion: crate::resilience::Completion,
+) -> Result<Bytes, &'static str> {
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX_RESPONSE as u64)
+    {
+        completion.success();
+        return Err("upstream response exceeds 4 MiB");
+    }
+    let mut bytes = Vec::with_capacity(
+        response
+            .content_length()
+            .unwrap_or(0)
+            .min(MAX_RESPONSE as u64) as usize,
+    );
+    loop {
+        match completion.chunk(&mut response).await {
+            Ok(Some(chunk)) => {
+                if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE {
+                    completion.success();
+                    return Err("upstream response exceeds 4 MiB");
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => {
+                completion.success();
+                return Ok(Bytes::from(bytes));
+            }
+            Err(_) => {
+                completion.failure();
+                return Err("cannot read upstream response");
+            }
+        }
+    }
+}
+
 fn select_document(
     bytes: &[u8],
     url: &url::Url,
@@ -1184,13 +1488,17 @@ fn select_document(
         return Ok(raw);
     }
     let raw_markdown = raw.markdown(None);
-    let raw_links = raw.links();
-    if !raw_links.is_empty() || raw_markdown.trim().len() >= 80 {
+    let html = String::from_utf8_lossy(bytes);
+    if is_challenge_html(200, &html)
+        || is_challenge_html(200, &fallback.html)
+        || raw_markdown.trim().len() >= 200
+        || (raw_markdown.trim().len() >= 80 && !csr_markers(&html))
+    {
         return Ok(raw);
     }
     let rendered = Document::parse(fallback.html.as_bytes(), url)?;
     if rendered.markdown(None).trim().len() > raw_markdown.trim().len()
-        || !rendered.links().is_empty()
+        || (raw_markdown.trim().is_empty() && !rendered.links().is_empty())
     {
         Ok(rendered)
     } else {
@@ -1199,10 +1507,117 @@ fn select_document(
 }
 
 fn rendered_urls_match(rendered: &url::Url, target: &url::Url) -> bool {
-    rendered == target
-        || (rendered.origin() == target.origin()
-            && rendered.path() == target.path()
-            && target.query().is_none())
+    let host = |url: &url::Url| {
+        url.host_str()
+            .unwrap_or_default()
+            .strip_prefix("www.")
+            .unwrap_or_else(|| url.host_str().unwrap_or_default())
+            .to_owned()
+    };
+    let query = |url: &url::Url| {
+        let mut pairs = url.query_pairs().into_owned().collect::<Vec<_>>();
+        pairs.sort();
+        pairs
+    };
+    rendered.username().is_empty()
+        && rendered.password().is_none()
+        && target.username().is_empty()
+        && target.password().is_none()
+        && rendered.scheme() == target.scheme()
+        && rendered.port_or_known_default() == target.port_or_known_default()
+        && host(rendered) == host(target)
+        && rendered.path() == target.path()
+        && query(rendered) == query(target)
+}
+fn anonymous_request(request: &reqwest::Request) -> bool {
+    request.url().username().is_empty()
+        && request.url().password().is_none()
+        && request.headers().iter().all(|(name, value)| {
+            !value.is_sensitive()
+                && !matches!(
+                    name.as_str(),
+                    "authorization" | "cookie" | "proxy-authorization"
+                )
+        })
+}
+fn auth_redirect(status: u16, headers: &http::HeaderMap, url: &url::Url) -> bool {
+    matches!(status, 301 | 302 | 303 | 307 | 308)
+        && headers
+            .get(http::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|location| url.join(location).ok())
+            .is_some_and(|next| {
+                next.path()
+                    .split('/')
+                    .chain(next.host_str().into_iter().flat_map(|host| host.split('.')))
+                    .any(|part| {
+                        matches!(
+                            part.split('.')
+                                .next()
+                                .unwrap_or(part)
+                                .to_ascii_lowercase()
+                                .as_str(),
+                            "login"
+                                | "log-in"
+                                | "signin"
+                                | "sign-in"
+                                | "sso"
+                                | "oauth"
+                                | "oauth2"
+                                | "saml"
+                                | "authorize"
+                                | "authorization"
+                                | "auth"
+                        )
+                    })
+            })
+}
+pub(crate) fn is_bridge_guidance(result: &ToolCallResult) -> bool {
+    result.is_error
+        && matches!(result.content.as_slice(), [ContentBlock::Text { text }] if text == BRIDGE_GUIDANCE)
+}
+fn csr_markers(html: &str) -> bool {
+    let html = html.to_ascii_lowercase();
+    [
+        "id=\"root\"",
+        "id='root'",
+        "id=\"app\"",
+        "id='app'",
+        "id=\"__next\"",
+        "type=\"module\"",
+        "enable javascript",
+        "search.setindex",
+        "searchtools.js",
+        "searchindex.js",
+        "id=\"search-results\"",
+        "id='search-results'",
+    ]
+    .iter()
+    .any(|marker| html.contains(marker))
+}
+fn observed_search(tool: &CompiledTool, url: &url::Url) -> bool {
+    tool.execution.http_method.eq_ignore_ascii_case("GET")
+        && tool.execution.required_auth_keys.is_empty()
+        && tool.definition.metadata.as_ref().is_some_and(|metadata| {
+            metadata.tags.iter().any(|tag| tag == "observed")
+                && !metadata.tags.iter().any(|tag| tag == "speculative_form")
+        })
+        && url.path().split('/').any(|part| {
+            matches!(
+                part.split('.').next().unwrap_or_default(),
+                "search" | "query" | "find"
+            )
+        })
+        && url.query_pairs().any(|(name, value)| {
+            matches!(
+                name.as_ref(),
+                "q" | "query" | "search" | "term" | "keyword" | "keywords"
+            ) && !value.is_empty()
+        })
+}
+fn thin_search_shell(bytes: &[u8], url: &url::Url) -> Result<bool, ReifyError> {
+    Ok(csr_markers(&String::from_utf8_lossy(bytes))
+        && Document::parse(bytes, url)?.markdown(None).trim().len() < 200)
 }
 
 fn untrusted_extraction_block(text: &str) -> String {
@@ -1238,9 +1653,7 @@ pub(crate) fn prepare_tool_content(
             }
         }
     }
-    if !structured_output || projection.is_some() {
-        compact_tool_result(result);
-    }
+    compact_tool_result(result);
     structured
 }
 
@@ -1255,6 +1668,12 @@ pub(crate) fn compact_tool_result(result: &mut ToolCallResult) {
         return;
     };
     let Some(text) = compacted_context_text(json) else {
+        if has_next_page(json) {
+            let text = pagination_hint(json).trim().to_owned();
+            if !text.is_empty() {
+                result.content.push(ContentBlock::Text { text });
+            }
+        }
         return;
     };
     if let Some(block) = result.content.first_mut() {
@@ -1301,11 +1720,19 @@ pub fn compact_context_value(value: &Value) -> Result<Option<(Value, String)>, s
     Ok(None)
 }
 
-fn pagination_hint(value: &Value) -> String {
-    let Some(fields) = value.as_object() else {
-        return String::new();
+fn pagination_fields<'a>(
+    value: &'a Value,
+    prefix: &str,
+    depth: usize,
+    fields: &mut Vec<(String, &'a Value)>,
+) {
+    if depth > 3 || fields.len() >= 48 {
+        return;
+    }
+    let Some(object) = value.as_object() else {
+        return;
     };
-    let hints: Vec<_> = [
+    for key in [
         "nextCursor",
         "next_cursor",
         "nextPage",
@@ -1316,24 +1743,62 @@ fn pagination_hint(value: &Value) -> String {
         "total",
         "hasMore",
         "has_more",
-    ]
-    .into_iter()
-    .filter_map(|key| {
-        let value = fields.get(key)?;
-        let summary = match value {
-            Value::String(text) => {
-                let mut prefix: String = text.chars().take(MAX_TOOL_CONTEXT_STRING_KEEP).collect();
-                if prefix.len() < text.len() {
-                    prefix.push_str("... [truncated]");
-                }
-                Value::String(prefix).to_string()
-            }
-            Value::Null | Value::Bool(_) | Value::Number(_) => value.to_string(),
-            _ => return None,
-        };
-        Some(format!("{key}={summary}"))
+        "endCursor",
+        "hasNextPage",
+        "next",
+    ] {
+        if let Some(value) = object.get(key)
+            && !value.is_object()
+            && !value.is_array()
+        {
+            fields.push((format!("{prefix}{key}"), value));
+        }
+    }
+    for key in [
+        "pageInfo",
+        "pagination",
+        "meta",
+        "links",
+        "cursor",
+        "page",
+        "data",
+    ] {
+        if let Some(value) = object.get(key) {
+            pagination_fields(value, &format!("{prefix}{key}."), depth + 1, fields);
+        }
+    }
+}
+fn has_next_page(value: &Value) -> bool {
+    let mut fields = Vec::new();
+    pagination_fields(value, "", 0, &mut fields);
+    fields.iter().any(|(key, value)| {
+        matches!(
+            key.rsplit('.').next(),
+            Some("hasNextPage" | "nextCursor" | "next_cursor" | "nextPageToken" | "next")
+        ) && !value.is_null()
+            && value.as_str() != Some("")
     })
-    .collect();
+}
+fn pagination_hint(value: &Value) -> String {
+    let mut fields = Vec::new();
+    pagination_fields(value, "", 0, &mut fields);
+    let hints: Vec<_> = fields
+        .into_iter()
+        .map(|(key, value)| {
+            let summary = match value {
+                Value::String(text) => {
+                    let mut prefix: String =
+                        text.chars().take(MAX_TOOL_CONTEXT_STRING_KEEP).collect();
+                    if prefix.len() < text.len() {
+                        prefix.push_str("... [truncated]");
+                    }
+                    Value::String(prefix).to_string()
+                }
+                _ => value.to_string(),
+            };
+            format!("{key}={summary}")
+        })
+        .collect();
     if hints.is_empty() {
         String::new()
     } else {
@@ -1374,10 +1839,23 @@ fn repetitive_array(items: &[Value]) -> bool {
     let Some(first) = items.first() else {
         return false;
     };
-    items.iter().skip(1).all(|item| match (first, item) {
-        (Value::Object(first), Value::Object(item)) => first.keys().eq(item.keys()),
-        _ => std::mem::discriminant(first) == std::mem::discriminant(item),
-    })
+    if let Value::Object(first) = first {
+        let mut common: Vec<_> = first.keys().collect();
+        let mut widest = first.len();
+        for item in items.iter().skip(1) {
+            let Value::Object(item) = item else {
+                return false;
+            };
+            widest = widest.max(item.len());
+            common.retain(|key| item.contains_key(*key));
+        }
+        common.len() * 10 >= widest * 7
+    } else {
+        items
+            .iter()
+            .skip(1)
+            .all(|item| std::mem::discriminant(first) == std::mem::discriminant(item))
+    }
 }
 
 fn truncate_repetitive_arrays(
@@ -1755,15 +2233,10 @@ mod tests {
             prepare_tool_content(&mut response, None, true),
             Some(original.clone())
         );
-        assert!(matches!(response.content[0], ContentBlock::Json { .. }));
-        let projection = FieldProjection::parse(json!(["items"])).unwrap();
-        assert_eq!(
-            prepare_tool_content(&mut response, Some(&projection), true),
-            Some(original)
-        );
         assert!(
             matches!(&response.content[0], ContentBlock::Text { text } if text.contains("partial result"))
         );
+        assert_eq!(original["items"].as_array().unwrap().len(), 400);
     }
 
     #[test]
@@ -2129,5 +2602,342 @@ mod tests {
         assert!(chunks.iter().any(Result::is_err));
         assert!(proxy.cache.get(&proxy.cache.key(false, &url)).is_none());
         task.abort();
+    }
+}
+
+#[cfg(test)]
+mod wave_two_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    fn tool(url: &str, kind: ToolKind) -> CompiledTool {
+        let mut tool: CompiledTool = serde_json::from_value(json!({
+            "definition":{"name":"read","description":"Read fixture.","inputSchema":{"type":"object","properties":{}}},
+            "execution":{"upstream_url_template":url,"http_method":"GET","query_param_mappings":{},"body_template":null,"required_auth_keys":[]}
+        })).unwrap();
+        tool.execution_mode = kind;
+        tool
+    }
+    fn entry() -> Arc<Entry> {
+        Arc::new(Entry::new(
+            Bytes::from_static(b"cached"),
+            http::HeaderMap::new(),
+            HttpCachePolicy {
+                max_age: Duration::from_secs(60),
+                stale_while_revalidate: Duration::ZERO,
+                initial_age: Duration::ZERO,
+            },
+        ))
+    }
+    #[test]
+    fn cached_rendered_urls_require_equivalent_queries_paths_and_canonical_hosts() {
+        let target: url::Url = "https://example.test/search.html?q=rust+lang&sort=new#results"
+            .parse()
+            .unwrap();
+        for equivalent in [
+            "https://www.example.test/search.html?sort=new&q=rust%20lang",
+            "https://example.test/search.html?q=rust+lang&sort=new#top",
+        ] {
+            assert!(rendered_urls_match(&equivalent.parse().unwrap(), &target));
+        }
+        for different in [
+            "http://example.test/search.html?q=rust+lang&sort=new",
+            "https://example.test:444/search.html?q=rust+lang&sort=new",
+            "https://example.test/search.html?q=python&sort=new",
+            "https://example.test/other?q=rust+lang&sort=new",
+            "https://docs.example.test/search.html?q=rust+lang&sort=new",
+            "https://user:secret@example.test/search.html?q=rust+lang&sort=new",
+            "https://example.test/search.html?q=rust+lang&sort=new&q=rust+lang",
+        ] {
+            assert!(
+                !rendered_urls_match(&different.parse().unwrap(), &target),
+                "{different}"
+            );
+        }
+        assert!(!rendered_urls_match(
+            &"https://example.test/?q=private".parse().unwrap(),
+            &"https://example.test/".parse().unwrap()
+        ));
+    }
+    #[test]
+    fn csr_navigation_and_long_chrome_do_not_hide_cached_rendered_prose() {
+        let url = "https://example.test/".parse().unwrap();
+        let fallback = reify_probe::RenderedDocument {
+            url: "https://www.example.test/".parse().unwrap(),
+            html: Arc::from("<main><h1>Hydrated</h1><p>Rendered content belongs here.</p></main>"),
+        };
+        let shell = format!(
+            "<nav><a href='/about'>About</a></nav><header>{}</header><main></main><div id='root'></div><script type=\"module\" src='/app.js'></script>",
+            "chrome ".repeat(80)
+        );
+        assert!(
+            select_document(shell.as_bytes(), &url, Some(&fallback))
+                .unwrap()
+                .markdown(None)
+                .contains("Hydrated")
+        );
+        let live = format!(
+            "<main><h1>Live</h1><p>{}</p></main>",
+            "Actual article prose. ".repeat(30)
+        );
+        assert!(
+            !select_document(live.as_bytes(), &url, Some(&fallback))
+                .unwrap()
+                .markdown(None)
+                .contains("Hydrated")
+        );
+    }
+    #[test]
+    fn mutations_fence_both_ends_for_only_the_exact_origin() {
+        let proxy = UpstreamProxy::new().unwrap();
+        let a = "https://example.test/read";
+        let b = "https://example.test:444/read";
+        let a_key = proxy.cache.key(false, a);
+        let b_key = proxy.cache.key(false, b);
+        proxy.cache.insert(a_key.clone(), entry());
+        proxy.cache.insert(b_key.clone(), entry());
+        let guard = proxy.origin_mutation_guard(&a.parse().unwrap());
+        assert!(proxy.cache.get(&a_key).is_none());
+        assert!(proxy.cache.get(&b_key).is_some());
+        proxy.cache.insert(a_key.clone(), entry());
+        assert!(proxy.cache.get(&a_key).is_none());
+        let during = proxy.cache.key(false, a);
+        drop(guard);
+        proxy.cache.insert(during.clone(), entry());
+        assert!(proxy.cache.get(&during).is_none());
+        assert!(proxy.cache.get(&b_key).is_some());
+    }
+    #[test]
+    fn evicted_origin_epochs_cannot_resurrect_old_entries() {
+        let cache = OriginCache::new();
+        let url = "https://example.test/";
+        let before = cache.key(false, url);
+        cache.insert(before.clone(), entry());
+        cache.epochs.invalidate_all();
+        let after = cache.key(false, url);
+        assert_ne!(before, after);
+        cache.insert(before.clone(), entry());
+        assert!(cache.get(&before).is_none());
+        assert!(cache.get(&after).is_none());
+    }
+    #[test]
+    fn seventy_percent_common_object_keys_compact_with_optional_fields() {
+        let items: Vec<_> = (0..400)
+            .map(|id| {
+                let mut value =
+                    json!({"id":id,"a":1,"b":2,"c":3,"d":4,"e":5,"description":"x".repeat(256)});
+                for optional in 0..3 {
+                    value[format!("optional_{id}_{optional}")] = json!(true);
+                }
+                value
+            })
+            .collect();
+        assert!(repetitive_array(&items));
+        let (compacted, _) = compact_context_value(&json!({"items":items}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(compacted["items"].as_array().unwrap().len(), 20);
+        assert!(!repetitive_array(&[
+            json!({"a":1,"b":2,"c":3}),
+            json!({"a":1,"b":2,"d":4})
+        ]));
+        assert!(!repetitive_array(&[json!({"a":1}), json!(1)]));
+    }
+    #[test]
+    fn small_nested_pagination_is_visible_without_changing_schema_bound_json() {
+        for metadata in [
+            json!({"pageInfo":{"endCursor":"opaque","hasNextPage":true}}),
+            json!({"meta":{"pagination":{"nextCursor":"next","page":1}}}),
+            json!({"links":{"next":"/page/2"}}),
+            json!({"page":{"cursor":{"nextCursor":"nested"}}}),
+        ] {
+            let mut result = result_with_content(
+                200,
+                ContentBlock::Json {
+                    json: metadata.clone(),
+                },
+            )
+            .result;
+            assert_eq!(
+                prepare_tool_content(&mut result, None, true),
+                Some(metadata.clone())
+            );
+            assert!(matches!(&result.content[0], ContentBlock::Json { json } if json == &metadata));
+            assert!(
+                matches!(&result.content[1], ContentBlock::Text { text } if text.contains("Pagination:"))
+            );
+        }
+    }
+    #[tokio::test]
+    async fn configured_bridge_keeps_public_cache_warm_but_never_reuses_it_for_credentials() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let authenticated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let c = calls.clone();
+        let l = lookups.clone();
+        let a = authenticated.clone();
+        let router = axum::Router::new()
+            .route("/read", axum::routing::get(move |headers: http::HeaderMap| { let calls = c.clone(); async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                assert!(!headers.values().any(|v| v == "bridge-token-00000"));
+                ([("cache-control", "max-age=60")], axum::Json(json!({"private":headers.contains_key("authorization")})))
+            }}))
+            .route("/session/auth", axum::routing::get(move || { let lookups=l.clone(); let authenticated=a.clone(); async move {
+                lookups.fetch_add(1, Ordering::SeqCst);
+                axum::Json(json!({"auth":if authenticated.load(Ordering::SeqCst) { json!(AuthContext { authorization_header: Some("Bearer private".into()), ..Default::default() }) } else { Value::Null }}))
+            }}));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let mut proxy = UpstreamProxy::new().unwrap();
+        proxy.bridge = Some(
+            reify_bridge::BridgeClient::with_endpoint(
+                "bridge-token-00000".into(),
+                format!("{base}/").parse().unwrap(),
+            )
+            .unwrap(),
+        );
+        let tool = tool(&format!("{base}/read"), ToolKind::WireRpc);
+        for expected in [CacheStatus::Miss, CacheStatus::Hit] {
+            let response = proxy
+                .execute(&tool, &json!({}), &AuthContext::default())
+                .await
+                .unwrap();
+            assert_eq!(response.cache_status, expected);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(lookups.load(Ordering::SeqCst), 2);
+        authenticated.store(true, Ordering::SeqCst);
+        for _ in 0..2 {
+            let response = proxy
+                .execute(&tool, &json!({}), &AuthContext::default())
+                .await
+                .unwrap();
+            assert_eq!(response.cache_status, CacheStatus::Miss);
+            assert!(
+                matches!(&response.result.content[0], ContentBlock::Json { json } if json["private"] == true)
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        server.abort();
+    }
+    #[tokio::test]
+    async fn html_challenges_and_login_redirects_are_safe_for_buffered_and_streamed_calls() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let router = axum::Router::new().route("/{status}/{mime}", axum::routing::get(|axum::extract::Path((status, mime)): axum::extract::Path<(u16, String)>| async move {
+            let mut headers = http::HeaderMap::new();
+            headers.insert("location", "https://sso.example.test/login?secret=private".parse().unwrap());
+            headers.insert("cache-control", "max-age=60".parse().unwrap());
+            if mime != "missing" { headers.insert("content-type", if mime == "html" { "text/html" } else { "application/octet-stream" }.parse().unwrap()); }
+            let chunks = [" \n", "<title>Just a moment</title>", "<script>window._cf_chl_opt={private:true}</script>"]
+                .into_iter().map(|chunk| Ok::<_, std::io::Error>(Bytes::from_static(chunk.as_bytes())));
+            (http::StatusCode::from_u16(status).unwrap(), headers, axum::body::Body::from_stream(stream::iter(chunks)))
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let proxy = UpstreamProxy::new().unwrap();
+        for (status, mime) in [
+            (200, "html"),
+            (200, "octet"),
+            (200, "missing"),
+            (301, "html"),
+            (302, "html"),
+            (303, "html"),
+            (307, "html"),
+            (308, "html"),
+            (403, "html"),
+        ] {
+            let tool = tool(&format!("{base}/{status}/{mime}"), ToolKind::WireRpc);
+            let prepared = reify_synth::compiler::PreparedTool::new(&tool).unwrap();
+            let response = proxy
+                .execute(&tool, &json!({}), &AuthContext::default())
+                .await
+                .unwrap();
+            assert_eq!(response.status, status);
+            assert!(is_bridge_guidance(&response.result));
+            assert_eq!(response.cache_status, CacheStatus::Miss);
+            assert!(
+                !response
+                    .result
+                    .into_mcp_value()
+                    .unwrap()
+                    .to_string()
+                    .contains("private")
+            );
+            let response = proxy
+                .execute_prepared_streaming(
+                    &tool,
+                    &prepared,
+                    &json!({}),
+                    &AuthContext::default(),
+                    &http::HeaderMap::new(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status, status);
+            let chunks: Vec<_> = response.chunks.collect().await;
+            assert_eq!(chunks.len(), 1);
+            assert_eq!(chunks[0].as_ref().unwrap_err(), &BRIDGE_GUIDANCE);
+        }
+        server.abort();
+    }
+    #[tokio::test]
+    async fn inspected_html_streams_still_fill_the_public_cache() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let router = axum::Router::new().route(
+            "/{mime}",
+            axum::routing::get(
+                move |axum::extract::Path(mime): axum::extract::Path<String>| {
+                    let seen = seen.clone();
+                    async move {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        (
+                            [
+                                (
+                                    "content-type",
+                                    if mime == "html" {
+                                        "text/html"
+                                    } else {
+                                        "application/octet-stream"
+                                    },
+                                ),
+                                ("cache-control", "max-age=60"),
+                            ],
+                            "<main><p>Public HTML response.</p></main>",
+                        )
+                    }
+                },
+            ),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let proxy = UpstreamProxy::new().unwrap();
+        for mime in ["html", "octet"] {
+            let tool = tool(&format!("{base}/{mime}"), ToolKind::WireRpc);
+            let prepared = reify_synth::compiler::PreparedTool::new(&tool).unwrap();
+            for expected in [CacheStatus::Miss, CacheStatus::Hit] {
+                let response = proxy
+                    .execute_prepared_streaming(
+                        &tool,
+                        &prepared,
+                        &json!({}),
+                        &AuthContext::default(),
+                        &http::HeaderMap::new(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.cache_status, expected);
+                let chunks: Vec<_> = response.chunks.collect().await;
+                assert_eq!(chunks.len(), 1);
+                assert_eq!(
+                    chunks[0].as_ref().unwrap(),
+                    "<main><p>Public HTML response.</p></main>"
+                );
+            }
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        server.abort();
     }
 }

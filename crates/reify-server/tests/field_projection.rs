@@ -522,3 +522,38 @@ async fn upstream_output_schema_violations_are_tool_failures_in_json_and_sse() {
         }
     }
 }
+
+#[tokio::test]
+async fn structured_output_compacts_without_a_projection_and_small_pages_include_hints() {
+    let payload = json!({"items":(0..400).map(|id|json!({"id":id,"description":"x".repeat(256)})).collect::<Vec<_>>(),"pageInfo":{"endCursor":"page-two","hasNextPage":true}});
+    let schema = json!({"type":"object","required":["items","pageInfo"],"properties":{"items":{"type":"array","minItems":400},"pageInfo":{"type":"object"}}});
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let large = fixture(payload.clone(), Some(schema), "POST").await;
+    for accept in ["application/json", "text/event-stream"] {
+        let reply = large.call(accept, json!({"query":"widgets"})).await;
+        assert!(reply.text().contains("partial result"));
+        assert!(reply.text().contains("pageInfo.endCursor=\"page-two\""));
+        assert!(reply.text().len() <= 16 * 1024);
+        assert_eq!(reply.body["result"]["structuredContent"], payload);
+        validator
+            .validate(&reply.body["result"]["structuredContent"])
+            .unwrap();
+    }
+    drop(large);
+    let fixture = fixture(
+        json!({"items":[{"id":1}],"meta":{"pagination":{"nextCursor":"page-two"}}}),
+        None,
+        "POST",
+    )
+    .await;
+    for accept in ["application/json", "text/event-stream"] {
+        let reply = fixture.call(accept, json!({"query":"widgets"})).await;
+        assert_eq!(reply.json_content()["items"].as_array().unwrap().len(), 1);
+        assert!(
+            reply.body["result"]["content"][1]["text"]
+                .as_str()
+                .unwrap()
+                .contains("meta.pagination.nextCursor=\"page-two\"")
+        );
+    }
+}

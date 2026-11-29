@@ -92,6 +92,24 @@ struct CliBuilder {
     community_profiles: Arc<ProfileCatalog>,
 }
 impl AppBuilder for CliBuilder {
+    fn render_document(
+        &self,
+        _tenant: reify_core::tenant::TenantContext,
+        url: url::Url,
+        html: Arc<str>,
+        budget: Duration,
+    ) -> Pin<
+        Box<
+            dyn Future<
+                    Output = Result<Option<reify_probe::RenderedDocument>, reify_core::ReifyError>,
+                > + Send
+                + '_,
+        >,
+    > {
+        Box::pin(reify_server::server::render_search_document(
+            url, html, budget,
+        ))
+    }
     fn build_for_tenant(
         &self,
         tenant: reify_core::tenant::TenantContext,

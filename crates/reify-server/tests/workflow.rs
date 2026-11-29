@@ -59,6 +59,29 @@ async fn endpoint(
             Json(json!({"items":[{"id":"42"}]})).into_response()
         }
         "/search" => {
+            if fail == Some("transient_read") && state.requests.lock().unwrap().len() == 1 {
+                return (StatusCode::SERVICE_UNAVAILABLE, "transient").into_response();
+            }
+            if fail == Some("post_write_read")
+                && state
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|(path, _)| path == "/saved")
+            {
+                return (StatusCode::SERVICE_UNAVAILABLE, "private-error-body").into_response();
+            }
+            if fail == Some("404") {
+                return (StatusCode::NOT_FOUND, "private-error-body").into_response();
+            }
+            if fail == Some("403") {
+                return (StatusCode::FORBIDDEN, "private-error-body").into_response();
+            }
+            if fail == Some("schema") {
+                return (StatusCode::BAD_REQUEST, "unknown field private-error-body")
+                    .into_response();
+            }
             if fail == Some("503") {
                 return (StatusCode::SERVICE_UNAVAILABLE, "private-error-body").into_response();
             }
@@ -94,6 +117,12 @@ async fn endpoint(
         }
         "/items/42" => Json(json!({"id":43})).into_response(),
         "/saved" => {
+            if fail == Some("no_content") {
+                return StatusCode::NO_CONTENT.into_response();
+            }
+            if fail == Some("empty_mutation") {
+                return StatusCode::OK.into_response();
+            }
             assert!(matches!(body["id"].as_i64(), Some(42 | 43)));
             assert_eq!(body["title"], "雪 & rust");
             assert_eq!(body["enabled"], true);
@@ -304,7 +333,7 @@ async fn captured_rest_flow_executes_as_an_automatically_synthesized_macro() {
 #[tokio::test]
 async fn fail_fast_reports_partial_execution_without_replay_or_leaking_intermediates() {
     for (mode, completed, failed, side_effects, reason, calls) in [
-        ("503", json!([]), "search", false, "upstream_step_failed", 1),
+        ("503", json!([]), "search", false, "upstream_step_failed", 3),
         (
             "invalid_json",
             json!([]),
@@ -335,7 +364,7 @@ async fn fail_fast_reports_partial_execution_without_replay_or_leaking_intermedi
             "inspect",
             false,
             "upstream_step_failed",
-            2,
+            4,
         ),
         (
             "mutation",
@@ -626,4 +655,165 @@ async fn read_only_macro_bypasses_warm_anonymous_get_representations() {
         3
     );
     task.abort();
+}
+
+#[tokio::test]
+async fn workflows_accept_empty_post_and_delete_results_as_null() {
+    for method in ["POST", "DELETE"] {
+        for mode in ["no_content", "empty_mutation"] {
+            let (base, state, task) = upstream(false).await;
+            *state.fail.lock().unwrap() = Some(mode);
+            let mut tools = fixture::tools(&base);
+            tools[2].execution.http_method = method.into();
+            let mut recipe = fixture::recipe();
+            recipe.output =
+                serde_json::from_value(json!({"from":"step","step":"save","path":"$"})).unwrap();
+            let tool = reify_synth::workflow::compile(&recipe, &tools).unwrap();
+            let response = UpstreamProxy::new()
+                .unwrap()
+                .execute(&tool, &arguments(), &AuthContext::default())
+                .await
+                .unwrap();
+            assert!(
+                !response.result.is_error,
+                "{method} {mode}: {:?}",
+                response.result
+            );
+            assert_eq!(content(&response.result)["result"], Value::Null);
+            assert_eq!(state.requests.lock().unwrap().len(), 3);
+            task.abort();
+        }
+    }
+}
+#[tokio::test]
+async fn workflow_retries_reads_before_writes_and_never_retries_after_writes() {
+    let (base, state, task) = upstream(false).await;
+    *state.fail.lock().unwrap() = Some("transient_read");
+    let tools = fixture::tools(&base);
+    let tool = reify_synth::workflow::compile(&fixture::recipe(), &tools).unwrap();
+    let response = UpstreamProxy::new()
+        .unwrap()
+        .execute(&tool, &arguments(), &AuthContext::default())
+        .await
+        .unwrap();
+    assert!(!response.result.is_error, "{:?}", response.result);
+    assert_eq!(state.requests.lock().unwrap().len(), 4);
+    task.abort();
+
+    let (base, state, task) = upstream(false).await;
+    *state.fail.lock().unwrap() = Some("post_write_read");
+    let tools = fixture::tools(&base);
+    let mut recipe = fixture::recipe();
+    let mut read_again = recipe.steps[0].clone();
+    read_again.id = "read_again".into();
+    recipe.steps.push(read_again);
+    let tool = reify_synth::workflow::compile(&recipe, &tools).unwrap();
+    let response = UpstreamProxy::new()
+        .unwrap()
+        .execute(&tool, &arguments(), &AuthContext::default())
+        .await
+        .unwrap();
+    assert!(response.result.is_error);
+    assert_eq!(content(&response.result)["failedStep"], "read_again");
+    assert_eq!(content(&response.result)["mayHaveSideEffects"], true);
+    assert_eq!(state.requests.lock().unwrap().len(), 4);
+    task.abort();
+}
+struct RecoverySignal(tokio::sync::mpsc::UnboundedSender<Target>);
+impl AppBuilder for RecoverySignal {
+    fn build(
+        &self,
+        target: Target,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        Box::pin(async move {
+            let _ = self.0.send(target.clone());
+            Ok(app(target.url.as_str(), AuthContext::default()))
+        })
+    }
+}
+#[tokio::test]
+async fn drifted_workflow_steps_emit_healing_without_exposing_intermediate_responses() {
+    for composed in [false, true] {
+        for mode in ["404", "403", "schema", "output_schema"] {
+            for accept in ["application/json", "text/event-stream"] {
+                let (base, state, task) = upstream(false).await;
+                *state.fail.lock().unwrap() = Some(mode);
+                let mut tools = fixture::tools(&base);
+                if mode == "output_schema" {
+                    tools[0].definition.output_schema =
+                        Some(json!({"type":"object","required":["missing"]}));
+                }
+                // Captured source catalogs can contain macros alongside their HTTP tools.
+                let mut captured = fixture::recipe();
+                captured.name = "captured_find_and_save".into();
+                tools.push(reify_synth::workflow::compile(&captured, &tools).unwrap());
+                let (entered, mut recovered) = tokio::sync::mpsc::unbounded_channel();
+                let server = ReifyServer::with_builder(Arc::new(RecoverySignal(entered)));
+                let mut source = app(&base, AuthContext::default());
+                source.tools = tools;
+                let target = source.target.clone();
+                server
+                    .store()
+                    .insert(CacheKey::from_target(&target), source)
+                    .await
+                    .unwrap();
+                let original = server.mount(target.clone()).await.unwrap();
+                let (name, token) = if composed {
+                    let (_, _, compiled) = rpc(
+                        &server,
+                        "reify",
+                        json!({"url":base,"workflow":fixture::recipe()}),
+                        None,
+                        "application/json",
+                    )
+                    .await;
+                    let compiled: Value = serde_json::from_str(&compiled).unwrap();
+                    (
+                        "find_and_save",
+                        compiled["result"]["structuredContent"]["mount"]
+                            .as_str()
+                            .unwrap()
+                            .to_owned(),
+                    )
+                } else {
+                    ("captured_find_and_save", original.token.clone())
+                };
+                let (_, _, body) = rpc(&server, name, arguments(), Some(&token), accept).await;
+                assert!(body.contains("completedSteps"), "{body}");
+                assert!(body.contains("failedStep"));
+                assert!(!body.contains("private-error-body"));
+                assert_eq!(
+                    tokio::time::timeout(Duration::from_secs(1), recovered.recv())
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                    target
+                );
+                tokio::time::timeout(Duration::from_secs(1), async {
+                    loop {
+                        let current = server.mount(target.clone()).await.unwrap();
+                        if !Arc::ptr_eq(&current.app, &original.app) {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+                if composed {
+                    let (_, _, second) =
+                        rpc(&server, name, arguments(), Some(&token), accept).await;
+                    assert!(
+                        second.contains("failedStep"),
+                        "recipe must survive successful source healing: {second}"
+                    );
+                }
+                assert_eq!(
+                    state.requests.lock().unwrap().len(),
+                    if composed { 2 } else { 1 }
+                );
+                task.abort();
+            }
+        }
+    }
 }
