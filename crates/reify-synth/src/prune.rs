@@ -9,7 +9,8 @@ use serde_json::Value;
 use std::{collections::BTreeSet, sync::OnceLock};
 
 const ACTIONS: &[&str] = &[
-    "search", "get", "list", "book", "create", "update", "delete", "cancel",
+    "search", "get", "list", "book", "create", "update", "delete", "cancel", "add", "remove",
+    "post", "submit", "save", "edit", "patch", "put",
 ];
 const READ_ACTIONS: &[&str] = &["search", "get", "list", "inspect"];
 const MUTATING_ACTIONS: &[&str] = &[

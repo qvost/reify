@@ -501,7 +501,14 @@ fn noise_paths_do_not_consume_candidate_budget_and_raw_specs_never_become_tools(
     for i in 0..129 {
         document["paths"][format!("/resource{i:03}")] = json!({"get":{}});
     }
-    assert!(rest(&tools(&[spec(document)], Some("resource128")).unwrap()).is_empty());
+    assert!(
+        rest(&tools(&[spec(document)], Some("resource128")).unwrap())
+            .iter()
+            .any(|tool| tool
+                .execution
+                .upstream_url_template
+                .ends_with("/resource128"))
+    );
 }
 
 #[test]
@@ -634,4 +641,119 @@ fn deduplication_canonicalizes_unicode_and_encoded_static_path_segments() {
             expected_path
         );
     }
+}
+
+#[test]
+fn openapi_retains_only_safe_examples_and_compiles_declared_output_schema() {
+    let document = json!({
+        "openapi":"3.1.0",
+        "servers":[{
+            "url":"https://{host}/api",
+            "variables":{"host":{"default":"example.com"}}
+        }],
+        "paths":{"/movies/{movieId}":{"get":{
+            "parameters":[
+                {"in":"path","name":"movieId","required":true,"example":"movie-17","schema":{"type":"string"}},
+                {"in":"query","name":"cursor","example":"next-page","examples":{"unsafe":{"value":"Bearer secret"}},"description":"untrusted description","schema":{"type":"string"}},
+                {"in":"query","name":"page","schema":{"type":"integer"}},
+                {"in":"query","name":"nullable","schema":{"type":["string","null"]}}
+            ],
+            "responses":{"200":{"description":"ok","content":{"application/problem+json; charset=utf-8":{"schema":{
+                "type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"}},"required":["id"]
+            }}}}}
+        }}}
+    });
+    let catalog = tools(&[spec(document)], Some("get movie")).unwrap();
+    let tool = rest(&catalog)
+        .into_iter()
+        .find(|tool| tool.definition.name.contains("movie"))
+        .expect("OpenAPI movie operation");
+
+    assert_eq!(
+        tool.execution.upstream_url_template,
+        "https://example.com/api/movies/{movie_id}"
+    );
+    assert_eq!(
+        tool.definition.input_schema["properties"]["movie_id"]["examples"],
+        json!(["movie-17"])
+    );
+    assert_eq!(
+        tool.definition.input_schema["properties"]["cursor"]["examples"],
+        json!(["next-page"])
+    );
+    assert_eq!(
+        tool.definition.input_schema["properties"]["cursor"]["description"],
+        "Pagination cursor."
+    );
+    assert_eq!(
+        tool.definition.input_schema["properties"]["page"]["description"],
+        "Page number."
+    );
+    assert_eq!(
+        tool.definition.input_schema["properties"]["nullable"]["type"],
+        json!(["string", "null"])
+    );
+    assert!(
+        tool.definition
+            .output_schema
+            .as_ref()
+            .is_some_and(|schema| { schema["properties"]["title"]["type"] == "string" })
+    );
+    let public = tool.definition.to_mcp_value().unwrap().to_string();
+    assert!(!public.contains("Bearer secret"));
+    assert!(!public.contains("untrusted description"));
+}
+
+#[test]
+fn operation_failures_do_not_discard_valid_neighbors_and_json_form_media_are_supported() {
+    let valid_operation = json!({
+        "requestBody":{"required":true,"content":{
+            "application/vnd.example+json; charset=utf-8":{"schema":{
+                "type":"object","properties":{"name":{"type":"string"}}
+            }}
+        }},
+        "responses":{"200":{"description":"ok","content":{"application/json":{"schema":{
+            "type":"object","properties":{"saved":{"type":"boolean"}}
+        }}}}}
+    });
+    let form_operation = json!({
+        "requestBody":{"required":true,"content":{
+            "application/x-www-form-urlencoded":{"schema":{
+                "type":"object","properties":{"name":{"type":"string"}}
+            }}
+        }}
+    });
+    let invalid_operation = json!({"parameters":[
+        {"in":"path","name":"id","required":false,"schema":{"type":"string"}}
+    ]});
+    let reference_operation = json!({"parameters":[
+        {"in":"query","name":"id","schema":{"$ref":"#/$defs/Identifier"}}
+    ]});
+    let document = json!({
+        "openapi":"3.1.0",
+        "paths":{
+            "/valid":{"post":valid_operation},
+            "/form":{"post":form_operation},
+            "/invalid/{id}":{"get":invalid_operation},
+            "/$ref":{"get":reference_operation}
+        },
+        "$defs":{"Identifier":{"type":"string"}}
+    });
+    let catalog = tools(&[spec(document)], None).unwrap();
+    let valid = rest(&catalog);
+
+    assert!(
+        valid
+            .iter()
+            .any(|tool| tool.execution.upstream_url_template.ends_with("/valid"))
+    );
+    assert!(valid.iter().any(
+        |tool| tool.execution.upstream_url_template.ends_with("/form")
+            && tool.execution.body_encoding == BodyEncoding::FormUrlEncoded
+    ));
+    assert!(!valid.iter().any(|tool| {
+        tool.execution
+            .upstream_url_template
+            .ends_with("/invalid/{id}")
+    }));
 }

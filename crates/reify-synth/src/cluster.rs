@@ -3,7 +3,7 @@ use crate::words::{singular, snake};
 use chrono::NaiveDate;
 use reify_core::domain::{BodyEncoding, CapturedFrame};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 /// An observed query argument; repeated keys are arrays, singleton keys strings.
@@ -60,24 +60,164 @@ fn dynamic(segment: &str, resource: &str) -> Option<&'static str> {
         None
     }
 }
-/// Replace ID/date segments, deriving names from the preceding static resource.
-/// Version labels like `v1` and percent-encoded static segments remain unchanged.
-pub fn parameterize_path(path: &str) -> (String, BTreeMap<String, Value>) {
+fn version_segment(segment: &str) -> bool {
+    segment
+        .strip_prefix('v')
+        .is_some_and(|version| !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn plural_resource(segment: &str) -> bool {
+    let Some(word) = segment.rsplit(['-', '_']).next() else {
+        return false;
+    };
+    word.len() > 3 && singular(word) != word
+}
+
+fn slug_segment(segment: &str) -> bool {
+    const STATIC_ROUTE_WORDS: &[&str] = &[
+        "about",
+        "add",
+        "activity",
+        "analytics",
+        "availability",
+        "book",
+        "bookings",
+        "cancel",
+        "categories",
+        "comments",
+        "config",
+        "configuration",
+        "contact",
+        "content",
+        "create",
+        "current",
+        "dashboard",
+        "delete",
+        "docs",
+        "edit",
+        "events",
+        "export",
+        "faq",
+        "fares",
+        "get",
+        "health",
+        "help",
+        "history",
+        "home",
+        "import",
+        "index",
+        "info",
+        "legal",
+        "list",
+        "login",
+        "logout",
+        "me",
+        "metadata",
+        "new",
+        "options",
+        "orders",
+        "privacy",
+        "profile",
+        "remove",
+        "reports",
+        "reset",
+        "reviews",
+        "rules",
+        "search",
+        "seats",
+        "settings",
+        "status",
+        "terms",
+        "update",
+        "validate",
+        "version",
+        "webhooks",
+    ];
+    segment.len() <= 48
+        && !segment.is_empty()
+        && !segment.contains('.')
+        && !version_segment(segment)
+        && !STATIC_ROUTE_WORDS
+            .iter()
+            .any(|word| segment.eq_ignore_ascii_case(word))
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && segment.bytes().any(|byte| byte.is_ascii_alphabetic())
+}
+
+fn inferred_slug_shapes<'a>(
+    frames: impl IntoIterator<Item = &'a CapturedFrame>,
+) -> BTreeSet<(String, Vec<String>, usize)> {
+    let mut variants: BTreeMap<(String, Vec<String>, usize), BTreeSet<String>> = BTreeMap::new();
+    for frame in frames {
+        let segments: Vec<_> = frame.url.path().split('/').map(str::to_owned).collect();
+        for index in 1..segments.len() {
+            let value = &segments[index];
+            let resource = &segments[index - 1];
+            if !plural_resource(resource)
+                || !slug_segment(value)
+                || dynamic(value, resource).is_some()
+                || version_segment(resource)
+            {
+                continue;
+            }
+            let mut shape = segments.clone();
+            shape[index] = "{slug}".into();
+            variants
+                .entry((frame.url.origin().ascii_serialization(), shape, index))
+                .or_default()
+                .insert(value.clone());
+        }
+    }
+    variants
+        .into_iter()
+        .filter(|(_, values)| values.len() > 1)
+        .map(|(shape, _)| shape)
+        .collect()
+}
+
+fn inferred_slug_positions(
+    path: &str,
+    origin: &str,
+    slug_shapes: &BTreeSet<(String, Vec<String>, usize)>,
+) -> BTreeSet<usize> {
+    let segments: Vec<_> = path.split('/').collect();
+    (1..segments.len())
+        .filter(|index| {
+            let mut shape: Vec<_> = segments
+                .iter()
+                .map(|segment| (*segment).to_owned())
+                .collect();
+            shape[*index] = "{slug}".into();
+            slug_shapes.contains(&(origin.to_owned(), shape, *index))
+                && plural_resource(segments[*index - 1])
+                && slug_segment(segments[*index])
+        })
+        .collect()
+}
+
+fn parameterize_path_with_slugs(
+    path: &str,
+    slug_positions: &BTreeSet<usize>,
+) -> (String, BTreeMap<String, Value>) {
     let mut params = BTreeMap::new();
     let mut segments = Vec::new();
     let mut resource = String::new();
-    for segment in path.split('/') {
-        if let Some(kind) = dynamic(segment, &resource) {
+    for (index, segment) in path.split('/').enumerate() {
+        let kind = dynamic(segment, &resource)
+            .or_else(|| slug_positions.contains(&index).then_some("slug"));
+        if let Some(kind) = kind {
             let base = if resource.is_empty() {
                 kind.to_owned()
             } else {
                 format!("{}_{}", singular(&snake(&resource)), kind)
             };
             let mut name = base.clone();
-            let mut index = 2;
+            let mut suffix = 2;
             while params.contains_key(&name) {
-                name = format!("{base}_{index}");
-                index += 1;
+                name = format!("{base}_{suffix}");
+                suffix += 1;
             }
             params.insert(name.clone(), Value::String(segment.to_owned()));
             segments.push(format!("{{{name}}}"));
@@ -89,6 +229,11 @@ pub fn parameterize_path(path: &str) -> (String, BTreeMap<String, Value>) {
         }
     }
     (segments.join("/"), params)
+}
+/// Replace ID/date segments, deriving names from the preceding static resource.
+/// Version labels like `v1` and percent-encoded static segments remain unchanged.
+pub fn parameterize_path(path: &str) -> (String, BTreeMap<String, Value>) {
+    parameterize_path_with_slugs(path, &BTreeSet::new())
 }
 fn operation(frame: &CapturedFrame) -> String {
     if frame.is_websocket()
@@ -136,6 +281,8 @@ pub fn cluster_refs<'a>(
         Option<BodyEncoding>,
         Option<String>,
     );
+    let frames: Vec<_> = frames.into_iter().collect();
+    let slug_shapes = inferred_slug_shapes(frames.iter().copied());
     let mut groups: BTreeMap<ClusterKey, Vec<&CapturedFrame>> = BTreeMap::new();
     for frame in frames {
         if (!matches!(frame.url.scheme(), "http" | "https") && !frame.is_websocket())
@@ -143,7 +290,9 @@ pub fn cluster_refs<'a>(
         {
             continue;
         }
-        let (path, _) = parameterize_path(frame.url.path());
+        let origin = frame.url.origin().ascii_serialization();
+        let slug_positions = inferred_slug_positions(frame.url.path(), &origin, &slug_shapes);
+        let (path, _) = parameterize_path_with_slugs(frame.url.path(), &slug_positions);
         groups
             .entry((
                 frame.url.origin().ascii_serialization(),
@@ -177,7 +326,11 @@ pub fn cluster_refs<'a>(
                 let mut path_parameters: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 let mut queries: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 for frame in &frames {
-                    for (name, value) in parameterize_path(frame.url.path()).1 {
+                    let slug_positions =
+                        inferred_slug_positions(frame.url.path(), &origin, &slug_shapes);
+                    for (name, value) in
+                        parameterize_path_with_slugs(frame.url.path(), &slug_positions).1
+                    {
                         path_parameters.entry(name).or_default().push(value);
                     }
                     let mut values: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -220,4 +373,94 @@ pub fn cluster_refs<'a>(
             },
         )
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cluster_frames;
+    use chrono::Utc;
+    use reify_core::domain::{CapturedFrame, ResourceType};
+    use std::collections::HashMap;
+    use uuid::Uuid;
+
+    fn frame(path: &str) -> CapturedFrame {
+        CapturedFrame {
+            id: Uuid::nil(),
+            url: format!("https://example.test{path}")
+                .parse()
+                .expect("fixture URL"),
+            method: "GET".into(),
+            request_headers: HashMap::new(),
+            request_body: None,
+            status_code: 200,
+            response_headers: HashMap::from([("content-type".into(), "application/json".into())]),
+            response_body: Some(serde_json::json!({"ok":true})),
+            timestamp: Utc::now(),
+            resource_type: ResourceType::Fetch,
+        }
+    }
+
+    #[test]
+    fn parameterizes_distinct_resource_slugs_but_preserves_versions_and_static_pages() {
+        let frames = [
+            frame("/v1/movies/arrival"),
+            frame("/v1/movies/dune"),
+            frame("/v1/movies/about"),
+            frame("/v1/movies/contact"),
+            frame("/3/search.html"),
+            frame("/v1/search.html"),
+        ];
+        let clusters = cluster_frames(&frames);
+        let slug = clusters
+            .iter()
+            .find(|cluster| cluster.path_template == "/v1/movies/{movie_slug}")
+            .expect("two distinct slugs should share a template");
+        assert_eq!(slug.frames.len(), 2);
+        assert_eq!(
+            slug.path_parameters["movie_slug"],
+            vec![serde_json::json!("arrival"), serde_json::json!("dune")]
+        );
+        for path in [
+            "/v1/movies/about",
+            "/v1/movies/contact",
+            "/3/search.html",
+            "/v1/search.html",
+        ] {
+            assert!(clusters.iter().any(|cluster| cluster.path_template == path));
+        }
+    }
+
+    #[test]
+    fn preserves_static_subroutes_under_plural_resources() {
+        let paths = [
+            "/v1/movies/arrival",
+            "/v1/movies/dune",
+            "/v1/movies/search",
+            "/v1/movies/book",
+            "/v1/movies/list",
+            "/v1/movies/create",
+            "/v1/movies/update",
+            "/v1/movies/delete",
+            "/v1/movies/cancel",
+            "/v1/movies/status",
+            "/v1/movies/reviews",
+            "/v1/movies/fares",
+            "/v1/movies/seats",
+            "/v1/movies/availability",
+            "/v1/movies/rules",
+        ];
+        let frames: Vec<_> = paths.iter().map(|path| frame(path)).collect();
+        let clusters = cluster_frames(&frames);
+
+        assert!(clusters.iter().any(|cluster| {
+            cluster.path_template == "/v1/movies/{movie_slug}" && cluster.frames.len() == 2
+        }));
+        for path in &paths[2..] {
+            assert!(
+                clusters
+                    .iter()
+                    .any(|cluster| cluster.path_template == *path)
+            );
+        }
+    }
 }

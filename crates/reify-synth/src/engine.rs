@@ -82,7 +82,7 @@ impl SynthEngine {
         };
         let scope = Target::from_url(page_url.clone(), target.goal.clone())?;
         let discovered = crate::graphql::discover(frames, &scope.url)?;
-        let openapi = crate::openapi::discover(frames, &scope.url)?;
+        let openapi = crate::openapi::discover(frames, &scope.url, scope.goal.as_deref())?;
         let scoped: Vec<_> = frames
             .iter()
             .chain(discovered.iter())
@@ -113,11 +113,7 @@ impl SynthEngine {
                 let (Some(host), Some(candidate)) = (scope.url.host_str(), f.url.host_str()) else {
                     return false;
                 };
-                (host == candidate
-                    || (scope.url.domain().is_some()
-                        && candidate
-                            .strip_suffix(host)
-                            .is_some_and(|s| s.ends_with('.'))))
+                reify_core::security::is_first_party_host(host, candidate)
                     && (f.is_websocket()
                         || f.is_json_response()
                         || f.is_graphql()
@@ -180,7 +176,9 @@ impl SynthEngine {
                             .iter()
                             .find(|tool| tool.definition.name == step.tool.definition.name)
                         {
-                            step.tool = source.clone();
+                            let mut source = source.clone();
+                            crate::workflow::strip_observed_examples(&mut source);
+                            step.tool = source;
                         }
                     }
                 }

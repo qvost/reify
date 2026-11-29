@@ -65,162 +65,6 @@ fn html_response(frame: &reify_core::domain::CapturedFrame) -> bool {
         )
 }
 
-fn hidden_name_is_private(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    [
-        "password",
-        "passwd",
-        "signature",
-        "email",
-        "tel",
-        "phone",
-        "address",
-        "account",
-        "user",
-        "customer",
-        "token",
-        "secret",
-        "csrf",
-        "xsrf",
-        "session",
-        "credential",
-        "cookie",
-        "payment",
-        "card",
-        "delete",
-        "checkout",
-    ]
-    .iter()
-    .any(|word| name.contains(word))
-        || name.replace(['_', '-'], "").contains("apikey")
-        || name
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| {
-                matches!(
-                    word,
-                    "auth"
-                        | "authorization"
-                        | "key"
-                        | "keys"
-                        | "sid"
-                        | "jwt"
-                        | "nonce"
-                        | "otp"
-                        | "pwd"
-                )
-            })
-}
-
-fn unsafe_hidden_text(value: &str) -> bool {
-    let mut separated = String::with_capacity(value.len());
-    let mut previous_lower = false;
-    for character in value.chars() {
-        if previous_lower && character.is_ascii_uppercase() {
-            separated.push(' ');
-        }
-        previous_lower = character.is_ascii_lowercase();
-        separated.push(character.to_ascii_lowercase());
-    }
-    let words: Vec<_> = separated
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .collect();
-    words.iter().any(|word| {
-        [
-            "delete",
-            "remove",
-            "create",
-            "update",
-            "send",
-            "checkout",
-            "pay",
-            "buy",
-            "logout",
-            "signout",
-            "purchase",
-            "reset",
-            "destroy",
-            "unsubscribe",
-        ]
-        .contains(word)
-    }) || words
-        .windows(2)
-        .any(|pair| pair == ["log", "out"] || pair == ["sign", "out"])
-}
-
-fn secret_like_hidden_value(value: &str) -> bool {
-    let lowercase = value.to_ascii_lowercase();
-    let parts: Vec<_> = lowercase
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .collect();
-    let segments: Vec<_> = value.split('-').collect();
-    let uuid_like = segments.len() == 5
-        && [8, 4, 4, 4, 12]
-            .iter()
-            .zip(segments)
-            .all(|(length, segment)| {
-                segment.len() == *length && segment.bytes().all(|byte| byte.is_ascii_hexdigit())
-            });
-    let segments: Vec<_> = value.split('.').collect();
-    let jwt_like = segments.len() == 3
-        && segments.iter().all(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
-        });
-    let credential_prefix = [
-        "bearer",
-        "basic",
-        "token",
-        "secret",
-        "csrf",
-        "xsrf",
-        "session",
-        "auth",
-        "sk-",
-        "sk_",
-        "ghp_",
-        "github_pat_",
-        "glpat-",
-        "xox",
-        "akia",
-        "eyj",
-    ]
-    .iter()
-    .any(|prefix| lowercase.starts_with(prefix));
-
-    uuid_like
-        || jwt_like
-        || credential_prefix
-        || value.len() >= 16 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || parts.iter().any(|part| {
-            matches!(
-                *part,
-                "secret" | "token" | "password" | "passwd" | "credential"
-            ) || part.len() >= 24
-                || part.len() >= 16 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
-}
-
-fn safe_hidden_control(name: &str, value: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 128
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:[]-".contains(&byte))
-        && !hidden_name_is_private(name)
-        && !unsafe_hidden_text(name)
-        && !value.trim().is_empty()
-        && value.len() <= 64
-        && value.bytes().enumerate().all(|(index, byte)| {
-            byte.is_ascii_alphanumeric() || index > 0 && b"_.:-".contains(&byte)
-        })
-        && !hidden_name_is_private(value)
-        && !unsafe_hidden_text(value)
-        && !secret_like_hidden_value(value)
-}
-
 fn submitted_value_is_unique(url: &Url, name: &str, value: &str) -> bool {
     let mut pairs = url.query_pairs().filter(|(key, _)| key.as_ref() == name);
     pairs
@@ -281,7 +125,7 @@ fn frame_form_hints(
                     && html_response(frame)
                     && control.values.as_ref().is_some_and(|values| {
                         values.len() == 1
-                            && safe_hidden_control(&control.name, &values[0])
+                            && reify_core::security::safe_hidden_control(&control.name, &values[0])
                             && submitted_value_is_unique(&frame.url, &control.name, &values[0])
                     }) => {}
             _ => return None,
@@ -407,36 +251,7 @@ fn schema_matches_form(schema: &Value, hint: &FormControlHint, samples: &[Value]
 }
 
 fn observed_query_hint(name: &str, samples: &[Value], auth: &AuthContext) -> Option<String> {
-    let name = snake(name);
-    if name.split('_').any(|word| {
-        matches!(
-            word,
-            "auth"
-                | "authorization"
-                | "key"
-                | "keys"
-                | "apikey"
-                | "sid"
-                | "jwt"
-                | "nonce"
-                | "otp"
-                | "pwd"
-        )
-    }) || [
-        "token",
-        "secret",
-        "password",
-        "passwd",
-        "cookie",
-        "session",
-        "csrf",
-        "xsrf",
-        "signature",
-        "credential",
-    ]
-    .iter()
-    .any(|word| name.contains(word))
-    {
+    if reify_core::security::hidden_name_is_private(name) {
         return None;
     }
     let credentials: Vec<_> = auth
@@ -461,44 +276,10 @@ fn observed_query_hint(name: &str, samples: &[Value], auth: &AuthContext) -> Opt
         })
         .filter_map(Value::as_str)
         .filter(|value| {
-            // Reject full credential-like samples before formatting; truncation
-            // could otherwise publish the beginning of a secret.
-            if credentials
+            !credentials
                 .iter()
                 .any(|credential| value.contains(credential))
-                || value.is_empty()
-                || value.len() > 64
-                || uuid::Uuid::parse_str(value).is_ok()
-            {
-                return false;
-            }
-            let lowercase = value.to_ascii_lowercase();
-            ![
-                "bearer",
-                "basic",
-                "sk-",
-                "sk_",
-                "ghp_",
-                "github_pat_",
-                "glpat-",
-                "xox",
-                "akia",
-                "eyj",
-            ]
-            .iter()
-            .any(|prefix| lowercase.starts_with(prefix))
-                && !lowercase
-                    .split(|c: char| !c.is_ascii_alphanumeric())
-                    .any(|part| {
-                        matches!(
-                            part,
-                            "secret" | "token" | "password" | "passwd" | "credential"
-                        ) || part.len() >= 24
-                            || part.len() >= 16 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    })
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.:,-".contains(&byte))
+                && reify_core::security::safe_example_string(value)
         })
         .collect();
     if examples.is_empty() {
@@ -509,6 +290,76 @@ fn observed_query_hint(name: &str, samples: &[Value], auth: &AuthContext) -> Opt
         "Observed examples: {}. Other values may be valid.",
         serde_json::to_string(&examples).ok()?
     ))
+}
+
+fn add_safe_schema_examples(
+    schema: &mut Value,
+    samples: &[&Value],
+    auth: &AuthContext,
+    remaining_properties: &mut usize,
+) {
+    if *remaining_properties == 0 {
+        return;
+    }
+    if schema["type"] == "string"
+        || schema["type"]
+            .as_array()
+            .is_some_and(|types| types.iter().any(|kind| kind == "string"))
+    {
+        let credentials = auth
+            .cookies
+            .values()
+            .chain(auth.csrf_tokens.values())
+            .chain(auth.custom_headers.values())
+            .map(String::as_str)
+            .chain(
+                auth.authorization_header
+                    .iter()
+                    .flat_map(|header| header.split_whitespace()),
+            );
+        let examples: BTreeSet<_> = samples
+            .iter()
+            .filter_map(|sample| sample.as_str())
+            .filter(|value| {
+                reify_core::security::safe_example_string(value)
+                    && !credentials
+                        .clone()
+                        .any(|credential| value.contains(credential))
+            })
+            .map(str::to_owned)
+            .collect();
+        if !examples.is_empty() {
+            schema["examples"] = json!(examples.into_iter().take(3).collect::<Vec<_>>());
+            *remaining_properties -= 1;
+        }
+        return;
+    }
+    if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        for (name, property_schema) in properties {
+            let property_samples: Vec<_> = samples
+                .iter()
+                .filter_map(|sample| sample.get(name))
+                .collect();
+            add_safe_schema_examples(
+                property_schema,
+                &property_samples,
+                auth,
+                remaining_properties,
+            );
+        }
+    }
+    if let Some(items) = schema.get_mut("items") {
+        let item_samples: Vec<_> = samples
+            .iter()
+            .flat_map(|sample| sample.as_array().into_iter().flatten())
+            .collect();
+        add_safe_schema_examples(items, &item_samples, auth, remaining_properties);
+    }
+    if let Some(branches) = schema.get_mut("anyOf").and_then(Value::as_array_mut) {
+        for branch in branches {
+            add_safe_schema_examples(branch, samples, auth, remaining_properties);
+        }
+    }
 }
 
 /// Compile one cluster. Path/query inputs are flat; the optional `body` input is
@@ -603,7 +454,15 @@ pub(crate) fn compile_with_graphql_schema(
         used.insert("connection".into());
     }
     for (key, values) in &cluster.path_parameters {
-        properties.insert(key.clone(), schema::induce(values)?);
+        let mut path_schema = schema::induce(values)?;
+        let mut example_budget = 1;
+        add_safe_schema_examples(
+            &mut path_schema,
+            &values.iter().collect::<Vec<_>>(),
+            auth,
+            &mut example_budget,
+        );
+        properties.insert(key.clone(), path_schema);
         required.insert(key.clone());
     }
     let form_hints = form_control_hints(cluster).unwrap_or_default();
@@ -760,7 +619,12 @@ pub(crate) fn compile_with_graphql_schema(
                 protobuf_schema()
             }
         } else {
-            schema::induce_refs(&bodies)?
+            let mut schema = schema::induce_refs(&bodies)?;
+            if encoding == reify_core::domain::BodyEncoding::Json {
+                let mut example_budget = 32;
+                add_safe_schema_examples(&mut schema, &bodies, auth, &mut example_budget);
+            }
+            schema
         };
         properties.insert("body".into(), body_schema);
         if bodies.len() == cluster.frames.len() {
@@ -1268,7 +1132,7 @@ impl PreparedTool {
             };
             rendered_pairs.push((upstream.clone(), value));
         }
-        if !rendered_pairs.is_empty() && self.execution_mode == ToolKind::DocumentReader {
+        if !rendered_pairs.is_empty() {
             let replaced: BTreeSet<_> = rendered_pairs
                 .iter()
                 .map(|(upstream, _)| upstream.as_str())
@@ -1286,11 +1150,6 @@ impl PreparedTool {
             for (name, value) in retained {
                 query.append_pair(&name, &value);
             }
-        } else if !rendered_pairs.is_empty() {
-            let mut query = url.query_pairs_mut();
-            for (upstream, value) in rendered_pairs {
-                query.append_pair(&upstream, &value);
-            }
         }
         let body = match &self.body {
             BodyTemplate::None => None,
@@ -1307,8 +1166,12 @@ impl PreparedTool {
     }
 }
 
+pub(crate) fn pointer_escape(property: &str) -> String {
+    property.replace('~', "~0").replace('/', "~1")
+}
+
 fn pointer_property(property: &str) -> String {
-    format!("/{}", property.replace('~', "~0").replace('/', "~1"))
+    format!("/{}", pointer_escape(property))
 }
 
 fn bounded_schema_scalar(value: &Value) -> String {
