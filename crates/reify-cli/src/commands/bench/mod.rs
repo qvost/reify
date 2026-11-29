@@ -326,14 +326,15 @@ async fn reify_trial(
             ));
         }
         let cold_counts = fixture.counts();
-        if cold_counts.pages != 1
+        // SSR admission precedes the browser observation of this search form.
+        if cold_counts.pages != 2
             || cold_counts.api_successes < 2
             || cold_counts.api_errors != 0
             || cold_counts.api_requests != cold_counts.api_successes
         {
-            return Err(failure(
-                "benchmark cold discovery did not complete the expected fixture work",
-            ));
+            return Err(failure(format!(
+                "benchmark cold discovery did not complete the expected fixture work: {cold_counts:?}",
+            )));
         }
         let listing = rpc.request(2, "tools/list", json!({}), Some(mount)).await?;
         let tools = listing["tools"]

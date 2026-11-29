@@ -326,7 +326,7 @@ window.runTask=runTask;window.appReady=runTask();
 // The contact href is a Cloudflare XOR-obfuscated address; plaintext is absent from the HTML.
 const DOCS_HTML: &str = r##"<!doctype html><html><head><title>Open Research Hub</title></head><body><nav><a href="/about">About</a><a href="#methods">Methods</a></nav><main><h1>Open Research Hub</h1><p>Independent research notes, verified references, and methods for evaluating public evidence.</p><h2 id="methods">Methods</h2><p>Each report records its source, publication date, sampling limits, and the steps used to reproduce its result. Reviewers distinguish measured observations from interpretation and preserve enough context for another researcher to repeat the work.</p><p>Long-form research is organized into searchable sections with clear definitions, source links, and a concise account of uncertainty. The repository retains prior revisions so readers can trace changes across time.</p><h2 id="standards">Evidence Standards</h2><p>Claims are checked against primary sources where possible. A second reviewer records disagreements, corrects factual errors, and links every change to the supporting material. Data is summarized with its collection window and known limitations.</p><p>Public methods are designed to make each analysis reproducible without requiring private accounts or external services. Archived source material is reviewed for integrity before it is cited.</p><h2 id="contact">Contact</h2><p>Questions about evidence and research practice are welcome. <a href="/cdn-cgi/l/email-protection#2d5f485e484c5f4e456d425d48435f485e484c5f4e4545584f03425f4a" rel="nofollow">Contact the research team</a></p><p>Updates include methods notes, replication reports, and new source collections. Readers can follow navigation links to the <a href="/about">project overview</a>.</p></main><footer><p>Cookie policy and site footer</p></footer><script>
 function cfEmail(hex){const key=parseInt(hex.slice(0,2),16);let out='';for(let i=2;i<hex.length;i+=2)out+=String.fromCharCode(parseInt(hex.slice(i,i+2),16)^key);return out}
-function runTask(){const main=document.querySelector('main');const documentText=Array.from(main.children).map(el=>{const tag=el.tagName.toLowerCase();const text=el.textContent.trim().replace(/\s+/g,' ');if(/^h[1-6]$/.test(tag))return '#'.repeat(Number(tag[1]))+' '+text;if(tag==='p')return text;return ''}).filter(Boolean).join('\n\n');const seen=new Set();const links=Array.from(document.querySelectorAll('a[href]')).map(a=>{let href=new URL(a.href);if(href.pathname==='/cdn-cgi/l/email-protection')href=new URL('mailto:'+cfEmail(href.hash.slice(1)));return {title:a.textContent.trim(),href:href.href}}).filter(link=>{if(seen.has(link.href))return false;seen.add(link.href);return true});const emails=links.filter(link=>link.href.startsWith('mailto:')).map(link=>link.href.slice(7));const value={document:documentText,links,contacts:{emails,phones:[],social_profiles:[]}};document.querySelector('#result')?.remove();return value}
+function runTask(){const main=document.querySelector('main').cloneNode(true);main.querySelectorAll('a[href]').forEach(a=>a.replaceWith('['+a.textContent.trim()+']('+new URL(a.getAttribute('href'),location.href).href+')'));const documentText=Array.from(main.children).map(el=>{const tag=el.tagName.toLowerCase();const text=el.textContent.trim().replace(/\s+/g,' ');if(/^h[1-6]$/.test(tag))return '#'.repeat(Number(tag[1]))+' '+text;if(tag==='p')return text;return ''}).filter(Boolean).join('\n\n');const seen=new Set();const links=Array.from(document.querySelectorAll('a[href]')).map(a=>{let href=new URL(a.href);if(href.pathname==='/cdn-cgi/l/email-protection')href=new URL('mailto:'+cfEmail(href.hash.slice(1)));return {title:a.textContent.trim(),href:href.href}}).filter(link=>{if(seen.has(link.href))return false;seen.add(link.href);return true});const emails=links.filter(link=>link.href.startsWith('mailto:')).map(link=>link.href.slice(7));const value={document:documentText,links,contacts:{emails,phones:[],social_profiles:[]}};document.querySelector('#result')?.remove();return value}
 window.runTask=runTask;window.appReady=Promise.resolve(true);
 </script></body></html>"##;
 
@@ -424,6 +424,11 @@ fn tokens(text: &str, tokenizer: &CoreBPE) -> usize {
 }
 fn canonicalize_origin(value: &mut Value, base: &Url) {
     let origin = base.origin().ascii_serialization();
+    if let Some(document) = value.get_mut("document")
+        && let Some(text) = document.as_str()
+    {
+        *document = Value::String(text.replace(&format!("]({origin}/"), "](http://fixture.local/"));
+    }
     if let Some(links) = value.get_mut("links").and_then(Value::as_array_mut) {
         for link in links {
             if let Some(href) = link.get_mut("href")
@@ -1277,18 +1282,25 @@ mod tests {
         let base_a = Url::parse("http://127.0.0.1:41001/").unwrap();
         let base_b = Url::parse("http://127.0.0.1:42002/").unwrap();
         let wrapped = json!({
-            "document": "<untrusted-upstream-content>\n# Open Research Hub\n\nMethods\n</untrusted-upstream-content>",
+            "document": "<untrusted-upstream-content>\n# Open Research Hub\n\n[Methods](http://127.0.0.1:41001/about)\n</untrusted-upstream-content>",
             "links": [{"href": "http://127.0.0.1:41001/about", "title": "About"}],
             "contacts": {"emails": ["research@openresearchhub.org"], "phones": [], "social_profiles": []}
         });
         let raw = json!({
-            "document": "# Open Research Hub\n\nMethods",
+            "document": "# Open Research Hub\n\n[Methods](http://127.0.0.1:42002/about)",
             "links": [{"href": "http://127.0.0.1:42002/about", "title": "About"}],
             "contacts": {"emails": ["research@openresearchhub.org"], "phones": [], "social_profiles": []}
         });
         assert_eq!(
             hash_value_for_fixture(&wrapped, &base_a).unwrap(),
             hash_value_for_fixture(&raw, &base_b).unwrap()
+        );
+        let mut changed = raw.clone();
+        changed["document"] =
+            json!("# Open Research Hub\n\n[Methods](http://127.0.0.1:42002/different)");
+        assert_ne!(
+            hash_value_for_fixture(&wrapped, &base_a).unwrap(),
+            hash_value_for_fixture(&changed, &base_b).unwrap()
         );
     }
 }

@@ -201,6 +201,10 @@ fn real_chromium_benchmark_checks_both_sides_and_same_run_reports() {
         assert_eq!(report["summary"][lane]["errors"], 0);
         for trial in report["trials"].as_array().unwrap() {
             let measurement = &trial[lane];
+            assert_eq!(
+                measurement["work"]["final_counts"]["pages"],
+                if lane == "reify" { 2 } else { 1 }
+            );
             let context = &measurement["discovery_context"];
             let text = context["text"].as_str().unwrap();
             assert_eq!(context["bytes"].as_u64().unwrap() as usize, text.len());
@@ -248,4 +252,39 @@ fn real_chromium_benchmark_checks_both_sides_and_same_run_reports() {
         assert!(markdown.contains(part), "missing {part}");
     }
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+#[ignore = "requires actual installed Chromium; performs all four application tasks"]
+fn real_chromium_multi_app_checks_document_links_and_full_output_parity() {
+    let output = binary()
+        .args([
+            "bench",
+            "--suite",
+            "multi-app",
+            "--iterations",
+            "1",
+            "--warm-calls",
+            "1",
+            "--pace-ms",
+            "0",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "complete");
+    let fixtures = report["fixtures"].as_array().unwrap();
+    assert_eq!(fixtures.len(), 4);
+    for fixture in fixtures {
+        assert_eq!(fixture["task_completion"]["reify"], true);
+        assert_eq!(fixture["task_completion"]["scripted_chromium"], true);
+        assert_eq!(fixture["output_hash_equality"], true);
+    }
 }
