@@ -62,7 +62,7 @@ fn test_cli_argument_parsing() {
     assert_eq!(parsed.goal, vec!["search", "flights"]);
     let parsed = Cli::parse_checked_from(["reify", "serve"]).unwrap();
     assert!(
-        matches!(parsed.command,Some(Command::Serve{host,port:8080,warm_browser:true}) if host=="127.0.0.1")
+        matches!(parsed.command,Some(Command::Serve{host,port:8080,warm_browser:true,..}) if host=="127.0.0.1")
     );
     let parsed = Cli::parse_checked_from(["reify", "serve", "--warm-browser"]).unwrap();
     assert!(matches!(
@@ -149,6 +149,41 @@ fn test_cli_argument_parsing() {
     .unwrap();
     assert!(parsed.fresh);
     assert_eq!(parsed.goal, ["search stories"]);
+    let parsed =
+        Cli::parse_checked_from(["reify", "https://example.com", "--timeout", "60", "read"])
+            .unwrap();
+    assert_eq!(parsed.timeout, 60);
+    assert_eq!(parsed.goal, ["read"]);
+    let parsed = Cli::parse_checked_from([
+        "reify",
+        "https://example.com",
+        "read",
+        "--chromium",
+        "/usr/bin/chromium",
+        "--no-profile",
+    ])
+    .unwrap();
+    assert_eq!(
+        parsed.chromium,
+        Some(std::path::PathBuf::from("/usr/bin/chromium"))
+    );
+    assert!(parsed.fresh);
+    assert_eq!(parsed.goal, ["read"]);
+    let parsed = Cli::parse_checked_from([
+        "reify",
+        "https://example.com",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "9090",
+        "--warm-browser=false",
+        "read",
+    ])
+    .unwrap();
+    assert_eq!(parsed.host, "0.0.0.0");
+    assert_eq!(parsed.port, 9090);
+    assert!(!parsed.warm_browser);
+    assert_eq!(parsed.goal, ["read"]);
     assert!(matches!(
         Cli::parse_checked_from(["reify", "profiles"])
             .unwrap()
@@ -264,6 +299,75 @@ fn goals_can_contain_subcommand_words_and_scoped_configs_have_headers() {
     assert_eq!(parsed.goal, vec!["serve", "content"]);
     let config = ui::configuration_for_mount("http://127.0.0.1:8080/mcp", Some("mount-token"));
     assert_eq!(config.matches("Reify-Mount").count(), 3);
+}
+
+#[test]
+fn explicit_goal_separator_and_new_call_and_serve_options_parse() {
+    let cli = Cli::parse_checked_from([
+        "reify",
+        "https://example.com",
+        "--timeout=60",
+        "--",
+        "--fresh",
+        "read",
+    ])
+    .unwrap();
+    assert_eq!(cli.timeout, 60);
+    assert!(!cli.fresh);
+    assert_eq!(cli.goal, ["--fresh", "read"]);
+    let cli = Cli::parse_checked_from([
+        "reify",
+        "serve",
+        "--allowed-origins",
+        "https://app.example,https://other.example",
+    ])
+    .unwrap();
+    assert!(
+        matches!(cli.command, Some(Command::Serve { allowed_origins, .. }) if allowed_origins.len() == 2)
+    );
+    let cli = Cli::parse_checked_from([
+        "reify",
+        "call",
+        "https://example.com",
+        "--gateway",
+        "http://127.0.0.1:8080/mcp",
+        "--mount",
+        "opaque-token",
+        "--list",
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(Command::Call {
+            list: true,
+            tool_name: None,
+            mount: Some(_),
+            ..
+        })
+    ));
+    let cli = Cli::parse_checked_from([
+        "reify",
+        "call",
+        "https://example.com",
+        "read",
+        "--select",
+        "items.id,total",
+    ])
+    .unwrap();
+    assert!(
+        matches!(cli.command, Some(Command::Call { select, .. }) if select == ["items.id", "total"])
+    );
+    assert!(
+        Cli::parse_checked_from([
+            "reify",
+            "call",
+            "https://example.com",
+            "read",
+            "--mount",
+            "token"
+        ])
+        .is_err()
+    );
 }
 
 #[cfg(unix)]

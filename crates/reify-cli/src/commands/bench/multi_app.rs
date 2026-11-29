@@ -1109,11 +1109,6 @@ pub(super) async fn run(
 ) -> Result<String, CliError> {
     let config = Configuration::new(args, timeout)?;
     ensure_output_absent(args.output_dir.as_deref())?;
-    if std::env::var_os("REIFY_BRIDGE_TOKEN").is_some() {
-        return Err(failure(
-            "reify bench requires REIFY_BRIDGE_TOKEN to be unset for an isolated fixture",
-        ));
-    }
     let binary: PathBuf = match binary {
         Some(binary) => process::discover_in(Some(binary), None, None)?,
         None => process::discover()?,

@@ -153,7 +153,7 @@ fn missing_explicit_chromium_reports_json_and_exit_one_without_writes() {
     assert_eq!(output.status.code(), Some(1));
     let report = report(&output);
     assert_eq!(report["status"], "fail");
-    assert_eq!(report["checks"].as_array().unwrap().len(), 5);
+    assert_eq!(report["checks"].as_array().unwrap().len(), 8);
     assert_eq!(check(&report, "chromium")["status"], "fail");
     assert_eq!(
         check(&report, "chromium")["path"],
@@ -176,6 +176,64 @@ fn missing_discovered_chromium_has_actionable_text_and_exit_one() {
     assert!(stdout.contains("fail chromium"));
     assert!(stdout.contains("REIFY_CHROMIUM_PATH"));
     assert!(stdout.contains("Doctor: fail"));
+}
+
+#[cfg(unix)]
+#[test]
+fn tenant_and_trust_configuration_are_validated_without_disclosing_values() {
+    let fixture = Fixture::new();
+    fixture.healthy();
+    let trust = fixture.root.join("trust.json");
+    fs::write(&trust, r#"{"SECRET":"invalid"}"#).unwrap();
+    let output = fixture
+        .json()
+        .arg("--profile-trust")
+        .arg(&trust)
+        .env(
+            "REIFY_TENANT_TOKENS",
+            r#"[{"tenant":"team","token":"SECRET"}]"#,
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let value = report(&output);
+    assert_eq!(check(&value, "REIFY_TENANT_TOKENS")["status"], "fail");
+    assert_eq!(check(&value, "profile_trust")["status"], "fail");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("SECRET"));
+    let output = fixture
+        .json()
+        .env(
+            "REIFY_TENANT_TOKENS",
+            r#"[{"tenant":"team","token":"valid-test-tenant-token-12345"}]"#,
+        )
+        .output()
+        .unwrap();
+    assert_eq!(
+        check(&report(&output), "REIFY_TENANT_TOKENS")["status"],
+        "pass"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn occupied_gateway_port_is_reported_without_starting_a_gateway() {
+    let fixture = Fixture::new();
+    fixture.healthy();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_reify"))
+        .env_clear()
+        .env("HOME", fixture.root.join("home"))
+        .env("PATH", fixture.root.join("bin"))
+        .args([
+            "--port",
+            &listener.local_addr().unwrap().port().to_string(),
+            "doctor",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(check(&report(&output), "gateway_port")["status"], "warn");
 }
 
 #[cfg(unix)]

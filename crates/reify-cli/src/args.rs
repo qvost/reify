@@ -25,6 +25,8 @@ pub enum InstallAgent {
     Windsurf,
     /// OpenCode v2.
     Opencode,
+    /// Claude Desktop application.
+    ClaudeDesktop,
     /// Discover installed agents automatically.
     All,
 }
@@ -122,6 +124,12 @@ pub struct InstallArgs {
     /// Remove only the reify server entry.
     #[arg(long)]
     pub uninstall: bool,
+    /// Mount to attach to every gateway request.
+    #[arg(long, hide_env_values = true)]
+    pub mount_token: Option<String>,
+    /// Gateway bearer identity. Prefer REIFY_GATEWAY_TOKEN to shell history.
+    #[arg(long, env = "REIFY_GATEWAY_TOKEN", hide_env_values = true)]
+    pub bearer_token: Option<String>,
 }
 
 fn parse_bind_host(value: &str) -> Result<String, String> {
@@ -153,6 +161,16 @@ fn parse_bind_host(value: &str) -> Result<String, String> {
     arg_required_else_help = true
 )]
 pub struct Cli {
+    /// Bind hostname or IP address in default URL mode.
+    #[arg(long, default_value = "127.0.0.1", value_parser = parse_bind_host)]
+    pub host: String,
+    /// Bind port in default URL mode (0 selects an ephemeral port).
+    #[arg(long, default_value_t = 8080)]
+    pub port: u16,
+    /// Reuse a bounded Chromium process in default URL mode.
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set,
+        num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pub warm_browser: bool,
     /// Website to compile and mount on 127.0.0.1:8080.
     #[arg(value_name="URL",value_parser=parse_url)]
     pub url: Option<Url>,
@@ -226,6 +244,9 @@ pub enum Command {
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set,
             num_args = 0..=1, require_equals = true, default_missing_value = "true")]
         warm_browser: bool,
+        /// Canonical browser origins permitted by the gateway, comma separated.
+        #[arg(long, value_delimiter = ',')]
+        allowed_origins: Vec<String>,
     },
     /// Print captured API traffic and synthesized tool schemas as JSON.
     Probe {
@@ -260,7 +281,8 @@ pub enum Command {
         #[arg(value_parser=parse_url)]
         url: Url,
         /// Exact compiled tool name.
-        tool_name: String,
+        #[arg(required_unless_present = "list")]
+        tool_name: Option<String>,
         /// JSON object containing named arguments.
         #[arg(default_value="{}",value_parser=parse_arguments)]
         json_arguments: Value,
@@ -270,6 +292,15 @@ pub enum Command {
         /// Use an existing gateway cache instead of a fresh local process cache.
         #[arg(long,env="REIFY_GATEWAY",value_parser=parse_url)]
         gateway: Option<Url>,
+        /// Reuse an existing gateway mount without recompiling the target.
+        #[arg(long, requires = "gateway", conflicts_with = "fresh")]
+        mount: Option<String>,
+        /// List the tools available in the mount.
+        #[arg(long)]
+        list: bool,
+        /// Response fields to retain, comma separated (for example items.id,total).
+        #[arg(long, value_delimiter = ',', conflicts_with = "list")]
+        select: Vec<String>,
     },
     /// Run the explicit-header local development proxy on loopback.
     Bridge {
@@ -312,30 +343,9 @@ impl Cli {
         T: Into<std::ffi::OsString> + Clone,
     {
         let mut args: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
-        // Normalize boolean profile options before protecting the variadic goal.
-        let mut fresh = false;
-        let mut fresh_index = 1;
-        while fresh_index < args.len() {
-            if args[fresh_index] == "--" {
-                break;
-            }
-            if args[fresh_index] == "--fresh" || args[fresh_index] == "--no-profile" {
-                args.remove(fresh_index);
-                fresh = true;
-            } else {
-                fresh_index += 1;
-            }
-        }
-        if fresh {
-            args.insert(1, "--fresh".into());
-        }
-        let mut index = 1;
-        // Once a root URL starts, command-looking words belong to the goal.
-        // Global options precede the URL; subcommand options retain normal Clap parsing.
-        while index < args.len() {
-            let argument = args[index].to_string_lossy();
-            if matches!(
-                argument.as_ref(),
+        let takes_value = |name: &str| {
+            matches!(
+                name,
                 "--timeout"
                     | "--chromium"
                     | "--color"
@@ -343,22 +353,21 @@ impl Cli {
                     | "--profile-trust"
                     | "--otlp-endpoint"
                     | "--tenant-tokens"
-            ) {
+                    | "--host"
+                    | "--port"
+            )
+        };
+        let mut index = 1;
+        // Once a root URL starts, command-looking words belong to the goal.
+        // Global options precede the URL; subcommand options retain normal Clap parsing.
+        while index < args.len() {
+            let argument = args[index].to_string_lossy();
+            let name = argument.split('=').next().unwrap_or_default();
+            if takes_value(name) && !argument.contains('=') {
                 index += 2;
                 continue;
             }
-            if argument == "--fresh" || argument == "--no-profile" {
-                index += 1;
-                continue;
-            }
-            if argument.starts_with("--timeout=")
-                || argument.starts_with("--chromium=")
-                || argument.starts_with("--color=")
-                || argument.starts_with("--profile-dir=")
-                || argument.starts_with("--profile-trust=")
-                || argument.starts_with("--otlp-endpoint=")
-                || argument.starts_with("--tenant-tokens=")
-            {
+            if takes_value(name) || matches!(name, "--fresh" | "--no-profile" | "--warm-browser") {
                 index += 1;
                 continue;
             }
@@ -380,7 +389,31 @@ impl Cli {
             {
                 break;
             }
-            args.insert(index, "--".into());
+            // Extract known options anywhere after the URL. An explicit `--`
+            // ends extraction, so literal option names can still be goal text.
+            let mut tail = index + 1;
+            let mut options = Vec::new();
+            while tail < args.len() {
+                if args[tail] == "--" {
+                    args.remove(tail);
+                    break;
+                }
+                let argument = args[tail].to_string_lossy();
+                let name = argument.split('=').next().unwrap_or_default();
+                let value = takes_value(name);
+                if value || matches!(name, "--fresh" | "--no-profile" | "--warm-browser") {
+                    let separate_value = value && !argument.contains('=');
+                    options.push(args.remove(tail));
+                    if separate_value && tail < args.len() {
+                        options.push(args.remove(tail));
+                    }
+                } else {
+                    tail += 1;
+                }
+            }
+            let count = options.len();
+            args.splice(index..index, options);
+            args.insert(index + count, "--".into());
             break;
         }
         let mut parsed = Self::try_parse_from(args)?;

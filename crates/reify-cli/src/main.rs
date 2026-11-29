@@ -6,6 +6,30 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(error) => error.exit(),
     };
+    // Isolate benchmark configuration before starting any runtime threads.
+    // The child inherits every other setting, including tenant provisioning.
+    if matches!(&cli.command, Some(reify_cli::Command::Bench(_)))
+        && std::env::var_os("REIFY_BRIDGE_TOKEN").is_some()
+    {
+        let result = std::env::current_exe().and_then(|executable| {
+            std::process::Command::new(executable)
+                .args(std::env::args_os().skip(1))
+                .env_remove("REIFY_BRIDGE_TOKEN")
+                .status()
+        });
+        return match result {
+            Ok(status) => ExitCode::from(
+                status
+                    .code()
+                    .and_then(|code| u8::try_from(code).ok())
+                    .unwrap_or(1),
+            ),
+            Err(error) => {
+                eprintln!("reify: cannot isolate benchmark: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let color = reify_cli::ui::use_color(cli.color);
     colored::control::set_override(color);
     let runtime = match tokio::runtime::Builder::new_multi_thread()

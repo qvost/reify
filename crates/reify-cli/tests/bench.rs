@@ -104,19 +104,22 @@ fn unavailable_browser_never_emits_a_successful_report() {
     assert!(!path.exists());
 }
 #[test]
-fn bridge_configuration_is_rejected_without_exposing_the_token() {
+fn ambient_bridge_configuration_does_not_mask_browser_errors_or_expose_the_token() {
     let token = "private-benchmark-test-token";
     let error = failed(
         binary()
             .env("REIFY_BRIDGE_TOKEN", token)
-            .args(["bench", "--format", "json"])
+            .args([
+                "--chromium",
+                "/missing/reify-benchmark-chromium",
+                "bench",
+                "--format",
+                "json",
+            ])
             .output()
             .unwrap(),
     );
-    assert!(
-        error.contains("requires REIFY_BRIDGE_TOKEN to be unset"),
-        "{error}"
-    );
+    assert!(error.contains("not executable"), "{error}");
     assert!(!error.contains(token));
 }
 #[test]

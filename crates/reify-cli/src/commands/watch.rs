@@ -3,7 +3,7 @@ use crate::{Color, commands::shutdown_signal, ui};
 use chrono::{SecondsFormat, Utc};
 use reify_core::{
     ReifyError,
-    domain::{CapturedFrame, CompiledTool, Target},
+    domain::{CapturedFrame, CompiledTool, Target, ToolKind},
     profiles::registry::ProfileCatalog,
 };
 use reify_probe::ProbeEngine;
@@ -29,6 +29,7 @@ struct Health {
     not_found: Vec<String>,
     unhealthy: Vec<String>,
     unavailable: Vec<String>,
+    schema_mismatch: Vec<String>,
 }
 
 /// Monitor a target until Ctrl+C/SIGTERM, or perform one canary with once.
@@ -173,6 +174,10 @@ where
         ));
     }
     let target = Target::from_url(url, goal)?;
+    let probe = probe.with_pool(
+        std::num::NonZeroUsize::new(100).unwrap_or(std::num::NonZeroUsize::MIN),
+        Duration::from_secs(60),
+    );
     let synth = SynthEngine::new();
     let client = http_client()?;
     tokio::pin!(shutdown);
@@ -235,7 +240,11 @@ where
         let schema_changed = candidate.fingerprint != active.fingerprint;
         let drift = schema_changed || !health.not_found.is_empty();
 
-        if drift {
+        let verified = health.schema_mismatch.is_empty()
+            && health.not_found.is_empty()
+            && health.unhealthy.is_empty()
+            && health.unavailable.is_empty();
+        if drift && verified {
             ui::write_watch(&ui::watch_line(
                 "[DRIFT DETECTED]",
                 "Upstream signature changed! Re-synthesizing...",
@@ -276,6 +285,15 @@ where
                     color,
                 ))?;
             }
+        } else if !health.schema_mismatch.is_empty() {
+            ui::write_watch(&ui::watch_line(
+                "[DRIFT DETECTED]",
+                &format!(
+                    "Response schema changed: {}",
+                    health.schema_mismatch.join(", ")
+                ),
+                color,
+            ))?;
         } else if !health.unhealthy.is_empty() {
             ui::write_watch(&ui::watch_line(
                 "[UNHEALTHY]",
@@ -286,6 +304,15 @@ where
             ui::write_watch(&ui::watch_line(
                 "[UNAVAILABLE]",
                 &format!("Could not verify: {}", health.unavailable.join(", ")),
+                color,
+            ))?;
+        } else if !health.not_found.is_empty() {
+            ui::write_watch(&ui::watch_line(
+                "[DRIFT DETECTED]",
+                &format!(
+                    "Endpoints returned HTTP 404: {}",
+                    health.not_found.join(", ")
+                ),
                 color,
             ))?;
         } else {
@@ -360,6 +387,7 @@ fn generation(
                 "method": tool.execution.http_method,
                 "endpoint": tool.execution.upstream_url_template,
                 "input_schema": tool.definition.input_schema,
+                "output_schema": tool.definition.output_schema,
             })
         })
         .collect::<Vec<_>>();
@@ -419,6 +447,7 @@ async fn inspect_health(
     client: &reqwest::Client,
 ) -> Health {
     let mut checks = JoinSet::new();
+    let mut schema_checks = JoinSet::new();
     let page = target.url.clone();
     let page_client = client.clone();
     checks.spawn(async move {
@@ -438,6 +467,7 @@ async fn inspect_health(
                 || endpoint.contains('}')
                 || has_required_inputs
                 || !tool.execution.http_method.eq_ignore_ascii_case("GET")
+                || tool.execution_mode != ToolKind::WireRpc
             {
                 continue;
             }
@@ -446,7 +476,21 @@ async fn inspect_health(
             };
             let label = tool.definition.name.clone();
             let endpoint_client = client.clone();
-            checks.spawn(async move { (label, request_status(&endpoint_client, &endpoint).await) });
+            if tool.definition.output_schema.is_none() {
+                checks.spawn(
+                    async move { (label, request_status(&endpoint_client, &endpoint).await) },
+                );
+                continue;
+            }
+            let tool = tool.clone();
+            schema_checks.spawn(async move {
+                let prepared = reify_synth::compiler::PreparedTool::new(&tool).ok();
+                let expected = prepared.map(|prepared| {
+                    Box::new(move |value: &Value| prepared.validate_output(Some(value)).is_ok())
+                        as Box<dyn Fn(&Value) -> bool + Send>
+                });
+                inspect_response(&endpoint_client, &endpoint, label, expected).await
+            });
         }
     } else {
         for frame in &generation.frames {
@@ -456,12 +500,40 @@ async fn inspect_health(
                 frame.status_code,
                 frame.method.clone(),
             );
+            if frame.method.eq_ignore_ascii_case("GET")
+                && frame.url != target.url
+                && frame.response_headers.iter().any(|(name, value)| {
+                    name.eq_ignore_ascii_case("content-type") && value.contains("json")
+                })
+                && let Some(sample) = &frame.response_body
+            {
+                let endpoint = frame.url.clone();
+                let client = client.clone();
+                let label = format!("GET {}", endpoint.path());
+                let validator = reify_synth::schema::induce(std::slice::from_ref(sample))
+                    .ok()
+                    .and_then(|schema| jsonschema::validator_for(&schema).ok());
+                schema_checks.spawn(async move {
+                    let expected = validator.map(|validator| {
+                        Box::new(move |value: &Value| validator.is_valid(value))
+                            as Box<dyn Fn(&Value) -> bool + Send>
+                    });
+                    inspect_response(&client, &endpoint, label, expected).await
+                });
+            }
         }
     }
-    for route in &generation.endpoint_routes {
+    for route in generation
+        .endpoint_routes
+        .iter()
+        .filter(|route| !route.contains(['{', '}']))
+    {
         let Ok(endpoint) = target.url.join(route) else {
             continue;
         };
+        if endpoint.origin() != target.url.origin() {
+            continue;
+        }
         let route_client = client.clone();
         let label = format!("GET {route}");
         checks.spawn(async move { (label, request_status(&route_client, &endpoint).await) });
@@ -475,22 +547,71 @@ async fn inspect_health(
         };
         classify_status(&mut health, label, status);
     }
+    while let Some(result) = schema_checks.join_next().await {
+        match result {
+            Ok((label, status, valid)) => {
+                if valid == Some(false) {
+                    health.schema_mismatch.push(label.clone());
+                }
+                if status.is_some_and(|status| (200..300).contains(&status)) && valid.is_none() {
+                    health.unavailable.push(format!("{label} response schema"));
+                }
+                classify_status(&mut health, label, status);
+            }
+            Err(_) => health
+                .unavailable
+                .push("response schema check task failed".into()),
+        }
+    }
     health
+}
+
+type ResponseValidator = Box<dyn Fn(&Value) -> bool + Send>;
+
+async fn inspect_response(
+    client: &reqwest::Client,
+    endpoint: &Url,
+    label: String,
+    validate: Option<ResponseValidator>,
+) -> (String, Option<u16>, Option<bool>) {
+    let Ok(mut response) = client.get(endpoint.clone()).send().await else {
+        return (label, None, None);
+    };
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return (label, Some(status), None);
+    }
+    let mut bytes = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) if chunk.len() <= (1024 * 1024_usize).saturating_sub(bytes.len()) => {
+                bytes.extend_from_slice(&chunk)
+            }
+            Ok(None) => break,
+            _ => return (label, Some(status), None),
+        }
+    }
+    let valid = validate.map(|validate| {
+        serde_json::from_slice::<Value>(&bytes).is_ok_and(|value| validate(&value))
+    });
+    (label, Some(status), valid)
 }
 
 fn endpoint_routes(frames: &[CapturedFrame], target_url: &Url) -> Vec<String> {
     fn visit(value: &serde_json::Value, target_url: &Url, routes: &mut BTreeSet<String>) {
         match value {
             serde_json::Value::String(value) => {
-                let path = if value.starts_with("/api/") {
-                    Some(value.split(['?', '#']).next().unwrap_or(value).to_owned())
+                let path = if value.starts_with('/') && !value.starts_with("//") {
+                    target_url.join(value).ok().and_then(|url| {
+                        (url.origin() == target_url.origin())
+                            .then(|| value.split(['?', '#']).next().unwrap_or(value).to_owned())
+                    })
                 } else {
                     Url::parse(value).ok().and_then(|url| {
-                        (url.origin() == target_url.origin() && url.path().starts_with("/api/"))
-                            .then(|| url.path().to_owned())
+                        (url.origin() == target_url.origin()).then(|| url.path().to_owned())
                     })
                 };
-                if let Some(path) = path.filter(|path| !path.contains(['{', '}'])) {
+                if let Some(path) = path.filter(|path| !path.is_empty() && routes.len() < 128) {
                     routes.insert(path);
                 }
             }
@@ -501,11 +622,8 @@ fn endpoint_routes(frames: &[CapturedFrame], target_url: &Url) -> Vec<String> {
             }
             serde_json::Value::Object(values) => {
                 for (key, value) in values {
-                    if key.starts_with("/api/") {
-                        let path = key.split(['?', '#']).next().unwrap_or(key);
-                        if !path.contains(['{', '}']) {
-                            routes.insert(path.to_owned());
-                        }
+                    if key.starts_with('/') {
+                        visit(&Value::String(key.clone()), target_url, routes);
                     }
                     visit(value, target_url, routes);
                 }
@@ -516,7 +634,10 @@ fn endpoint_routes(frames: &[CapturedFrame], target_url: &Url) -> Vec<String> {
 
     let mut routes = BTreeSet::new();
     for frame in frames {
-        if frame.url.origin() == target_url.origin() && frame.url.path().starts_with("/api/") {
+        if frame.url.origin() == target_url.origin()
+            && frame.url.path() != "/"
+            && routes.len() < 128
+        {
             routes.insert(frame.url.path().to_owned());
         }
         if let Some(body) = &frame.response_body {
@@ -767,5 +888,64 @@ mod tests {
         assert_eq!(before.endpoint_routes, ["/api/v1"]);
         assert_eq!(after.endpoint_routes, ["/api/v2"]);
         assert_ne!(before.fingerprint, after.fingerprint);
+    }
+
+    #[test]
+    fn route_templates_include_non_api_paths_without_following_other_origins() {
+        let target = Url::parse("https://example.com/").unwrap();
+        let mut frame = captured_state(&target, "/graphql");
+        frame.response_body = Some(json!({"routes":{
+            "/v1/items/{item_id}":{}, "/graphql":{}, "/users/{id}":{},
+            "external":"https://other.example/private", "same_origin":"https://example.com/search"
+            , "escape":"/\\other.example/private", "/\\other.example/secret":{},
+            "network_path":"//other.example/private"
+        }}));
+        assert_eq!(
+            endpoint_routes(&[frame], &target),
+            ["/graphql", "/search", "/users/{id}", "/v1/items/{item_id}"]
+        );
+    }
+
+    #[tokio::test]
+    async fn canary_checks_live_response_schemas_and_http_failures() {
+        use axum::{Router, response::IntoResponse, routing::get};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let root = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let router = Router::new()
+            .route(
+                "/changed",
+                get(|| async { axum::Json(json!({"items":"wrong"})) }),
+            )
+            .route(
+                "/failed",
+                get(|| async { axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response() }),
+            );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        let schema = jsonschema::validator_for(
+            &json!({"type":"object","properties":{"items":{"type":"array"}},"required":["items"]}),
+        )
+        .unwrap();
+        let checked = inspect_response(
+            &http_client().unwrap(),
+            &root.join("changed").unwrap(),
+            "changed".into(),
+            Some(Box::new(move |value| schema.is_valid(value))),
+        )
+        .await;
+        assert_eq!(checked.1, Some(200));
+        assert_eq!(checked.2, Some(false));
+        let failed = inspect_response(
+            &http_client().unwrap(),
+            &root.join("failed").unwrap(),
+            "failed".into(),
+            None,
+        )
+        .await;
+        assert_eq!(failed.1, Some(503));
+        assert_eq!(failed.2, None);
+        server.abort();
+        let _ = server.await;
     }
 }
