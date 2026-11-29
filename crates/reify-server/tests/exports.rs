@@ -704,7 +704,10 @@ async fn resource_upstream_failures_are_sanitized_protocol_errors() {
     let (status, _, body) = call(&server, "resources/read", json!({"uri":uri}), Some(&token)).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body["error"]["code"], -32603);
-    assert_eq!(body["error"]["message"], "Export operation failed");
+    assert_eq!(
+        body["error"]["message"],
+        "Upstream HTTP error response: endpoint removed or not found; reify the target again."
+    );
     assert!(body.get("result").is_none());
     task.abort();
 }

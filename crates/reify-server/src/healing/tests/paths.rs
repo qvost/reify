@@ -38,6 +38,11 @@ async fn failed_endpoint(kind: ToolKind, status: StatusCode, accept: &str, resou
         });
     }
     if kind == ToolKind::WebSocketSubscription {
+        tool.execution.upstream_url_template = url.replacen("http", "ws", 1);
+        tool.definition.output_schema = Some(json!({
+            "type":"object","properties":{"messages":{"type":"array","items":{}}},
+            "required":["messages"]
+        }));
         tool.execution.websocket = Some(WebSocketSpec {
             origin: target.url.origin().ascii_serialization(),
             subprotocol: None,
@@ -84,9 +89,15 @@ async fn failed_endpoint(kind: ToolKind, status: StatusCode, accept: &str, resou
         .header("accept", accept)
         .header("mcp-method", method)
         .header("mcp-protocol-version", PROTOCOL_VERSION);
-    if !resource {
-        request = request.header("mcp-name", "items");
-    }
+    request = request.header(
+        "mcp-name",
+        reify_core::mcp::encode_header_value(if resource {
+            body["params"]["uri"].as_str().unwrap()
+        } else {
+            "items"
+        })
+        .unwrap(),
+    );
     let response = server
         .router()
         .oneshot(request.body(Body::from(body.to_string())).unwrap())

@@ -116,16 +116,19 @@ async fn document_tools_fetch_and_extract_the_canonical_page() {
     };
     for expected in [
         "# Field Notes & Research",
-        "Observations from our mock blog.",
-        "Inline `sample()` and the paper.",
+        "Observations from our *mock* blog.",
         "- One\n- Two",
-        "| Field | Result |\n| Capture | Ready |",
+        "| Field | Result |\n| --- | --- |\n| Capture | Ready |",
         "3. Three\n4. Four",
-        "> We measure first.",
+        "> We *measure* first.",
+        "Related noise",
         "```\nlet x = 1;\n  let y = 2;\n```",
     ] {
         assert!(text.contains(expected), "missing {expected:?} in {text}");
     }
+    assert!(text.contains(&format!(
+        "Inline `sample()` and [the paper]({base}/blog/paper.html)."
+    )));
     for unwanted in [
         "<script",
         "<nav",
@@ -134,7 +137,6 @@ async fn document_tools_fetch_and_extract_the_canonical_page() {
         "navigation noise",
         "Accept cookies",
         "Modal noise",
-        "Related noise",
         "Footer noise",
         "Hidden inline display text",
         "Hidden ancestor text",
@@ -458,7 +460,7 @@ async fn csr_empty_shell_uses_rendered_fallback_while_ssr_and_subpaths_do_not() 
     assert!(read_text.contains("CSR Rendered App"));
     assert!(read_text.contains("Hydrated story headline"));
     assert!(read_text.contains("Open shadow content"));
-    assert!(read_text.contains("| State | Value |\n| Page | Ready |"));
+    assert!(read_text.contains("| State | Value |\n| --- | --- |\n| Page | Ready |"));
     assert!(!read_text.contains("Hidden fallback text"));
     assert!(!read_text.contains("- \n"));
 

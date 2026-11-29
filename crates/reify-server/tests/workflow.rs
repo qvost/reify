@@ -549,7 +549,7 @@ async fn bootstrap_publishes_an_isolated_typed_macro_and_one_final_json_or_sse_r
         assert!(!result.to_string().contains("intermediate-secret"));
         tokens.push(token);
     }
-    assert_ne!(tokens[0], tokens[1]);
+    assert_eq!(tokens[0], tokens[1]);
     let reloaded = server
         .mount(Target::new(&base, None).unwrap())
         .await

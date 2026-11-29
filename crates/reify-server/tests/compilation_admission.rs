@@ -331,7 +331,7 @@ async fn gateway_failures_retry_only_safe_bodyless_requests() {
 }
 
 #[tokio::test]
-async fn preheader_disconnects_retry_safe_reads_and_never_replay_writes_or_bodies() {
+async fn preheader_resets_retry_safe_reads_and_never_replay_writes_or_bodies() {
     use reify_core::domain::{AuthContext, CompiledTool, ToolKind};
     use reify_server::proxy::UpstreamProxy;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -352,6 +352,10 @@ async fn preheader_disconnects_retry_safe_reads_and_never_replay_writes_or_bodie
                 let mut bytes = [0; 4096];
                 assert!(socket.read(&mut bytes).await.unwrap() > 0);
                 if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                    // A reset is a proven connection failure. An orderly EOF
+                    // without a response can have an unknown transport cause.
+                    #[allow(deprecated)]
+                    socket.set_linger(Some(Duration::ZERO)).unwrap();
                     drop(socket);
                     continue;
                 }
