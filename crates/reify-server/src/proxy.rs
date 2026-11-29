@@ -743,12 +743,12 @@ impl UpstreamProxy {
             && thin_search_shell(&bytes, url)?
         {
             tokio::time::timeout(
-                Duration::from_secs(4),
+                crate::server::SEARCH_RENDER_BUDGET,
                 context.builder.render_document(
                     context.tenant.clone(),
                     url.clone(),
                     Arc::from(String::from_utf8_lossy(&bytes).as_ref()),
-                    Duration::from_secs(4),
+                    crate::server::SEARCH_RENDER_BUDGET,
                 ),
             )
             .await

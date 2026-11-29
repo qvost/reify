@@ -532,6 +532,8 @@ const SEARCH_SHELL: &str = "<main><h1>Search</h1><div id='search-results'></div>
 #[derive(Clone, Copy)]
 enum RenderOutcome {
     Success,
+    Delayed,
+    Chromium,
     CrossOrigin,
     CrossQuery,
     Challenge,
@@ -574,10 +576,16 @@ impl reify_server::AppBuilder for SearchRenderer {
         >,
     > {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        assert!(budget <= std::time::Duration::from_secs(4));
+        assert!(budget <= std::time::Duration::from_secs(8));
         assert!(html.contains("search-results"));
         Box::pin(async move {
             match self.outcome {
+                RenderOutcome::Chromium => {
+                    return reify_server::server::render_search_document(url, html, budget).await;
+                }
+                RenderOutcome::Delayed => {
+                    tokio::time::sleep(std::time::Duration::from_millis(4500)).await;
+                }
                 RenderOutcome::CrossOrigin => {
                     url.set_host(Some("different.invalid")).unwrap();
                 }
@@ -760,7 +768,7 @@ async fn observed_search_renders_thin_html_and_rejects_unsafe_or_unrelated_fallb
     upstream.abort();
 }
 #[tokio::test]
-async fn observed_search_render_hook_is_canceled_after_four_seconds() {
+async fn observed_search_render_hook_is_canceled_after_eight_seconds() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let upstream = tokio::spawn(async move {
@@ -785,12 +793,12 @@ async fn observed_search_render_hook_is_canceled_after_four_seconds() {
     .await;
     let start = std::time::Instant::now();
     let result = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(9),
         search_call(&server, &token, "application/json"),
     )
     .await
     .unwrap();
-    assert!(start.elapsed() >= std::time::Duration::from_secs(4));
+    assert!(start.elapsed() >= std::time::Duration::from_secs(8));
     assert_eq!(result["isError"], false);
     assert_eq!(builder.calls.load(Ordering::SeqCst), 1);
     upstream.abort();
@@ -949,4 +957,95 @@ async fn chromium_search_renderer_hydrates_and_blocks_cross_origin_credentials_a
     assert_eq!(mutations.load(Ordering::SeqCst), 0);
     upstream.abort();
     other.abort();
+}
+
+#[tokio::test]
+async fn observed_search_render_hook_allows_results_after_four_seconds() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().route("/search.html", get(|| async { Html(SEARCH_SHELL) })),
+        )
+        .await
+        .unwrap();
+    });
+    let builder = Arc::new(SearchRenderer {
+        calls: AtomicUsize::new(0),
+        outcome: RenderOutcome::Delayed,
+    });
+    let (server, token) = search_mount(
+        &base,
+        builder,
+        reify_core::domain::ToolKind::DocumentReader,
+        true,
+        Default::default(),
+    )
+    .await;
+    let result = search_call(&server, &token, "application/json").await;
+    assert_eq!(result["isError"], false, "{result}");
+    assert!(
+        result
+            .to_string()
+            .contains("Rendered documentation results"),
+        "{result}"
+    );
+    upstream.abort();
+}
+
+#[tokio::test]
+#[ignore = "opt-in Chromium execution; set REIFY_RENDER_SEARCH=1"]
+async fn chromium_search_renderer_waits_for_delayed_index_and_sphinx_completion() {
+    for delayed_fetch in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let reads = Arc::new(AtomicUsize::new(0));
+        let observed = reads.clone();
+        let script = format!(
+            r#"window.addEventListener('load',()=>{{
+          const out=document.querySelector('#search-results');
+          out.innerHTML='<h2>Searching</h2><p class="search-summary"></p><ul class="search"></ul><p>'+('Preparing the search index. '.repeat(15))+'</p>';
+          setTimeout(()=>fetch('/searchindex.js').then(r=>r.text()).then(t=>{{
+            out.querySelector('ul').innerHTML=t;
+            setTimeout(()=>{{out.querySelector('h2').textContent='Search Results';out.querySelector('.search-summary').textContent='Search finished, found one page.';}},400);
+          }}),{});
+        }});"#,
+            if delayed_fetch { 350 } else { 0 }
+        );
+        let upstream = tokio::spawn(async move {
+            axum::serve(listener, Router::new()
+                .route("/search.html",get(||async {Html(SEARCH_SHELL)}))
+                .route("/searchtools.js",get(move || {let script=script.clone();async move {([("content-type","application/javascript")],script)}}))
+                .route("/searchindex.js",get(move |headers:http::HeaderMap| {
+                    let observed=observed.clone();
+                    async move {
+                        assert!(!headers.contains_key("cookie"));
+                        assert!(!headers.contains_key("authorization"));
+                        observed.fetch_add(1,Ordering::SeqCst);
+                        tokio::time::sleep(std::time::Duration::from_millis(4200)).await;
+                        Html(format!("<li><a href='/library/asyncio.html'>asyncio reference</a><p>{}</p></li>","Actual indexed search result. ".repeat(12)))
+                    }
+                }))).await.unwrap();
+        });
+        let builder = Arc::new(SearchRenderer {
+            calls: AtomicUsize::new(0),
+            outcome: RenderOutcome::Chromium,
+        });
+        let (server, token) = search_mount(
+            &base,
+            builder,
+            reify_core::domain::ToolKind::DocumentReader,
+            true,
+            Default::default(),
+        )
+        .await;
+        let result = search_call(&server, &token, "application/json").await;
+        assert_eq!(result["isError"], false, "{result}");
+        let text = result.to_string();
+        assert!(text.contains("asyncio reference"), "{result}");
+        assert!(text.contains("Search finished"), "{result}");
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        upstream.abort();
+    }
 }

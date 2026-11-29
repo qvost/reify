@@ -24,11 +24,13 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+pub(crate) const SEARCH_RENDER_BUDGET: Duration = Duration::from_secs(8);
+
 /// Injectable asynchronous compiler boundary; production and fixture builders use
 /// the same mount and healing paths. No external mocking runtime is required.
 pub trait AppBuilder: Send + Sync + 'static {
     /// Opt in to credential-free rendering of an observed, same-origin search GET.
-    /// The proxy supplies already-fetched HTML and enforces a four-second deadline.
+    /// The proxy supplies already-fetched HTML and enforces an eight-second deadline.
     /// Implementations must reject cross-origin traffic and all mutation methods.
     fn render_document(
         &self,
@@ -282,7 +284,7 @@ impl AppBuilder for BrowserAppBuilder {
 /// Render an already-fetched public search shell only when `REIFY_RENDER_SEARCH=1`.
 /// A fresh browser has no bridge credentials; intercepted traffic is GET-only,
 /// exact-origin, and stripped of cookies and authorization. The entire operation
-/// has a four-second cap and two shared admission slots, with no waiting queue.
+/// has an eight-second cap and two shared admission slots, with no waiting queue.
 pub async fn render_search_document(
     url: url::Url,
     html: Arc<str>,
@@ -309,10 +311,11 @@ pub async fn render_search_document(
     {
         return Ok(None);
     }
-    tokio::time::timeout(budget.min(Duration::from_secs(4)), async {
+    let budget = budget.min(SEARCH_RENDER_BUDGET);
+    tokio::time::timeout(budget, async {
         let binary = tokio::task::spawn_blocking(discover).await.map_err(|_| failure("renderer discovery failed"))??;
         let browser = ChromiumProcess::launch(&binary).await?;
-        let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(budget.min(Duration::from_secs(4))).build().map_err(|_| failure("renderer HTTP client unavailable"))?;
+        let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(budget).build().map_err(|_| failure("renderer HTTP client unavailable"))?;
         let mut cdp = CdpClient::connect(browser.endpoint().as_str()).await?;
         let mut events = cdp.take_events().ok_or_else(|| failure("renderer events unavailable"))?;
         let created = cdp.command("Target.createBrowserContext", json!({}), None).await?;
@@ -340,6 +343,7 @@ pub async fn render_search_document(
         let mut ticks = tokio::time::interval(Duration::from_millis(100));
         let original_length = reify_core::html::Document::parse(html.as_bytes(), &url)?.markdown(None).trim().len();
         let mut previous = String::new();
+        let mut stable_since = Instant::now();
         loop {
             tokio::select! {
                 result = &mut navigation, if !navigated => { result?; navigated = true; }
@@ -381,7 +385,7 @@ pub async fn render_search_document(
                     } else if event.method == "Page.loadEventFired" { loaded = true; }
                 }
                 _ = ticks.tick(), if loaded => {
-                    let snapshot = cdp.command("Runtime.evaluate", json!({"returnByValue":true,"expression":r#"(()=>{const root=document.querySelector('main,[role=main],article')||document.body;let remaining=524000,nodes=0;const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');const walk=(n,depth=0)=>{if(depth>48||++nodes>16384||remaining<=0)return '';if(n.nodeType===3){const t=esc(n.textContent.slice(0,remaining/4));remaining-=new TextEncoder().encode(t).length;return t;}if(n.nodeType!==1||['SCRIPT','STYLE','NOSCRIPT','IFRAME','INPUT','TEXTAREA'].includes(n.tagName)||n.hidden||getComputedStyle(n).display==='none'||getComputedStyle(n).visibility==='hidden')return '';const tag=n.tagName.toLowerCase();const href=n.tagName==='A'?` href="${esc((n.getAttribute('href')||'').slice(0,2048))}"`:'';const open=`<${tag}${href}>`,close=`</${tag}>`;remaining-=new TextEncoder().encode(open+close).length;if(remaining<0)return '';let text='';for(const child of n.childNodes)text+=walk(child,depth+1);return open+text+close;};return {url:location.href,html:walk(root)};})()"#}), Some(session)).await?;
+                    let snapshot = cdp.command("Runtime.evaluate", json!({"returnByValue":true,"expression":r#"(()=>{const root=document.querySelector('main,[role=main],article')||document.body;let remaining=524000,nodes=0;const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');const walk=(n,depth=0)=>{if(depth>48||++nodes>16384||remaining<=0)return '';if(n.nodeType===3){const t=esc(n.textContent.slice(0,remaining/4));remaining-=new TextEncoder().encode(t).length;return t;}if(n.nodeType!==1||['SCRIPT','STYLE','NOSCRIPT','IFRAME','INPUT','TEXTAREA'].includes(n.tagName)||n.hidden||getComputedStyle(n).display==='none'||getComputedStyle(n).visibility==='hidden')return '';const tag=n.tagName.toLowerCase();const href=n.tagName==='A'?` href="${esc((n.getAttribute('href')||'').slice(0,2048))}"`:'';const open=`<${tag}${href}>`,close=`</${tag}>`;remaining-=new TextEncoder().encode(open+close).length;if(remaining<0)return '';let text='';for(const child of n.childNodes)text+=walk(child,depth+1);return open+text+close;};const results=document.querySelector('#search-results');const summary=results?.querySelector('.search-summary');const pending=results?.getAttribute('aria-busy')==='true'||(summary!==null&&summary!==undefined&&!summary.textContent.trim());return {url:location.href,html:walk(root),ready:!pending};})()"#}), Some(session)).await?;
                     let value = &snapshot["result"]["value"];
                     let final_url = value["url"].as_str().and_then(|url| url::Url::parse(url).ok());
                     let rendered = value["html"].as_str().unwrap_or_default();
@@ -390,11 +394,13 @@ pub async fn render_search_document(
                     let text = markdown.trim();
                     let no_results = ["no results", "no matching documents", "did not match any documents"]
                         .iter().any(|marker| text.to_ascii_lowercase().contains(marker));
-                    let ready = text.len() >= 200 || no_results;
-                    if rendered == previous && ready && text.len() > original_length {
+                    let ready = value["ready"].as_bool() == Some(true) && (text.len() >= 200 || no_results);
+                    if rendered != previous {
+                        previous = rendered.to_owned();
+                        stable_since = Instant::now();
+                    } else if ready && text.len() > original_length && stable_since.elapsed() >= Duration::from_millis(300) {
                         return Ok(Some(reify_probe::RenderedDocument { url, html: Arc::from(rendered) }));
                     }
-                    previous = rendered.to_owned();
                 }
             }
         }
