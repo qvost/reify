@@ -1,4 +1,4 @@
-//! Exact-host credential storage. No browser databases or OS credential stores are read.
+//! Tenant-scoped credentials with exact hosts and explicitly authorized origins.
 use reify_core::tenant::TenantId;
 use reify_core::{ReifyError, domain::AuthContext};
 use std::{collections::HashMap, sync::Arc};
@@ -11,6 +11,9 @@ pub struct SessionInfo {
     pub origin: String,
     /// Time at which the shared session expires.
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Additional exact origins explicitly authorized with this session.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allowed_origins: Vec<String>,
 }
 /// Normalize a bare hostname/IPv4/bracketed IPv6 key, including IDNA.
 pub fn normalize_domain(domain: &str) -> Result<String, ReifyError> {
@@ -30,9 +33,10 @@ pub fn normalize_domain(domain: &str) -> Result<String, ReifyError> {
 struct Session {
     auth: AuthContext,
     headers: Arc<HashMap<String, String>>,
+    allowed_origins: Vec<String>,
 }
 type SessionEntries = HashMap<(TenantId, String), Arc<Session>>;
-/// Thread-safe, exact-host session-header bundles. No Debug implementation exposes secrets.
+/// Thread-safe session-header bundles. No Debug implementation exposes secrets.
 #[derive(Clone, Default)]
 pub struct SessionStore {
     entries: Arc<RwLock<SessionEntries>>,
@@ -54,9 +58,14 @@ impl SessionStore {
     /// Validate and install a bundle. Host aliases/subdomains do not inherit it.
     pub async fn insert(&self, domain: &str, auth: AuthContext) -> Result<(), ReifyError> {
         let domain = normalize_domain(domain)?;
-        self.insert_key(domain, auth).await
+        self.insert_key(domain, Vec::new(), auth).await
     }
-    async fn insert_key(&self, key: String, auth: AuthContext) -> Result<(), ReifyError> {
+    async fn insert_key(
+        &self,
+        key: String,
+        allowed_origins: Vec<String>,
+        auth: AuthContext,
+    ) -> Result<(), ReifyError> {
         let headers = auth
             .to_headers()?
             .iter()
@@ -78,6 +87,7 @@ impl SessionStore {
             Arc::new(Session {
                 auth,
                 headers: Arc::new(headers),
+                allowed_origins,
             }),
         );
         drop(previous);
@@ -89,18 +99,36 @@ impl SessionStore {
         origin: &url::Url,
         auth: AuthContext,
     ) -> Result<(), ReifyError> {
-        self.insert_key(origin.origin().ascii_serialization(), auth)
-            .await
+        self.insert_origin_scoped(origin, &[], auth).await
     }
-    /// Read a live browser-origin bundle without falling back to legacy host keys.
+    /// Authorize additional exact HTTP(S) origins for this bundle. There is no
+    /// inferred suffix or registrable-domain trust. Revoking/replacing the source
+    /// session revokes/replaces its scope too. At most 32 extra origins are accepted.
+    pub async fn insert_origin_scoped(
+        &self,
+        origin: &url::Url,
+        allowed_origins: &[url::Url],
+        auth: AuthContext,
+    ) -> Result<(), ReifyError> {
+        let key = http_origin(origin)?;
+        if allowed_origins.len() > 32 {
+            return Err(ReifyError::CapacityExceeded("session origin scope"));
+        }
+        let mut allowed_origins = allowed_origins
+            .iter()
+            .map(http_origin)
+            .collect::<Result<Vec<_>, _>>()?;
+        allowed_origins.retain(|origin| origin != &key);
+        allowed_origins.sort();
+        allowed_origins.dedup();
+        self.insert_key(key, allowed_origins, auth).await
+    }
+    /// Read a live exact-origin bundle, then an exact bare-host bundle, then a
+    /// uniquely authorized scoped bundle, always within this tenant. Present
+    /// exact entries take precedence, including when expired.
     pub async fn auth_for_origin(&self, origin: &url::Url) -> Option<AuthContext> {
-        let key = origin.origin().ascii_serialization();
-        let entry = self
-            .entries
-            .read()
-            .await
-            .get(&(self.tenant.clone(), key))
-            .cloned()?;
+        let entries = self.entries.read().await;
+        let entry = self.entry_for(&entries, origin)?;
         entry
             .auth
             .expires_at
@@ -123,6 +151,7 @@ impl SessionStore {
             .map(|((_, origin), session)| SessionInfo {
                 origin: origin.clone(),
                 expires_at: session.auth.expires_at,
+                allowed_origins: session.allowed_origins.clone(),
             })
             .collect();
         origins.sort_by(|a, b| a.origin.cmp(&b.origin));
@@ -153,17 +182,37 @@ impl SessionStore {
     /// Prepared headers for a validated URL: borrow its canonical host for lookup
     /// and avoid cloning/re-encoding the original credential maps on each forward.
     pub(crate) async fn headers_for(&self, url: &url::Url) -> Option<Arc<HashMap<String, String>>> {
-        let host = url.host_str()?.trim_end_matches('.');
         let entries = self.entries.read().await;
-        let entry = entries
-            .get(&(self.tenant.clone(), url.origin().ascii_serialization()))
-            .or_else(|| entries.get(&(self.tenant.clone(), host.to_owned())))
-            .cloned()?;
+        let entry = self.entry_for(&entries, url)?;
         entry
             .auth
             .expires_at
             .is_none_or(|expiry| expiry > chrono::Utc::now())
             .then(|| entry.headers.clone())
+    }
+    fn entry_for<'a>(
+        &self,
+        entries: &'a SessionEntries,
+        url: &url::Url,
+    ) -> Option<&'a Arc<Session>> {
+        let key = http_origin(url).ok()?;
+        let host = url.host_str()?.trim_end_matches('.');
+        if let Some(entry) = entries
+            .get(&(self.tenant.clone(), key.clone()))
+            .or_else(|| entries.get(&(self.tenant.clone(), host.to_owned())))
+        {
+            return Some(entry);
+        }
+        let now = chrono::Utc::now();
+        let mut scoped = entries.iter().filter_map(|((tenant, _), entry)| {
+            (tenant == &self.tenant
+                && entry.allowed_origins.contains(&key)
+                && entry.auth.expires_at.is_none_or(|expiry| expiry > now))
+            .then_some(entry)
+        });
+        let entry = scoped.next()?;
+        // Overlapping scopes must not choose credentials by HashMap iteration order.
+        scoped.next().is_none().then_some(entry)
     }
     /// Remove a configured bundle.
     pub async fn remove(&self, domain: &str) -> Result<(), ReifyError> {
@@ -176,6 +225,19 @@ impl SessionStore {
         drop(previous);
         Ok(())
     }
+}
+
+fn http_origin(url: &url::Url) -> Result<String, ReifyError> {
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(ReifyError::InvalidTargetUrl(
+            "expected an HTTP(S) session origin".into(),
+        ));
+    }
+    Ok(url.origin().ascii_serialization())
 }
 
 #[cfg(test)]
