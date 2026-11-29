@@ -954,80 +954,114 @@ impl PreparedTool {
     /// Describe the first argument error without returning submitted values.
     /// The path and expected constraint are bounded and derived from the schema.
     pub fn validation_issue(&self, arguments: &Value) -> Option<(String, String)> {
-        let Some(error) = self.validator.iter_errors(arguments).next() else {
-            let args = arguments.as_object()?;
-            if let Some(key) = args.keys().find(|key| !self.properties.contains(*key)) {
-                return Some((pointer_property(key), "additionalProperties: false".into()));
+        self.validation_issues(arguments).into_iter().next()
+    }
+    /// Describe at most four argument errors using the prepared validator.
+    /// Each path and expected constraint is sanitized and limited to 128 characters.
+    /// Submitted values are never included.
+    pub fn validation_issues(&self, arguments: &Value) -> Vec<(String, String)> {
+        const LIMIT: usize = 4;
+        let mut issues: Vec<_> = self
+            .validator
+            .iter_errors(arguments)
+            .take(LIMIT)
+            .map(|error| {
+                let mut path = error.instance_path().as_str().to_owned();
+                let property = match error.kind() {
+                    jsonschema::error::ValidationErrorKind::Required {
+                        property: Value::String(property),
+                    } => Some(property.as_str()),
+                    jsonschema::error::ValidationErrorKind::AdditionalProperties { unexpected } => {
+                        unexpected.first().map(String::as_str)
+                    }
+                    _ => None,
+                };
+                if let Some(property) = property {
+                    path.push_str(&pointer_property(property));
+                }
+                let expected = match error.kind() {
+                    jsonschema::error::ValidationErrorKind::Required { .. } => {
+                        "property is required".into()
+                    }
+                    jsonschema::error::ValidationErrorKind::MinLength { limit } => {
+                        format!("minLength >= {limit}")
+                    }
+                    jsonschema::error::ValidationErrorKind::MaxLength { limit } => {
+                        format!("maxLength <= {limit}")
+                    }
+                    jsonschema::error::ValidationErrorKind::MinItems { limit } => {
+                        format!("minItems >= {limit}")
+                    }
+                    jsonschema::error::ValidationErrorKind::MaxItems { limit } => {
+                        format!("maxItems <= {limit}")
+                    }
+                    jsonschema::error::ValidationErrorKind::Minimum { limit } => {
+                        format!("minimum >= {}", bounded_schema_scalar(limit))
+                    }
+                    jsonschema::error::ValidationErrorKind::Maximum { limit } => {
+                        format!("maximum <= {}", bounded_schema_scalar(limit))
+                    }
+                    jsonschema::error::ValidationErrorKind::ExclusiveMinimum { limit } => {
+                        format!("exclusiveMinimum > {}", bounded_schema_scalar(limit))
+                    }
+                    jsonschema::error::ValidationErrorKind::ExclusiveMaximum { limit } => {
+                        format!("exclusiveMaximum < {}", bounded_schema_scalar(limit))
+                    }
+                    jsonschema::error::ValidationErrorKind::Enum { options } => {
+                        safe_enum_hint(options)
+                            .unwrap_or_else(|| "one of the values in the tool schema".into())
+                    }
+                    jsonschema::error::ValidationErrorKind::Format { format } => {
+                        format!("format {format}")
+                    }
+                    jsonschema::error::ValidationErrorKind::Pattern { .. }
+                    | jsonschema::error::ValidationErrorKind::BacktrackLimitExceeded { .. }
+                    | jsonschema::error::ValidationErrorKind::RegexEngineFailure { .. } => {
+                        "the declared pattern".into()
+                    }
+                    jsonschema::error::ValidationErrorKind::Type { kind } => {
+                        let types = match kind {
+                            jsonschema::error::TypeKind::Single(kind) => kind.to_string(),
+                            jsonschema::error::TypeKind::Multiple(kinds) => kinds
+                                .iter()
+                                .map(|kind| kind.to_string())
+                                .collect::<Vec<_>>()
+                                .join(" or "),
+                        };
+                        format!("type {types}")
+                    }
+                    jsonschema::error::ValidationErrorKind::AdditionalProperties { .. }
+                    | jsonschema::error::ValidationErrorKind::UnevaluatedProperties { .. } => {
+                        "additionalProperties: false".into()
+                    }
+                    _ => format!("the declared {} constraint", error.kind().keyword()),
+                };
+                bounded_validation_issue(path, expected)
+            })
+            .collect();
+        if let Some(args) = arguments.as_object() {
+            // Prepared tools also reject unknown root arguments when an imported
+            // schema does not declare additionalProperties: false.
+            let unexpected = args
+                .keys()
+                .filter(|key| !self.properties.contains(*key))
+                .map(|key| (key, "additionalProperties: false"));
+            let missing = self
+                .required
+                .iter()
+                .filter(|key| !args.contains_key(*key))
+                .map(|key| (key, "property is required"));
+            for (key, expected) in unexpected.chain(missing) {
+                if issues.len() == LIMIT {
+                    break;
+                }
+                let issue = bounded_validation_issue(pointer_property(key), expected.into());
+                if !issues.contains(&issue) {
+                    issues.push(issue);
+                }
             }
-            if let Some(key) = self.required.iter().find(|key| !args.contains_key(*key)) {
-                return Some((pointer_property(key), "property is required".into()));
-            }
-            return None;
-        };
-        let mut path = error.instance_path().as_str().to_owned();
-        let property = match error.kind() {
-            jsonschema::error::ValidationErrorKind::Required {
-                property: Value::String(property),
-            } => Some(property.as_str()),
-            jsonschema::error::ValidationErrorKind::AdditionalProperties { unexpected } => {
-                unexpected.first().map(String::as_str)
-            }
-            _ => None,
-        };
-        if let Some(property) = property {
-            path.push_str(&pointer_property(property));
         }
-        if path.chars().count() > 128 {
-            path = path.chars().take(128).collect();
-        }
-        let expected = match error.kind() {
-            jsonschema::error::ValidationErrorKind::Required { .. } => {
-                "property is required".into()
-            }
-            jsonschema::error::ValidationErrorKind::MinLength { limit } => {
-                format!("minLength >= {limit}")
-            }
-            jsonschema::error::ValidationErrorKind::MaxLength { limit } => {
-                format!("maxLength <= {limit}")
-            }
-            jsonschema::error::ValidationErrorKind::MinItems { limit } => {
-                format!("minItems >= {limit}")
-            }
-            jsonschema::error::ValidationErrorKind::MaxItems { limit } => {
-                format!("maxItems <= {limit}")
-            }
-            jsonschema::error::ValidationErrorKind::Minimum { limit } => {
-                format!("minimum >= {}", bounded_schema_scalar(limit))
-            }
-            jsonschema::error::ValidationErrorKind::Maximum { limit } => {
-                format!("maximum <= {}", bounded_schema_scalar(limit))
-            }
-            jsonschema::error::ValidationErrorKind::ExclusiveMinimum { limit } => {
-                format!("exclusiveMinimum > {}", bounded_schema_scalar(limit))
-            }
-            jsonschema::error::ValidationErrorKind::ExclusiveMaximum { limit } => {
-                format!("exclusiveMaximum < {}", bounded_schema_scalar(limit))
-            }
-            jsonschema::error::ValidationErrorKind::Enum { options } => safe_enum_hint(options)
-                .unwrap_or_else(|| "one of the values in the tool schema".into()),
-            jsonschema::error::ValidationErrorKind::Format { format } => {
-                format!("format {format}")
-            }
-            jsonschema::error::ValidationErrorKind::Pattern { .. }
-            | jsonschema::error::ValidationErrorKind::BacktrackLimitExceeded { .. }
-            | jsonschema::error::ValidationErrorKind::RegexEngineFailure { .. } => {
-                "the declared pattern".into()
-            }
-            jsonschema::error::ValidationErrorKind::Type { .. } => {
-                "the type declared in the tool schema".into()
-            }
-            jsonschema::error::ValidationErrorKind::AdditionalProperties { .. }
-            | jsonschema::error::ValidationErrorKind::UnevaluatedProperties { .. } => {
-                "additionalProperties: false".into()
-            }
-            _ => format!("the declared {} constraint", error.kind().keyword()),
-        };
-        Some((path, expected.chars().take(128).collect()))
+        issues
     }
     /// Validate and render without cloning the request body's JSON tree.
     pub fn render<'a>(
@@ -1179,6 +1213,17 @@ fn pointer_property(property: &str) -> String {
     format!("/{}", pointer_escape(property))
 }
 
+fn bounded_validation_issue(path: String, expected: String) -> (String, String) {
+    let bounded = |text: String| {
+        reify_core::mcp::sanitize_untrusted_text(&text)
+            .replace('\n', " ")
+            .chars()
+            .take(128)
+            .collect()
+    };
+    (bounded(path), bounded(expected))
+}
+
 fn bounded_schema_scalar(value: &Value) -> String {
     if value.is_number() {
         serde_json::to_string(value)
@@ -1193,11 +1238,12 @@ fn bounded_schema_scalar(value: &Value) -> String {
 
 fn safe_enum_hint(options: &Value) -> Option<String> {
     let values = options.as_array()?;
-    if values.is_empty() || values.len() > 8 {
+    if values.is_empty() {
         return None;
     }
     let values = values
         .iter()
+        .take(8)
         .map(Value::as_str)
         .collect::<Option<Vec<_>>>()?;
     if values.iter().any(|value| {
@@ -1304,6 +1350,38 @@ mod tests {
         {"name":"q","kind":"string","required":true,"minLength":1,"maxLength":4096},
         {"name":"category","kind":"enum","required":false,"values":["all","science","arts"]}
     ]"#;
+
+    #[test]
+    fn argument_issues_bound_paths_count_and_schema_hints_without_submitted_values() {
+        let frame = captured_frame(CONTROLS);
+        let tool = compile(
+            &search_cluster(&frame),
+            &AuthContext::default(),
+            "search".into(),
+        )
+        .unwrap();
+        let prepared = PreparedTool::new(&tool).unwrap();
+        let mut arguments = json!({"q":42,"category":"submitted-enum-secret"});
+        for index in 0..16 {
+            arguments[format!("field_{index}_\n{}", "x".repeat(256))] =
+                json!("submitted-additional-secret");
+        }
+        let issues = prepared.validation_issues(&arguments);
+        assert_eq!(issues.len(), 4);
+        for (path, expected) in &issues {
+            assert!(path.chars().count() <= 128);
+            assert!(expected.chars().count() <= 128);
+            assert!(!path.chars().any(char::is_control));
+            assert!(!expected.chars().any(char::is_control));
+        }
+        let encoded = serde_json::to_string(&issues).unwrap();
+        assert!(!encoded.contains("submitted-enum-secret"));
+        assert!(!encoded.contains("submitted-additional-secret"));
+        assert_eq!(
+            prepared.validation_issue(&arguments),
+            issues.into_iter().next()
+        );
+    }
 
     #[test]
     fn credential_examples_exclude_private_body_fields_and_ancestors() {

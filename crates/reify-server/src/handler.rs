@@ -700,7 +700,6 @@ pub(crate) async fn handle(
                             return invalid_tool_arguments(
                                 id,
                                 renderer,
-                                &tool.definition.input_schema,
                                 &arguments,
                             );
                         }
@@ -759,7 +758,6 @@ pub(crate) async fn handle(
                         return invalid_tool_arguments(
                             id,
                             renderer,
-                            &tool.definition.input_schema,
                             &arguments,
                         );
                     }
@@ -1036,15 +1034,30 @@ fn tool_failure(id: Value, message: &str) -> Response {
 fn invalid_tool_arguments(
     id: Value,
     renderer: &reify_synth::compiler::PreparedTool,
-    schema: &Value,
     arguments: &Value,
 ) -> Response {
-    let hints = validation_hints(schema, arguments);
-    let fallback = renderer
-        .validation_issue(arguments)
-        .map(|(path, expected)| format!("Invalid arguments at {path}: expected {expected}."));
+    let hints: Vec<_> = renderer
+        .validation_issues(arguments)
+        .into_iter()
+        .map(|(path, expected)| {
+            let path = format!(
+                "${}",
+                path.replace('/', ".").replace("~1", "/").replace("~0", "~")
+            );
+            match expected.as_str() {
+                "property is required" => format!("missing required keys: {path}"),
+                "additionalProperties: false" => {
+                    format!("unexpected key: {}", path.trim_start_matches("$."))
+                }
+                _ => match expected.strip_prefix("type ") {
+                    Some(types) => format!("{path} must be {types}"),
+                    None => format!("{path}: expected {expected}"),
+                },
+            }
+        })
+        .collect();
     let message = if hints.is_empty() {
-        fallback.unwrap_or_else(|| "Invalid tool arguments. Follow the tool's input schema.".into())
+        "Invalid tool arguments. Follow the tool's input schema.".into()
     } else {
         format!("Invalid arguments: {}", hints.join("; "))
     };
@@ -1056,130 +1069,6 @@ fn invalid_tool_arguments(
     )
 }
 
-fn validation_hints(schema: &Value, arguments: &Value) -> Vec<String> {
-    fn collect(schema: &Value, value: &Value, path: &str, depth: usize, hints: &mut Vec<String>) {
-        if hints.len() >= 4 || depth >= 8 {
-            return;
-        }
-        let Some(fields) = schema.as_object() else {
-            return;
-        };
-        if let Some(types) = fields.get("type")
-            && !matches_schema_type(types, value)
-        {
-            let expected = schema_type_hint(types);
-            hints.push(format!("{path} must be {expected}"));
-            return;
-        }
-        if let Some(values) = fields.get("enum").and_then(Value::as_array)
-            && !values.contains(value)
-        {
-            let allowed = values
-                .iter()
-                .take(8)
-                .map(|value| {
-                    let text = serde_json::to_string(value).unwrap_or_else(|_| "value".into());
-                    reify_core::mcp::sanitize_untrusted_text(&text)
-                        .replace('\n', " ")
-                        .chars()
-                        .take(64)
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>();
-            hints.push(format!("{path} must be one of [{}]", allowed.join(", ")));
-            return;
-        }
-        let (Some(properties), Some(actual)) = (
-            fields.get("properties").and_then(Value::as_object),
-            value.as_object(),
-        ) else {
-            return;
-        };
-        if let Some(required) = fields.get("required").and_then(Value::as_array) {
-            let missing = required
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|key| !actual.contains_key(*key))
-                .take(4 - hints.len())
-                .map(|key| format_schema_path(path, key))
-                .collect::<Vec<_>>();
-            if !missing.is_empty() {
-                hints.push(format!("missing required keys: {}", missing.join(", ")));
-            }
-        }
-        if hints.len() < 4
-            && fields.get("additionalProperties") == Some(&Value::Bool(false))
-            && let Some(key) = actual.keys().find(|key| !properties.contains_key(*key))
-        {
-            hints.push(format!("unexpected key: {}", safe_hint_segment(key)));
-        }
-        for (key, child) in properties {
-            if let Some(value) = actual.get(key) {
-                collect(
-                    child,
-                    value,
-                    &format_schema_path(path, key),
-                    depth + 1,
-                    hints,
-                );
-                if hints.len() >= 4 {
-                    break;
-                }
-            }
-        }
-    }
-
-    let mut hints = Vec::new();
-    collect(schema, arguments, "$", 0, &mut hints);
-    hints
-}
-
-fn format_schema_path(path: &str, segment: &str) -> String {
-    format!("{path}.{}", safe_hint_segment(segment))
-}
-
-fn safe_hint_segment(segment: &str) -> String {
-    let clean = reify_core::mcp::sanitize_untrusted_text(segment).replace('\n', " ");
-    clean.chars().take(64).collect()
-}
-
-fn schema_type_hint(types: &Value) -> String {
-    let values = types
-        .as_str()
-        .map(|value| vec![value])
-        .or_else(|| {
-            types
-                .as_array()
-                .map(|values| values.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-        })
-        .unwrap_or_default();
-    if values.is_empty() {
-        return "the declared schema type".into();
-    }
-    values.join(" or ")
-}
-
-fn matches_schema_type(types: &Value, value: &Value) -> bool {
-    let expected = types
-        .as_str()
-        .map(|value| vec![value])
-        .or_else(|| {
-            types
-                .as_array()
-                .map(|values| values.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-        })
-        .unwrap_or_default();
-    expected.iter().any(|expected| match *expected {
-        "null" => value.is_null(),
-        "boolean" => value.is_boolean(),
-        "object" => value.is_object(),
-        "array" => value.is_array(),
-        "string" => value.is_string(),
-        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
-        "number" => value.is_number(),
-        _ => true,
-    })
-}
 fn tool_failure_sse(id: Value, message: &str) -> Response {
     let (body, scope) = rpc_body(id, Ok(tool_failure_result(message)));
     crate::wire::sse_response(
@@ -1210,6 +1099,37 @@ mod tests {
     };
     use std::{future::Future, pin::Pin};
     use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn validation_hints_follow_validator_numeric_semantics() {
+        for valid_schema in [json!({"type":"integer"}), json!({"enum":[1]})] {
+            let schema = json!({
+                "type":"object",
+                "properties":{"valid":valid_schema,"bad":{"type":"integer"}},
+                "required":["valid","bad"],
+                "additionalProperties":false
+            });
+            let tool: CompiledTool = serde_json::from_value(json!({
+                "is_mutation":false,
+                "definition":{"name":"numeric","description":"Numeric fixture.","inputSchema":schema},
+                "execution":{"upstream_url_template":"https://example.test/numeric","http_method":"GET","query_param_mappings":{},"body_template":null,"required_auth_keys":[]}
+            })).unwrap();
+            let renderer = reify_synth::compiler::PreparedTool::new(&tool).unwrap();
+            let arguments = json!({"valid":1.0,"bad":"submitted-secret-value"});
+            assert!(renderer.validate_arguments(&arguments).is_err());
+            assert_eq!(renderer.validation_issue(&arguments).unwrap().0, "/bad");
+            let response = invalid_tool_arguments(json!(1), &renderer, &arguments);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let bytes = axum::body::to_bytes(response.into_body(), 8192)
+                .await
+                .unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            let hints = body["error"]["data"]["hints"].as_array().unwrap();
+            assert_eq!(hints.len(), 1, "{body}");
+            assert!(hints[0].as_str().unwrap().contains("bad"), "{body}");
+            assert!(!body.to_string().contains("submitted-secret-value"));
+        }
+    }
 
     #[test]
     fn failure_categories_are_actionable_and_never_echo_diagnostics() {
