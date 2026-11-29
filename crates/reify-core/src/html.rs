@@ -46,6 +46,109 @@ impl Rules {
     }
 }
 
+/// Identify thin anti-bot or authentication interstitials using corroborating signals.
+/// Provider names or CAPTCHA mentions in ordinary prose are not sufficient evidence.
+/// A blocked status alone is also insufficient; the page must contain a matching
+/// challenge prompt and active challenge markup, or a blocked authentication form.
+pub fn is_challenge_html(status: u16, html: &str) -> bool {
+    let document = Html::parse_document(html);
+    let root = document.root_element();
+    let visible = normalize(&anchor_text(root)).to_ascii_lowercase();
+    if visible.split_whitespace().take(201).count() > 200 {
+        return false;
+    }
+    let mut prompt = false;
+    let mut challenge = false;
+    let mut captcha = false;
+    let mut script = false;
+    let mut password = false;
+    let mut article_content = false;
+    for element in root.descendants().filter_map(ElementRef::wrap) {
+        match element.value().name() {
+            "title" | "h1"
+                if !element.ancestors().any(|node| {
+                    hidden_node(node)
+                        || ElementRef::wrap(node)
+                            .is_some_and(|ancestor| ancestor.value().name() == "article")
+                }) =>
+            {
+                let heading = normalize(&anchor_text(element)).to_ascii_lowercase();
+                prompt |= [
+                    "just a moment",
+                    "attention required",
+                    "checking your browser",
+                    "one moment",
+                    "please wait",
+                    "verify your browser",
+                    "human verification",
+                    "verify you are human",
+                    "verify that you are human",
+                    "verify you are a human",
+                    "security check",
+                    "client challenge",
+                    "access denied",
+                    "authentication required",
+                    "sign in",
+                    "log in",
+                    "too many requests",
+                    "pardon our interruption",
+                    "robot or human",
+                ]
+                .iter()
+                .any(|text| heading.starts_with(text));
+            }
+            "article" if !hidden(element) && !element.ancestors().any(hidden_node) => {
+                article_content |= has_visible_text(element);
+            }
+            "script" => {
+                script = true;
+                let source = element.attr("src").unwrap_or("").to_ascii_lowercase();
+                let inline = element.text().collect::<String>().to_ascii_lowercase();
+                challenge |= [
+                    "/cdn-cgi/challenge-platform/",
+                    "/_fs-ch-",
+                    "waf-challenge",
+                    "challenge.js",
+                ]
+                .iter()
+                .any(|signal| source.contains(signal))
+                    || inline.contains("_cf_chl_opt")
+                    || (inline.contains("fastly") && inline.contains("challenge"))
+                    || (source.contains("fastly") && source.contains("challenge"));
+                captcha |=
+                    source.contains("captcha") || source.contains("challenges.cloudflare.com");
+            }
+            "input" => {
+                password |= element
+                    .attr("type")
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("password"))
+            }
+            "iframe" => {
+                captcha |= element.attr("src").is_some_and(|source| {
+                    let source = source.to_ascii_lowercase();
+                    source.contains("captcha") || source.contains("challenges.cloudflare.com")
+                })
+            }
+            _ => {}
+        }
+    }
+    let javascript_gate = [
+        "enable javascript",
+        "javascript is required",
+        "javascript and cookies",
+        "checking your browser",
+        "verify you are human",
+    ]
+    .iter()
+    .any(|signal| visible.contains(signal));
+    let blocked = matches!(status, 401 | 403 | 429);
+    (prompt && challenge)
+        || (blocked
+            && !article_content
+            && prompt
+            && (password || ((script || captcha) && javascript_gate)))
+}
+
 /// An HTTP(S) link resolved against the document's base URL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Link {
@@ -94,19 +197,26 @@ impl Document {
     /// regard to case and ends at the next heading of equal or higher rank.
     pub fn markdown(&self, section: Option<&str>) -> String {
         let visible_root = |el: ElementRef<'_>| !hidden(el) && !el.ancestors().any(hidden_node);
-        let root = self
+        let main = self
             .html
             .select(&self.rules.main)
-            .find(|el| visible_root(*el))
-            .or_else(|| {
-                self.html
-                    .select(&self.rules.article)
-                    .find(|el| visible_root(*el))
-            })
+            .find(|el| visible_root(*el));
+        let mut articles = self.html.select(&self.rules.article).filter(|el| {
+            visible_root(*el)
+                && !el
+                    .ancestors()
+                    .filter_map(ElementRef::wrap)
+                    .any(|ancestor| ancestor.value().name() == "article" || boilerplate(ancestor))
+        });
+        let first_article = articles.next();
+        let article = first_article.filter(|_| articles.next().is_none());
+        let root = main
+            .or(article)
             .or_else(|| self.html.select(&self.rules.body).next());
         let Some(body) = root else {
             return String::new();
         };
+        let body_fallback = body.value().name() == "body";
         let section = section.map(normalize).filter(|s| !s.is_empty());
         let mut started = section.is_none();
         let mut section_level = None;
@@ -129,7 +239,10 @@ impl Document {
                 Some(element) => {
                     let name = element.value().name();
                     if opening {
-                        if hidden(element) || boilerplate(element) {
+                        if hidden(element)
+                            || boilerplate(element)
+                            || (body_fallback && unanchored_banner(element))
+                        {
                             skipped = 1;
                             continue;
                         }
@@ -138,7 +251,7 @@ impl Document {
                                 break;
                             }
                             if !started {
-                                let heading = normalize(&element.text().collect::<String>());
+                                let heading = normalize(&anchor_text(element));
                                 if section.as_ref().is_some_and(|section| {
                                     same_heading(section, &heading)
                                         || element
@@ -151,7 +264,7 @@ impl Document {
                             }
                         }
                     }
-                    if started && out.element(element, opening) {
+                    if started && out.element(element, opening, &self.base) {
                         skipped = 1;
                     }
                 }
@@ -177,9 +290,7 @@ impl Document {
         let mut seen = HashSet::new();
         self.anchors()
             .filter_map(|(anchor, href)| {
-                if !(is_http_link(&href) || matches!(href.scheme(), "mailto" | "tel"))
-                    || !seen.insert(href.clone())
-                {
+                if !seen.insert(href.clone()) {
                     return None;
                 }
                 let title = self
@@ -305,6 +416,9 @@ impl Document {
                 return None;
             }
             let href = self.base.join(href).ok()?;
+            if !is_safe_link(&href) {
+                return None;
+            }
             let href = cloudflare_email(&href, &self.rules.email)
                 .and_then(|email| Url::parse(&format!("mailto:{email}")).ok())
                 .unwrap_or(href);
@@ -386,7 +500,6 @@ fn anchor_text(anchor: ElementRef<'_>) -> String {
                 }
                 Node::Text(value) => {
                     text.push_str(value);
-                    text.push(' ');
                 }
                 _ => {}
             }
@@ -478,6 +591,7 @@ fn px_or_zero(value: &str) -> Option<f32> {
     lower
         .strip_suffix("px")
         .and_then(|number| number.trim().parse::<f32>().ok())
+        .filter(|number| number.is_finite())
 }
 
 fn inline_hidden(style: &str) -> bool {
@@ -489,7 +603,9 @@ fn inline_hidden(style: &str) -> bool {
                 match property {
                     "display" => value == "none",
                     "visibility" => matches!(value.as_str(), "hidden" | "collapse"),
-                    "opacity" => value.parse::<f32>().is_ok_and(|value| value == 0.0),
+                    "opacity" => value
+                        .parse::<f32>()
+                        .is_ok_and(|value| value.is_finite() && value <= 0.0),
                     _ => false,
                 }
             })
@@ -530,7 +646,13 @@ fn inline_hidden(style: &str) -> bool {
             .collect();
         let lower = compact.to_ascii_lowercase();
         matches!(lower.as_str(), "inset(50%)" | "inset(100%)" | "circle(0)")
-            || lower.starts_with("circle(0px")
+            || lower
+                .strip_prefix("circle(")
+                .and_then(|value| value.strip_suffix(')'))
+                .and_then(|value| {
+                    px_or_zero(value.split_once("at").map_or(value, |(radius, _)| radius))
+                })
+                == Some(0.0)
     });
     let one_pixel_box = ["width", "height"].into_iter().all(|property| {
         style_property(style, property)
@@ -587,15 +709,37 @@ fn has_visible_text(root: ElementRef<'_>) -> bool {
 fn boilerplate(el: ElementRef<'_>) -> bool {
     matches!(
         el.value().name(),
-        "nav" | "footer" | "aside" | "button" | "form"
+        "nav" | "footer" | "button" | "input" | "select" | "textarea"
     ) || el
         .attr("role")
-        .is_some_and(|role| matches!(role, "navigation" | "contentinfo" | "complementary"))
+        .is_some_and(|role| matches!(role, "navigation" | "contentinfo"))
         || el.attr("class").is_some_and(|classes| {
             classes
                 .split_ascii_whitespace()
                 .any(|class| matches!(class, "skip-link" | "skip-to-content" | "mobile-navigation"))
         })
+}
+
+fn unanchored_banner(el: ElementRef<'_>) -> bool {
+    el.value().name() == "header"
+        && el.attr("id").is_none()
+        && !el.ancestors().filter_map(ElementRef::wrap).any(|ancestor| {
+            matches!(
+                ancestor.value().name(),
+                "article" | "section" | "main" | "form" | "aside"
+            )
+        })
+}
+
+fn escape_inline(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        if matches!(character, '\\' | '[' | ']' | '*' | '_' | '~' | '`' | '|') {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped
 }
 
 fn heading_level(name: &str) -> Option<usize> {
@@ -615,6 +759,12 @@ fn same_heading(left: &str, right: &str) -> bool {
 
 fn is_http_link(url: &Url) -> bool {
     matches!(url.scheme(), "https" | "http")
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+fn is_safe_link(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "mailto" | "tel")
         && url.username().is_empty()
         && url.password().is_none()
 }
@@ -670,6 +820,13 @@ fn add_phone(candidate: &str, seen: &mut HashSet<String>, phones: &mut Vec<Strin
 }
 
 #[derive(Default)]
+struct Table {
+    columns: usize,
+    header: bool,
+    separated: bool,
+}
+
+#[derive(Default)]
 struct Markdown {
     text: String,
     breaks: usize,
@@ -679,11 +836,14 @@ struct Markdown {
     cell_depth: usize,
     pending_bullet: Option<String>,
     after_anchor: bool,
+    last_anchor: Option<(String, String)>,
+    formats: Vec<(&'static str, bool)>,
+    tables: Vec<Table>,
 }
 
 impl Markdown {
     // True means this element was rendered in one operation and its subtree should be skipped.
-    fn element(&mut self, el: ElementRef<'_>, opening: bool) -> bool {
+    fn element(&mut self, el: ElementRef<'_>, opening: bool, base: &Url) -> bool {
         let name = el.value().name();
         if !opening {
             match name {
@@ -699,15 +859,36 @@ impl Markdown {
                     self.pending_bullet = None;
                     self.line(1);
                 }
-                "a" => self.after_anchor = true,
+                "strong" | "b" | "em" | "i" | "del" | "s" => {
+                    if let Some((marker, true)) = self.formats.pop() {
+                        self.text.push_str(marker);
+                    }
+                }
                 "td" | "th" => {
                     self.cell_depth = self.cell_depth.saturating_sub(1);
                     self.breaks = 0;
                     self.space = false;
                     self.write(if self.text.ends_with(' ') { "|" } else { " |" });
                 }
-                "tr" => self.line(1),
-                "table" => self.line(2),
+                "tr" => {
+                    self.line(1);
+                    let columns = self.tables.last_mut().and_then(|table| {
+                        if table.header && !table.separated && table.columns > 0 {
+                            table.separated = true;
+                            Some(table.columns)
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(columns) = columns.filter(|_| self.cell_depth == 0) {
+                        self.write(&format!("|{}", " --- |".repeat(columns)));
+                        self.line(1);
+                    }
+                }
+                "table" => {
+                    self.tables.pop();
+                    self.line(2);
+                }
                 _ if is_block(name) || heading_level(name).is_some() => self.line(2),
                 _ => {}
             }
@@ -718,7 +899,7 @@ impl Markdown {
         }
         if name == "img" {
             if let Some(alt) = el.attr("alt").filter(|alt| !alt.trim().is_empty()) {
-                self.write(alt);
+                self.write(&escape_inline(alt));
             }
             return true;
         }
@@ -727,14 +908,86 @@ impl Markdown {
             self.write(&format!("{} ", "#".repeat(level)));
         } else {
             match name {
-                "a" if self.after_anchor => self.space = true,
+                "a" => {
+                    let label = normalize(&anchor_text(el));
+                    let label = if label.is_empty() {
+                        normalize(
+                            el.attr("aria-label")
+                                .or_else(|| el.attr("title"))
+                                .unwrap_or(""),
+                        )
+                    } else {
+                        label
+                    };
+                    if label.is_empty() {
+                        return true;
+                    }
+                    let href = el
+                        .attr("href")
+                        .map(str::trim)
+                        .filter(|href| !href.is_empty())
+                        .and_then(|href| base.join(href).ok())
+                        .filter(is_safe_link);
+                    let destination = href.as_ref().map_or("", Url::as_str).to_owned();
+                    if self.after_anchor
+                        && self.last_anchor.as_ref() == Some(&(label.clone(), destination.clone()))
+                    {
+                        return true;
+                    }
+                    if self.after_anchor {
+                        self.space = true;
+                    }
+                    let rendered_label = inline_label(el, base, self.cell_depth);
+                    let rendered_label = if rendered_label.is_empty() {
+                        escape_inline(&label)
+                    } else {
+                        rendered_label
+                    };
+                    let rendered = if href.is_some() {
+                        let destination = destination
+                            .replace('(', "%28")
+                            .replace(')', "%29")
+                            .replace('|', "%7C");
+                        format!("[{rendered_label}]({destination})")
+                    } else {
+                        rendered_label
+                    };
+                    self.write(&rendered);
+                    self.last_anchor = Some((label, destination));
+                    self.after_anchor = true;
+                    return true;
+                }
+                "strong" | "b" => self.formats.push(("**", false)),
+                "em" | "i" => self.formats.push(("*", false)),
+                "del" | "s" => self.formats.push(("~~", false)),
+                "hr" => {
+                    self.line(2);
+                    self.write("---");
+                    self.line(2);
+                    return true;
+                }
                 "br" => self.line(1),
-                "table" => self.line(2),
+                "table" => {
+                    self.line(2);
+                    self.tables.push(Table::default());
+                }
                 "tr" => {
+                    if let Some(table) = self.tables.last_mut() {
+                        table.columns = 0;
+                        table.header = false;
+                    }
                     self.line(1);
                     self.write("|");
                 }
                 "td" | "th" => {
+                    if let Some(table) = self.tables.last_mut() {
+                        table.columns += 1;
+                        table.header |= name == "th"
+                            || el
+                                .ancestors()
+                                .filter_map(ElementRef::wrap)
+                                .any(|ancestor| ancestor.value().name() == "thead");
+                    }
                     self.cell_depth = self.cell_depth.saturating_add(1);
                     self.space = true;
                 }
@@ -762,13 +1015,48 @@ impl Markdown {
                     self.pending_bullet = Some(marker);
                 }
                 "pre" | "code" => {
-                    let code = el.text().collect::<String>();
+                    let code: String = el
+                        .descendants()
+                        .filter_map(|node| -> Option<&str> {
+                            if node.ancestors().any(|ancestor| {
+                                hidden_node(ancestor)
+                                    || ElementRef::wrap(ancestor).is_some_and(boilerplate)
+                            }) {
+                                return None;
+                            }
+                            match node.value() {
+                                Node::Text(text) => Some(text.as_ref()),
+                                _ => None,
+                            }
+                        })
+                        .collect();
+                    let code = if self.cell_depth > 0 {
+                        code.replace('|', "\\|")
+                    } else {
+                        code
+                    };
                     let code = code.trim_matches('\n');
                     let ticks = code.split(|c| c != '`').map(str::len).max().unwrap_or(0) + 1;
                     if name == "pre" {
                         self.line(2);
                         let fence = "`".repeat(ticks.max(3));
-                        self.write(&fence);
+                        let language = el
+                            .children()
+                            .filter_map(ElementRef::wrap)
+                            .filter(|child| child.value().name() == "code")
+                            .filter_map(|child| child.attr("class"))
+                            .chain(el.attr("class"))
+                            .flat_map(str::split_ascii_whitespace)
+                            .filter_map(|class| class.strip_prefix("language-"))
+                            .find(|language| {
+                                !language.is_empty()
+                                    && language.len() <= 64
+                                    && language.bytes().all(|byte| {
+                                        byte.is_ascii_alphanumeric() || b"_+-#.".contains(&byte)
+                                    })
+                            })
+                            .unwrap_or("");
+                        self.write(&format!("{fence}{language}"));
                         for line in code.split('\n') {
                             self.line(1);
                             self.write(line);
@@ -804,14 +1092,22 @@ impl Markdown {
         }
         self.breaks = self.breaks.max(breaks);
         self.space = false;
+        self.after_anchor = false;
+        self.last_anchor = None;
     }
 
     fn text(&mut self, text: &str) {
         for (index, word) in text.split_whitespace().enumerate() {
+            if index == 0
+                && !text.starts_with(char::is_whitespace)
+                && word.starts_with([',', '.', '!', '?', ';', ':'])
+            {
+                self.space = false;
+            }
             if index != 0 || text.starts_with(char::is_whitespace) {
                 self.space = true;
             }
-            self.write(word);
+            self.write(&escape_inline(word));
         }
         self.space |= text.ends_with(char::is_whitespace);
     }
@@ -841,8 +1137,59 @@ impl Markdown {
         }
         self.space = false;
         self.after_anchor = false;
+        self.last_anchor = None;
+        for (marker, emitted) in &mut self.formats {
+            if !*emitted {
+                self.text.push_str(marker);
+                *emitted = true;
+            }
+        }
         self.text.push_str(text);
     }
+}
+
+// Render only phrasing content inside a link. This iterative walk retains inline
+// formatting without permitting nested links or block syntax in a Markdown label.
+fn inline_label(root: ElementRef<'_>, base: &Url, cell_depth: usize) -> String {
+    let mut out = Markdown {
+        cell_depth,
+        ..Markdown::default()
+    };
+    let mut skipped = 0;
+    for edge in root.traverse().skip(1) {
+        let (node, opening) = match edge {
+            Edge::Open(node) => (node, true),
+            Edge::Close(node) => (node, false),
+        };
+        if node.id() == root.id() {
+            break;
+        }
+        if skipped > 0 {
+            if opening {
+                skipped += 1;
+            } else {
+                skipped -= 1;
+            }
+            continue;
+        }
+        if let Some(element) = ElementRef::wrap(node) {
+            if opening && (hidden(element) || boilerplate(element)) {
+                skipped = 1;
+            } else if matches!(
+                element.value().name(),
+                "strong" | "b" | "em" | "i" | "del" | "s" | "code" | "img"
+            ) {
+                if out.element(element, opening, base) {
+                    skipped = 1;
+                }
+            } else if is_block(element.value().name()) || element.value().name() == "br" {
+                out.space = true;
+            }
+        } else if opening && let Node::Text(text) = node.value() {
+            out.text(text);
+        }
+    }
+    out.text.trim().to_owned()
 }
 
 fn is_block(name: &str) -> bool {
@@ -887,9 +1234,11 @@ mod tests {
         let document = Document::parse(html.as_bytes(), &url).unwrap();
         let markdown = document.markdown(None);
         assert!(markdown.contains("# Research & Notes"));
-        assert!(markdown.contains("Useful prose with emphasis and the paper."));
+        assert!(markdown.contains(
+            "Useful prose with **emphasis** and [the paper](https://example.com/notes/paper.html)."
+        ));
         assert!(markdown.contains("- Alpha\n- Beta"));
-        assert!(markdown.contains("> Measured carefully."));
+        assert!(markdown.contains("> Measured *carefully*."));
         assert!(!markdown.contains("Navigation"));
         assert!(markdown.contains("Later results."));
         let methods = document.markdown(Some(" METHODS "));
@@ -955,9 +1304,9 @@ mod tests {
 
         let markdown = document.markdown(None);
         assert!(markdown.contains("Visible text"));
-        assert!(markdown.contains("- Visible link"));
+        assert!(markdown.contains("- [Visible link](https://example.com/shown)"));
         assert!(markdown.contains("- Labeled item"));
-        assert!(markdown.contains("| Name | Value |\n| Alpha | Ready |"));
+        assert!(markdown.contains("| Name | Value |\n| --- | --- |\n| Alpha | Ready |"));
         for hidden in [
             "Inline hidden text",
             "Ancestor hidden text",
@@ -1031,7 +1380,10 @@ mod tests {
         }
         assert!(markdown.contains("  - Only nested item"));
         assert!(!markdown.contains("- \n"));
-        assert!(markdown.contains("| Col | Empty | Block |\n| First Line | | Done |"));
+        assert!(
+            markdown
+                .contains("| Col | Empty | Block |\n| --- | --- | --- |\n| First Line | | Done |")
+        );
     }
 
     #[test]

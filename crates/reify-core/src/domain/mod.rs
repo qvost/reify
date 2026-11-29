@@ -161,13 +161,23 @@ impl CapturedFrame {
                 .is_some_and(|v| v == "websocket")
     }
     /// Whether this frame is an extracted JSON projection of an HTML document
-    /// or Next.js route-data prefetch payload rather than an application API.
+    /// or Next.js/Remix route-data payload rather than an application API.
     pub fn is_ssr_projection(&self) -> bool {
         self.response_headers
             .keys()
             .any(|header| header.eq_ignore_ascii_case("x-reify-ssr-state"))
             || (self.method.eq_ignore_ascii_case("GET")
                 && (self.url.path().starts_with("/_next/data/")
+                    || self
+                        .url
+                        .query_pairs()
+                        .any(|(key, _)| matches!(key.as_ref(), "_rsc" | "_data"))
+                    || self.response_headers.iter().any(|(name, value)| {
+                        name.eq_ignore_ascii_case("content-type")
+                            && value.split(';').next().is_some_and(|mime| {
+                                mime.trim().eq_ignore_ascii_case("text/x-component")
+                            })
+                    })
                     || self.response_body.as_ref().is_some_and(|body| {
                         body.get("__N_SSG").and_then(Value::as_bool) == Some(true)
                             || body.get("__N_SSP").and_then(Value::as_bool) == Some(true)

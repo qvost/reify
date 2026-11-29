@@ -36,11 +36,22 @@ pub struct HttpCachePolicy {
 }
 impl HttpCachePolicy {
     /// Parse a conservative subset of Cache-Control. Responses without explicit
-    /// freshness or validators, private data, cookies, Vary, malformed directives,
+    /// freshness or validators, private data, cookies, unsafe Vary fields, malformed directives,
     /// and unsupported shared-cache extensions are never admitted.
     pub fn from_headers(headers: &HeaderMap, delay: Duration) -> Option<Self> {
-        if headers.contains_key(header::SET_COOKIE) || headers.contains_key(header::VARY) {
+        if headers.contains_key(header::SET_COOKIE) {
             return None;
+        }
+        // The transport fixes these request headers for every execution. Other
+        // variants require a cache key that includes the actual request values.
+        for vary in headers.get_all(header::VARY) {
+            if !vary.to_str().ok()?.split(',').all(|name| {
+                ["accept-encoding", "origin"]
+                    .iter()
+                    .any(|safe| name.trim().eq_ignore_ascii_case(safe))
+            }) {
+                return None;
+            }
         }
         let mut max_age = None;
         let mut shared_age = None;
