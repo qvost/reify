@@ -252,6 +252,20 @@ fn challenge_classification_requires_correlated_shell_signals() {
 }
 
 #[test]
+fn dynamically_loaded_fastly_challenge_requires_both_prompt_and_script_reference() {
+    let script = "<script>loadScript('/_fs-ch-1T1wmsGaOgGaSxcX/errors.js').then(() => { const script = document.createElement('script'); script.src = '/_fs-ch-1T1wmsGaOgGaSxcX/script.js?reload=true'; document.body.appendChild(script); });</script>";
+    let shell = format!(
+        "<title>Client Challenge</title><div id='loading-error'>A required part of this site could not load.</div>{script}"
+    );
+    assert!(is_challenge_html(200, &shell));
+    assert!(!is_challenge_html(200, script));
+    assert!(!is_challenge_html(
+        200,
+        "<title>Client Challenge</title><article>How browser verification works.</article>"
+    ));
+}
+
+#[test]
 fn contact_schemes_reject_hierarchical_userinfo_in_both_document_views() {
     let html = r#"<main><a href="mailto://user:password@example.test/">Email</a><a href="tel://user:password@example.test/">Phone</a></main>"#;
     let document = Document::parse(

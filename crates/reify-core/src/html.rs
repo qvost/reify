@@ -111,7 +111,7 @@ pub fn is_challenge_html(status: u16, html: &str) -> bool {
                     "challenge.js",
                 ]
                 .iter()
-                .any(|signal| source.contains(signal))
+                .any(|signal| source.contains(signal) || inline.contains(signal))
                     || inline.contains("_cf_chl_opt")
                     || (inline.contains("fastly") && inline.contains("challenge"))
                     || (source.contains("fastly") && source.contains("challenge"));
