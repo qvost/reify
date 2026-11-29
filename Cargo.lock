@@ -2590,6 +2590,8 @@ dependencies = [
  "h2",
  "http",
  "httpdate",
+ "hyper",
+ "hyper-util",
  "jsonschema",
  "moka",
  "rcgen",

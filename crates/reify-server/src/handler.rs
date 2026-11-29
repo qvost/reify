@@ -2,12 +2,12 @@
 use crate::{
     healing,
     proxy::{FieldProjection, UpstreamProxy},
+    request_body::RequestBody,
     server::State,
     store::CachedApp,
 };
 use axum::{
     Json,
-    body::Bytes,
     extract::State as ExtractState,
     response::{IntoResponse, Response, sse::Event},
 };
@@ -298,7 +298,7 @@ pub(crate) fn mount_key(
 pub(crate) async fn handle(
     ExtractState(server): ExtractState<crate::ReifyServer>,
     headers: HeaderMap,
-    body: Bytes,
+    RequestBody(body): RequestBody,
 ) -> Response {
     let state = &server.state;
     if headers.get_all("origin").iter().count() > 1

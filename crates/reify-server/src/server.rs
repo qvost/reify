@@ -844,10 +844,7 @@ impl ReifyServer {
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        axum::serve(listener, self.router())
-            .with_graceful_shutdown(shutdown)
-            .await
-            .map_err(|_| failure("MCP HTTP server failed"))
+        crate::listener::serve(listener, self.router(), shutdown).await
     }
     /// Store handle for preloading compiled applications and inspecting generations.
     pub fn store(&self) -> ServerStore {
@@ -866,9 +863,7 @@ impl ReifyServer {
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .map_err(|_| failure("cannot bind MCP listener"))?;
-        axum::serve(listener, self.router())
-            .await
-            .map_err(|_| failure("MCP HTTP server failed"))
+        crate::listener::serve(listener, self.router(), std::future::pending()).await
     }
 }
 

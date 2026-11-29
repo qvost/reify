@@ -25,6 +25,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 http.workspace = true
+hyper = { version = "1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["http1", "server", "service", "tokio"] }
 httpdate = "1"
 base64.workspace = true
 blake3.workspace = true
