@@ -514,7 +514,7 @@ fn candidate(
                 }
             }
             "query" => {
-                let schema = parameter_schema(&mut resolver, parameter, swagger)?;
+                let mut schema = parameter_schema(&mut resolver, parameter, swagger)?;
                 let array = schema["type"] == "array" && primitive(&schema["items"], false);
                 if !(primitive(&schema, false) || array)
                     || (!swagger
@@ -523,6 +523,10 @@ fn candidate(
                     || (swagger && array && parameter["collectionFormat"] != "multi")
                 {
                     return Ok(None);
+                }
+                // Repeated-key serialization emits no query parameter for an empty array.
+                if mandatory && array && schema["minItems"].as_u64().unwrap_or(0) == 0 {
+                    schema["minItems"] = json!(1);
                 }
                 let base = snake(name);
                 let mut argument = base.clone();

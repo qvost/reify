@@ -131,6 +131,34 @@ fn openapi_generates_five_methods_with_typed_path_query_and_json_body_inputs() {
 }
 
 #[test]
+fn required_query_arrays_reject_empty_values_before_request_rendering() {
+    let document = json!({"openapi":"3.0.3","paths":{"/pets":{"get":{"parameters":[
+        {"in":"query","name":"tags","required":true,"schema":{"type":"array","items":{"type":"string"}}},
+        {"in":"query","name":"optional","schema":{"type":"array","items":{"type":"string"}}}
+    ]}}}});
+    let catalog = tools(&[spec(document)], None).unwrap();
+    let tool = rest(&catalog)[0];
+
+    assert_eq!(
+        tool.definition.input_schema["properties"]["tags"]["minItems"],
+        1
+    );
+    assert!(render(tool, &json!({"tags":[]})).is_err());
+    assert!(render(tool, &json!({"tags":["dog"],"optional":[]})).is_ok());
+
+    let request = render(tool, &json!({"tags":["dog"]})).unwrap();
+    assert_eq!(
+        request
+            .url
+            .query_pairs()
+            .find(|(key, _)| key == "tags")
+            .unwrap()
+            .1,
+        "dog"
+    );
+}
+
+#[test]
 fn swagger_uses_base_path_body_definitions_and_parameter_overrides() {
     let document = json!({"swagger":"2.0","host":"example.com","schemes":["https"],"basePath":"/v2",
         "consumes":["application/json"],"definitions":{"Pet":{"type":"object",
