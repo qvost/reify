@@ -129,6 +129,292 @@ async fn response(server: &ReifyServer, index: usize) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
+async fn bootstrap_arguments(server: &ReifyServer, arguments: Value) -> (StatusCode, Value) {
+    let mut request = bootstrap(0, 7);
+    let mut body: Value = serde_json::from_slice(
+        &to_bytes(std::mem::take(request.body_mut()), 1024 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    body["params"]["arguments"] = arguments;
+    *request.body_mut() = Body::from(body.to_string());
+    let response = server.router().oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+#[tokio::test]
+async fn invalid_bootstrap_arguments_identify_fields_without_echoing_values() {
+    let (server, builder, _) = fixture();
+    for (arguments, field, constraint) in [
+        (json!({}), "url", "required"),
+        (json!({"url":{"secret":"private-input"}}), "url", "string"),
+        (
+            json!({"url":"https://example.test/", "goal":["private-input"]}),
+            "goal",
+            "string",
+        ),
+        (
+            json!({"url":"https://example.test/", "fresh":"private-input"}),
+            "fresh",
+            "boolean",
+        ),
+        (
+            json!({"url":"https://example.test/", "workflow":{"name":"private-input"}}),
+            "workflow",
+            "recipe",
+        ),
+        (
+            json!({"url":"https://example.test/", "private-input":"secret"}),
+            "argument",
+            "allowed",
+        ),
+    ] {
+        let (status, result) = bootstrap_arguments(&server, arguments).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(result["error"]["code"], -32602);
+        let message = result["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(field) && message.contains(constraint),
+            "{message}"
+        );
+        assert!(!result.to_string().contains("private-input"));
+    }
+    assert_eq!(builder.calls.load(Ordering::SeqCst), 0);
+}
+
+struct DiagnosticBuilder(fn() -> ReifyError);
+impl AppBuilder for DiagnosticBuilder {
+    fn build(
+        &self,
+        _: Target,
+    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+        Box::pin(async move { Err((self.0)()) })
+    }
+}
+
+#[tokio::test]
+async fn bootstrap_failure_categories_redact_builder_details() {
+    type FailureCase = (fn() -> ReifyError, &'static str);
+    let cases: [FailureCase; 8] = [
+        (
+            || {
+                ReifyError::ExecutionError(
+                    "request timed out: https://user:secret@example.test/?token=private".into(),
+                )
+            },
+            "timed out",
+        ),
+        (
+            || ReifyError::ExecutionError("upstream HTTP error response: 502".into()),
+            "HTTP error response",
+        ),
+        (
+            || ReifyError::ExecutionError("DNS connection failed: token=private".into()),
+            "network connection",
+        ),
+        (
+            || ReifyError::ExecutionError("TLS certificate rejected: token=private".into()),
+            "TLS",
+        ),
+        (
+            || ReifyError::CapacityExceeded("website compilation admission"),
+            "busy",
+        ),
+        (
+            || {
+                ReifyError::ExecutionError(
+                    "missing required upstream credential key: private".into(),
+                )
+            },
+            "authentication",
+        ),
+        (
+            || ReifyError::ExecutionError("upstream circuit is open: private".into()),
+            "circuit is open",
+        ),
+        (
+            || {
+                ReifyError::InvalidTargetUrl(
+                    "https://user:secret@example.test/?token=private".into(),
+                )
+            },
+            "Invalid target URL",
+        ),
+    ];
+    for (error, category) in cases {
+        let server = ReifyServer::with_builder(Arc::new(DiagnosticBuilder(error)));
+        let result = response(&server, 0).await;
+        assert_eq!(result["result"]["isError"], true);
+        assert!(
+            result["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(category),
+            "{result}"
+        );
+        for secret in [
+            "private",
+            "secret",
+            "token=",
+            "user:",
+            "website compilation admission",
+        ] {
+            assert!(!result.to_string().contains(secret), "{result}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn gateway_failures_retry_only_safe_bodyless_requests() {
+    use axum::{Router, extract::State, routing::any};
+    use reify_core::domain::{AuthContext, CompiledTool, ToolKind};
+    use reify_server::proxy::UpstreamProxy;
+    for status in [StatusCode::BAD_GATEWAY, StatusCode::GATEWAY_TIMEOUT] {
+        for (method, body, expected) in [
+            ("GET", false, 2),
+            ("HEAD", false, 2),
+            ("OPTIONS", false, 2),
+            ("GET", true, 1),
+            ("POST", false, 1),
+            ("PUT", false, 1),
+            ("DELETE", false, 1),
+        ] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let upstream = tokio::spawn(
+                axum::serve(
+                    listener,
+                    Router::new()
+                        .fallback(any(
+                            move |State(calls): State<Arc<AtomicUsize>>| async move {
+                                (
+                                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                                        status
+                                    } else {
+                                        StatusCode::OK
+                                    },
+                                    "{}",
+                                )
+                            },
+                        ))
+                        .with_state(calls.clone()),
+                )
+                .into_future(),
+            );
+            let tool: CompiledTool = serde_json::from_value(json!({
+                "is_mutation":ToolKind::WireRpc.is_mutating(method),
+                "definition":{"name":"items","description":"List items.","inputSchema":{"type":"object","properties":{}}},
+                "execution":{"upstream_url_template":url,"http_method":method,"query_param_mappings":{},"body_template":if body { Some("{}") } else { None },"required_auth_keys":[]}
+            })).unwrap();
+            let response = UpstreamProxy::new()
+                .unwrap()
+                .execute(&tool, &json!({}), &AuthContext::default())
+                .await
+                .unwrap();
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                expected,
+                "{status} {method} body={body}"
+            );
+            assert_eq!(
+                response.status,
+                if expected == 2 { 200 } else { status.as_u16() }
+            );
+            upstream.abort();
+            let _ = upstream.await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn preheader_disconnects_retry_safe_reads_and_never_replay_writes_or_bodies() {
+    use reify_core::domain::{AuthContext, CompiledTool, ToolKind};
+    use reify_server::proxy::UpstreamProxy;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    for (method, body, expected) in [
+        ("GET", false, 2),
+        ("HEAD", false, 2),
+        ("OPTIONS", false, 2),
+        ("POST", false, 1),
+        ("GET", true, 1),
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let upstream = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = [0; 4096];
+                assert!(socket.read(&mut bytes).await.unwrap() > 0);
+                if observed.fetch_add(1, Ordering::SeqCst) == 0 {
+                    drop(socket);
+                    continue;
+                }
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+        });
+        let tool: CompiledTool = serde_json::from_value(json!({
+            "is_mutation":ToolKind::WireRpc.is_mutating(method),
+            "definition":{"name":"items","description":"Read items.","inputSchema":{"type":"object","properties":{}}},
+            "execution":{"upstream_url_template":url,"http_method":method,"query_param_mappings":{},"body_template":if body { Some("{}") } else { None },"required_auth_keys":[]}
+        })).unwrap();
+        let response = UpstreamProxy::new()
+            .unwrap()
+            .execute(&tool, &json!({}), &AuthContext::default())
+            .await;
+        assert_eq!(response.is_ok(), expected == 2, "{method} body={body}");
+        assert_eq!(calls.load(Ordering::SeqCst), expected);
+        upstream.abort();
+        let _ = upstream.await;
+    }
+}
+
+#[tokio::test]
+async fn identical_workflow_mounts_share_residency_and_new_source_generations_are_isolated() {
+    use reify_server::store::ServerStore;
+    use std::num::NonZeroUsize;
+    let (_, builder, _) = fixture();
+    let store =
+        ServerStore::with_limits(NonZeroUsize::new(4).unwrap(), NonZeroUsize::new(2).unwrap())
+            .unwrap();
+    let server = ReifyServer::with_builder_and_store(builder, store);
+    let app = profile(target(WARM)).unwrap();
+    let key = CacheKey::from_target(&app.target);
+    server.store().insert(key, app.clone()).await.unwrap();
+    let recipe = json!({
+        "name":"search_twice", "description":"Search twice.", "inputSchema":{"type":"object","properties":{}},
+        "steps":[{"id":"first","tool":"search_stories","arguments":{"query":"first"}}, {"id":"second","tool":"search_stories","arguments":{"query":"second"}}],
+        "output":{"from":"step","step":"second","path":"$"}
+    });
+    let arguments = json!({"url": app.target.url, "goal": app.target.goal, "workflow": recipe});
+    let (_, first) = bootstrap_arguments(&server, arguments.clone()).await;
+    assert_eq!(first["result"]["isError"], false, "{first}");
+    let token = first["result"]["structuredContent"]["mount"]
+        .as_str()
+        .unwrap();
+    for _ in 0..1_025 {
+        let (_, repeated) = bootstrap_arguments(&server, arguments.clone()).await;
+        assert_eq!(repeated["result"]["isError"], false, "{repeated}");
+        assert_eq!(repeated["result"]["structuredContent"]["mount"], token);
+    }
+    let mut changed_recipe = arguments.clone();
+    changed_recipe["workflow"]["steps"][0]["arguments"]["query"] = json!("other");
+    let (_, changed) = bootstrap_arguments(&server, changed_recipe).await;
+    assert_ne!(changed["result"]["structuredContent"]["mount"], token);
+    server.store().insert(key, app).await.unwrap();
+    let (_, refreshed) = bootstrap_arguments(&server, arguments).await;
+    assert_eq!(refreshed["result"]["isError"], false, "{refreshed}");
+    assert_ne!(refreshed["result"]["structuredContent"]["mount"], token);
+}
+
 #[tokio::test]
 async fn saturated_cold_admission_preserves_warm_mounts_and_sanitizes_mcp_errors() {
     let (server, builder, mut entered) = fixture();
@@ -155,6 +441,12 @@ async fn saturated_cold_admission_preserves_warm_mounts_and_sanitizes_mcp_errors
     assert_eq!(cached.token, warm.token);
     let rejected = response(&server, LIMIT).await;
     assert_eq!(rejected["result"]["isError"], true);
+    assert!(
+        rejected["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("busy")
+    );
     assert!(rejected.get("error").is_none());
     assert!(
         !rejected

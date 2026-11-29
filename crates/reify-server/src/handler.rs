@@ -91,9 +91,9 @@ struct ToolSseStream {
     collected: Vec<u8>,
     websocket_messages: Option<Vec<Value>>,
     structured_output: bool,
+    buffer_notifications: bool,
     projection: Option<FieldProjection>,
     renderer: reify_synth::compiler::PreparedTool,
-    heal: bool,
     status: u16,
     chunk_index: usize,
     cache_status: &'static str,
@@ -101,6 +101,7 @@ struct ToolSseStream {
     key: CacheKey,
     cached: Arc<CachedApp>,
     state: Arc<State>,
+    observed_drift: bool,
     done: bool,
 }
 impl ToolSseStream {
@@ -124,14 +125,30 @@ impl ToolSseStream {
                             }
                         };
                         messages.push(value.clone());
+                        if healing::detect(
+                            self.key,
+                            self.status,
+                            &[reify_core::mcp::ContentBlock::Json {
+                                json: value.clone(),
+                            }],
+                        )
+                        .is_some()
+                        {
+                            self.observed_drift = true;
+                            continue;
+                        }
                         json!({"message":value,"index":self.chunk_index})
                     } else {
                         self.collected.extend_from_slice(&chunk);
                         json!({"chunk":String::from_utf8_lossy(&chunk),"index":self.chunk_index})
                     };
+                    if !(200..300).contains(&self.status) {
+                        continue;
+                    }
                     // Projection and schema-bound HTTP output require complete JSON.
                     if self.projection.is_some()
                         || (self.structured_output && self.websocket_messages.is_none())
+                        || self.buffer_notifications
                     {
                         continue;
                     }
@@ -154,25 +171,25 @@ impl ToolSseStream {
     async fn final_event(&mut self, read_error: Option<&str>) -> Result<Event, ReifyError> {
         self.done = true;
         let mut upstream = match read_error {
+            Some(_) if self.observed_drift => crate::proxy::body_failure(
+                self.status,
+                "Upstream output does not match the tool's output schema",
+            ),
             Some(message) => crate::proxy::body_failure(self.status, message),
             None => match self.websocket_messages.take() {
                 Some(messages) => crate::proxy::websocket_result(messages),
                 None => crate::proxy::body_result(self.status, std::mem::take(&mut self.collected)),
             },
         };
-        if self.heal
-            && let Some(event) =
-                healing::detect(self.key, upstream.status, &upstream.result.content)
-            && self
-                .state
-                .store
-                .current(&self.key)
-                .await
-                .is_some_and(|current| Arc::ptr_eq(&current, &self.cached))
-        {
-            self.state.healing.submit_observed(event, &self.cached);
-        }
-        validate_tool_output(&mut upstream.result, &self.renderer);
+        upstream.status = self.status;
+        validate_and_observe_output(
+            &self.state,
+            self.key,
+            &self.cached,
+            &mut upstream,
+            &self.renderer,
+        )
+        .await;
         let structured = crate::proxy::prepare_tool_content(
             &mut upstream.result,
             self.projection.as_ref(),
@@ -488,16 +505,15 @@ pub(crate) async fn handle(
                 }
             };
             if call.name == "reify" {
-                let arguments: ReifyArguments = match serde_json::from_value(Value::Object(
-                    call.arguments,
-                )) {
+                let raw_arguments = Value::Object(call.arguments);
+                let arguments: ReifyArguments = match serde_json::from_value(raw_arguments.clone()) {
                     Ok(a) => a,
                     Err(_) => {
                         return error(
                             StatusCode::BAD_REQUEST,
                             id,
                             -32602,
-                            "reify requires url, optional goal, fresh boolean, and workflow recipe",
+                            safe_reify_arguments_message(&raw_arguments),
                         );
                     }
                 };
@@ -522,7 +538,7 @@ pub(crate) async fn handle(
                 }
                 let mounted = match state.mount_with_policy(target, arguments.fresh).await {
                     Ok(mounted) => mounted,
-                    Err(_) => return tool_failure(id, "Website compilation failed or timed out"),
+                    Err(failure) => return tool_failure(id, safe_mount_failure_message(&failure)),
                 };
                 let mounted = if let Some(recipe) = arguments.workflow {
                     match state.compose_workflow(mounted, recipe).await {
@@ -631,11 +647,12 @@ pub(crate) async fn handle(
                 }
                 let auth_headers = match &prepared.headers {
                     Ok(h) => h,
-                    Err(_) => {
+                    Err(failure) => {
+                        let failure = ReifyError::HeaderParseError(failure.clone());
                         return if stream_response {
-                            tool_failure_sse(id, "Upstream invocation failed")
+                            tool_failure_sse(id, safe_execution_failure_message(&failure))
                         } else {
-                            tool_failure(id, "Upstream invocation failed")
+                            tool_failure(id, safe_execution_failure_message(&failure))
                         };
                     }
                 };
@@ -686,7 +703,12 @@ pub(crate) async fn handle(
                                 &arguments,
                             );
                         }
-                        Err(_) => return tool_failure_sse(id, "Upstream invocation failed"),
+                        Err(failure) => {
+                            if let Some(status) = execution_failure_status(&failure) {
+                                observe_drift(&state, key, cached, status, &[]).await;
+                            }
+                            return tool_failure_sse(id, safe_execution_failure_message(&failure));
+                        }
                     };
                     let cache_status = upstream.cache_status.as_str();
                     let stream = stream::unfold(
@@ -698,9 +720,11 @@ pub(crate) async fn handle(
                                 || crate::graphql::is_sse(tool))
                             .then(Vec::new),
                             structured_output: tool.definition.output_schema.is_some(),
+                            buffer_notifications: tool.execution.body_encoding
+                                == reify_core::domain::BodyEncoding::Graphql
+                                && !crate::graphql::is_sse(tool),
                             projection,
                             renderer: renderer.clone(),
-                            heal: tool.execution_mode == ToolKind::WireRpc,
                             status: upstream.status,
                             chunk_index: 0,
                             cache_status,
@@ -708,6 +732,7 @@ pub(crate) async fn handle(
                             key,
                             cached: Arc::clone(cached),
                             state: Arc::clone(&state),
+                            observed_drift: false,
                             done: false,
                         },
                         |state| state.next(),
@@ -737,26 +762,18 @@ pub(crate) async fn handle(
                             &arguments,
                         );
                     }
-                    Err(_) => {
+                    Err(failure) => {
+                        if let Some(status) = execution_failure_status(&failure) {
+                            observe_drift(&state, key, cached, status, &[]).await;
+                        }
                         return if stream_response {
-                            tool_failure_sse(id, "Upstream invocation failed")
+                            tool_failure_sse(id, safe_execution_failure_message(&failure))
                         } else {
-                            tool_failure(id, "Upstream invocation failed")
+                            tool_failure(id, safe_execution_failure_message(&failure))
                         };
                     }
                 };
-                if tool.execution_mode == ToolKind::WireRpc
-                    && let Some(event) =
-                        healing::detect(key, upstream.status, &upstream.result.content)
-                    && state
-                        .store
-                        .current(&key)
-                        .await
-                        .is_some_and(|current| Arc::ptr_eq(&current, cached))
-                {
-                    state.healing.submit_observed(event, cached);
-                }
-                validate_tool_output(&mut upstream.result, renderer);
+                validate_and_observe_output(&state, key, cached, &mut upstream, renderer).await;
                 let structured = crate::proxy::prepare_tool_content(
                     &mut upstream.result,
                     projection.as_ref(),
@@ -813,6 +830,175 @@ fn validate_tool_output(
             text: "Upstream output does not match the tool's output schema".into(),
         }];
         result.is_error = true;
+    }
+}
+
+async fn validate_and_observe_output(
+    state: &State,
+    key: CacheKey,
+    cached: &Arc<CachedApp>,
+    upstream: &mut crate::proxy::ProxyResponse,
+    renderer: &reify_synth::compiler::PreparedTool,
+) {
+    validate_tool_output(&mut upstream.result, renderer);
+    let drift = observe_drift(
+        state,
+        key,
+        cached,
+        upstream.status,
+        &upstream.result.content,
+    )
+    .await;
+    redact_upstream_failure(&mut upstream.result, upstream.status, drift);
+}
+
+pub(crate) async fn observe_drift(
+    state: &State,
+    key: CacheKey,
+    cached: &Arc<CachedApp>,
+    status: u16,
+    content: &[reify_core::mcp::ContentBlock],
+) -> bool {
+    let Some(event) = healing::detect(key, status, content) else {
+        return false;
+    };
+    if state
+        .store
+        .current(&key)
+        .await
+        .is_some_and(|current| Arc::ptr_eq(&current, cached))
+    {
+        state.healing.submit_observed(event, cached);
+    }
+    true
+}
+
+fn redact_upstream_failure(result: &mut reify_core::mcp::ToolCallResult, status: u16, drift: bool) {
+    let message = if !(200..300).contains(&status) {
+        Some(safe_http_failure_message(status))
+    } else if drift {
+        Some("Upstream schema changed; reify the target and relist tools.")
+    } else {
+        None
+    };
+    if let Some(message) = message {
+        result.content = vec![reify_core::mcp::ContentBlock::Text {
+            text: message.into(),
+        }];
+        result.is_error = true;
+        result.cache_hint = None;
+    }
+}
+
+// Classifiers return only fixed, reviewed text. Error details, URLs, credential
+// names and upstream bodies are never interpolated into a diagnostic.
+pub(crate) fn safe_mount_failure_message(error: &ReifyError) -> &'static str {
+    safe_failure_message(error).unwrap_or("Website compilation failed; check the target and retry.")
+}
+
+pub(crate) fn safe_execution_failure_message(error: &ReifyError) -> &'static str {
+    safe_failure_message(error).unwrap_or("Upstream operation failed; reify the target and retry.")
+}
+
+pub(crate) fn safe_http_failure_message(status: u16) -> &'static str {
+    match status {
+        401 | 403 => {
+            "Upstream authentication is missing or expired; authenticate and reify the target again."
+        }
+        404 | 410 => {
+            "Upstream HTTP error response: endpoint removed or not found; reify the target again."
+        }
+        _ => "Upstream HTTP error response; check the service and request.",
+    }
+}
+
+pub(crate) fn execution_failure_status(error: &ReifyError) -> Option<u16> {
+    let ReifyError::ExecutionError(message) = error else {
+        return None;
+    };
+    let status = message.strip_prefix("upstream HTTP error response: ")?;
+    if status.len() != 3 || !status.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let status = status.parse().ok()?;
+    http::StatusCode::from_u16(status)
+        .ok()
+        .map(|status| status.as_u16())
+}
+
+fn safe_failure_message(error: &ReifyError) -> Option<&'static str> {
+    match error {
+        ReifyError::CapacityExceeded(_) => Some("Service capacity is busy; retry shortly."),
+        ReifyError::InvalidTargetUrl(_) => {
+            Some("Invalid target URL; provide an HTTP(S) URL without credentials.")
+        }
+        ReifyError::HeaderParseError(_) => {
+            Some("Upstream authentication headers are invalid; refresh credentials.")
+        }
+        ReifyError::ExecutionError(message) => {
+            if let Some(status) = execution_failure_status(error) {
+                return Some(safe_http_failure_message(status));
+            }
+            let message = message.to_ascii_lowercase();
+            if message.contains("timed out")
+                || message.contains("timeout")
+                || message.contains("deadline exceeded")
+            {
+                Some("Upstream operation timed out; check the service and retry.")
+            } else if message.contains("circuit is open") {
+                Some("Upstream circuit is open after repeated failures; retry shortly.")
+            } else if message.starts_with("missing required upstream credential")
+                || message.starts_with("upstream credentials have expired")
+            {
+                Some(
+                    "Upstream authentication is missing or expired; authenticate and reify the target again.",
+                )
+            } else if message.contains("tls") || message.contains("certificate") {
+                Some("Upstream TLS connection failed; check the service certificate.")
+            } else if message == "http request failed"
+                || message.contains("dns")
+                || message.contains("connection")
+                || message.contains("network")
+            {
+                Some(
+                    "Upstream DNS or network connection failed; check the service address and connectivity.",
+                )
+            } else if matches!(
+                message.as_str(),
+                "upstream admission queue is full" | "upstream origin admission capacity exceeded"
+            ) {
+                Some("Service capacity is busy; retry shortly.")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn safe_reify_arguments_message(arguments: &Value) -> &'static str {
+    if arguments.get("url").is_none() {
+        "Missing required field 'url'; provide an HTTP(S) URL string."
+    } else if !arguments["url"].is_string() {
+        "Invalid field 'url'; expected an HTTP(S) URL string."
+    } else if arguments
+        .get("goal")
+        .is_some_and(|goal| !goal.is_null() && !goal.is_string())
+    {
+        "Invalid field 'goal'; expected a string or null."
+    } else if arguments
+        .get("fresh")
+        .is_some_and(|fresh| !fresh.is_boolean())
+    {
+        "Invalid field 'fresh'; expected a boolean."
+    } else if arguments.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .any(|field| !matches!(field.as_str(), "url" | "goal" | "fresh" | "workflow"))
+    }) {
+        "Unknown reify argument; allowed fields are url, goal, fresh, workflow."
+    } else {
+        "Invalid field 'workflow'; expected a workflow recipe matching reify://schemas/workflow-recipe."
     }
 }
 
@@ -1009,4 +1195,179 @@ pub(crate) fn cache_header(mut response: Response, status: &'static str) -> Resp
         .headers_mut()
         .insert("x-reify-cache", http::HeaderValue::from_static(status));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reify_core::{
+        domain::{AuthContext, CompiledTool},
+        mcp::ContentBlock,
+    };
+    use std::{future::Future, pin::Pin};
+    use tokio::sync::mpsc;
+
+    #[test]
+    fn failure_categories_are_actionable_and_never_echo_diagnostics() {
+        let secret = "https://user:password@example.test/?token=private Authorization: Bearer private <html>private</html>";
+        for (error, category) in [
+            (
+                ReifyError::ExecutionError(format!("request timed out: {secret}")),
+                "timed out",
+            ),
+            (
+                ReifyError::ExecutionError(format!("DNS connection failed: {secret}")),
+                "network connection",
+            ),
+            (
+                ReifyError::ExecutionError(format!("TLS certificate rejected: {secret}")),
+                "TLS",
+            ),
+            (
+                ReifyError::CapacityExceeded("website compilation admission"),
+                "busy",
+            ),
+            (
+                ReifyError::ExecutionError(format!(
+                    "missing required upstream credential key: {secret}"
+                )),
+                "authentication",
+            ),
+            (
+                ReifyError::ExecutionError(format!("upstream credentials have expired: {secret}")),
+                "authentication",
+            ),
+            (
+                ReifyError::ExecutionError(format!("upstream circuit is open: {secret}")),
+                "circuit is open",
+            ),
+            (
+                ReifyError::InvalidTargetUrl(secret.into()),
+                "Invalid target URL",
+            ),
+            (
+                ReifyError::ExecutionError("upstream HTTP error response: 502".into()),
+                "HTTP error response",
+            ),
+        ] {
+            for message in [
+                safe_execution_failure_message(&error),
+                safe_mount_failure_message(&error),
+            ] {
+                assert!(message.contains(category), "{message}");
+                for raw in [
+                    "https://",
+                    "user",
+                    "password",
+                    "token=",
+                    "private",
+                    "Authorization",
+                    "<html>",
+                    "website compilation admission",
+                ] {
+                    assert!(!message.contains(raw), "{message}");
+                }
+            }
+        }
+        let unknown = ReifyError::ExecutionError(secret.into());
+        assert_eq!(
+            safe_execution_failure_message(&unknown),
+            "Upstream operation failed; reify the target and retry."
+        );
+        assert_eq!(
+            execution_failure_status(&ReifyError::ExecutionError(
+                "upstream HTTP error response: 410".into()
+            )),
+            Some(410)
+        );
+        assert!(
+            execution_failure_status(&ReifyError::ExecutionError(format!(
+                "upstream HTTP error response: 410 {secret}"
+            )))
+            .is_none()
+        );
+    }
+
+    struct RecoveryBuilder(mpsc::UnboundedSender<Target>);
+    impl crate::AppBuilder for RecoveryBuilder {
+        fn build(
+            &self,
+            target: Target,
+        ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+            Box::pin(async move {
+                let _ = self.0.send(target);
+                Err(crate::failure("fixture rebuild failed"))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn successful_schema_drift_is_validated_before_recovery_and_redacted() {
+        for streaming in [false, true] {
+            let target = Target::new("https://example.test/", None).unwrap();
+            let tool: CompiledTool = serde_json::from_value(json!({
+                "is_mutation":false,
+                "definition":{"name":"items","description":"List items.","inputSchema":{"type":"object","properties":{}},"outputSchema":{"type":"object","required":["items"],"properties":{"items":{"type":"array"}}}},
+                "execution":{"upstream_url_template":"https://example.test/items","http_method":"GET","query_param_mappings":{},"body_template":null,"required_auth_keys":[]}
+            })).unwrap();
+            let renderer = reify_synth::compiler::PreparedTool::new(&tool).unwrap();
+            let app = CachedApp {
+                target: target.clone(),
+                tools: vec![tool],
+                auth: AuthContext::default(),
+                created_at: std::time::Instant::now(),
+                ttl: Duration::from_secs(60),
+                rendered_document: None,
+            };
+            let key = app.key();
+            let store = crate::store::ServerStore::new();
+            store.insert(key, app).await.unwrap();
+            let cached = store.current(&key).await.unwrap();
+            let (entered, mut recovered) = mpsc::unbounded_channel();
+            let server = crate::ReifyServer::with_builder_and_store(
+                Arc::new(RecoveryBuilder(entered)),
+                store,
+            );
+            if streaming {
+                let mut stream = ToolSseStream {
+                    chunks: Box::pin(stream::empty()),
+                    collected: br#"{"secret":"private-upstream"}"#.to_vec(),
+                    websocket_messages: None,
+                    structured_output: true,
+                    buffer_notifications: false,
+                    projection: None,
+                    renderer,
+                    status: 200,
+                    chunk_index: 0,
+                    cache_status: "MISS",
+                    id: json!(1),
+                    key,
+                    cached,
+                    state: server.state.clone(),
+                    done: false,
+                    observed_drift: false,
+                };
+                let event = stream.final_event(None).await.unwrap();
+                let text = format!("{event:?}");
+                assert!(text.contains("schema changed"), "{text}");
+                assert!(!text.contains("private-upstream"));
+            } else {
+                let mut upstream =
+                    crate::proxy::body_result(200, br#"{"secret":"private-upstream"}"#.to_vec());
+                validate_and_observe_output(&server.state, key, &cached, &mut upstream, &renderer)
+                    .await;
+                assert!(upstream.result.is_error);
+                assert!(
+                    matches!(&upstream.result.content[0], ContentBlock::Text { text } if text.contains("schema changed") && !text.contains("private-upstream"))
+                );
+            }
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(1), recovered.recv())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                target
+            );
+        }
+    }
 }

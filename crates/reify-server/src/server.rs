@@ -427,7 +427,7 @@ impl State {
     ) -> Result<MountedGeneration, ReifyError> {
         let (key, entry) = self
             .store
-            .install_workflow(source.entry.app().clone(), recipe)
+            .install_workflow_for_entry(source.entry.clone(), recipe)
             .await?;
         Ok(MountedGeneration {
             key,

@@ -262,6 +262,14 @@ fn internal(id: Value) -> Response {
         "Export operation failed",
     )
 }
+fn upstream_failure(id: Value, error: &ReifyError) -> Response {
+    handler::error(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        id,
+        -32603,
+        handler::safe_execution_failure_message(error),
+    )
+}
 
 pub(crate) async fn handle(
     state: &Arc<State>,
@@ -415,8 +423,9 @@ async fn read(
     let Ok(renderer) = prepared.renderer(route.tool) else {
         return internal(id);
     };
-    let Ok(headers) = &prepared.headers else {
-        return internal(id);
+    let headers = match &prepared.headers {
+        Ok(headers) => headers,
+        Err(error) => return upstream_failure(id, &ReifyError::HeaderParseError(error.clone())),
     };
     if state.proxy.get().is_none() {
         let Ok(proxy) =
@@ -429,14 +438,34 @@ async fn read(
     let Some(proxy) = state.proxy.get() else {
         return internal(id);
     };
-    let Ok(upstream) = proxy
+    let upstream = match proxy
         .execute_prepared(&tool, renderer, &json!({}), &prepared.app.auth, headers)
         .await
-    else {
-        return internal(id);
+    {
+        Ok(upstream) => upstream,
+        Err(error) => return upstream_failure(id, &error),
     };
+    handler::observe_drift(
+        state,
+        prepared.app.key(),
+        &prepared.app,
+        upstream.status,
+        &upstream.result.content,
+    )
+    .await;
     if upstream.result.is_error {
-        return internal(id);
+        return handler::error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            id,
+            -32603,
+            if !(200..300).contains(&upstream.status) {
+                handler::safe_http_failure_message(upstream.status)
+            } else {
+                handler::safe_execution_failure_message(&crate::failure(
+                    "upstream resource read failed",
+                ))
+            },
+        );
     };
     let mut text = String::new();
     for block in upstream.result.content {

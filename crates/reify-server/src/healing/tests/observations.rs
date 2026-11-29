@@ -33,17 +33,21 @@ async fn fixed_queue_projection_keeps_weak_evidence_and_public_manual_compatibil
             &source
         ));
     }
-    assert!(!coordinator.submit_observed(DriftEvent::AuthDrift { key, status: 401 }, &source));
+    assert!(coordinator.submit_observed(DriftEvent::AuthDrift { key, status: 401 }, &source));
+    assert_eq!(
+        receiver.len(),
+        1,
+        "duplicate keys must share one queue slot"
+    );
     assert_eq!(Arc::strong_count(&source), 1);
     drop(source);
     assert!(evidence.upgrade().is_none());
-    for _ in 0..64 {
-        let pending = receiver.try_recv().unwrap();
-        assert_eq!(pending.key, key);
-        assert!(pending.expected.is_some());
-        assert!(pending.current(&store).await.is_none());
-    }
+    let pending = receiver.try_recv().unwrap();
+    assert_eq!(pending.key, key);
+    assert!(pending.expected.is_some());
+    assert!(pending.current(&store).await.is_none());
     assert!(receiver.try_recv().is_err());
+    coordinator.inner.queued.lock().unwrap().remove(&key);
     assert!(coordinator.submit(DriftEvent::SchemaDrift {
         key,
         status: 400,
