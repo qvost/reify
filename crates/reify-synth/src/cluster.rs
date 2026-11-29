@@ -177,6 +177,26 @@ fn inferred_slug_shapes<'a>(
         .collect()
 }
 
+fn inferred_slug_positions(
+    path: &str,
+    origin: &str,
+    slug_shapes: &BTreeSet<(String, Vec<String>, usize)>,
+) -> BTreeSet<usize> {
+    let segments: Vec<_> = path.split('/').collect();
+    (1..segments.len())
+        .filter(|index| {
+            let mut shape: Vec<_> = segments
+                .iter()
+                .map(|segment| (*segment).to_owned())
+                .collect();
+            shape[*index] = "{slug}".into();
+            slug_shapes.contains(&(origin.to_owned(), shape, *index))
+                && plural_resource(segments[*index - 1])
+                && slug_segment(segments[*index])
+        })
+        .collect()
+}
+
 fn parameterize_path_with_slugs(
     path: &str,
     slug_positions: &BTreeSet<usize>,
@@ -213,32 +233,7 @@ fn parameterize_path_with_slugs(
 /// Replace ID/date segments, deriving names from the preceding static resource.
 /// Version labels like `v1` and percent-encoded static segments remain unchanged.
 pub fn parameterize_path(path: &str) -> (String, BTreeMap<String, Value>) {
-    let mut params = BTreeMap::new();
-    let mut segments = Vec::new();
-    let mut resource = String::new();
-    for segment in path.split('/') {
-        if let Some(kind) = dynamic(segment, &resource) {
-            let base = if resource.is_empty() {
-                kind.to_owned()
-            } else {
-                format!("{}_{}", singular(&snake(&resource)), kind)
-            };
-            let mut name = base.clone();
-            let mut index = 2;
-            while params.contains_key(&name) {
-                name = format!("{base}_{index}");
-                index += 1;
-            }
-            params.insert(name.clone(), Value::String(segment.to_owned()));
-            segments.push(format!("{{{name}}}"));
-        } else {
-            segments.push(segment.to_owned());
-            if !segment.is_empty() {
-                resource = segment.to_owned();
-            }
-        }
-    }
-    (segments.join("/"), params)
+    parameterize_path_with_slugs(path, &BTreeSet::new())
 }
 fn operation(frame: &CapturedFrame) -> String {
     if frame.is_websocket()
@@ -295,20 +290,8 @@ pub fn cluster_refs<'a>(
         {
             continue;
         }
-        let segments: Vec<_> = frame.url.path().split('/').collect();
         let origin = frame.url.origin().ascii_serialization();
-        let slug_positions: BTreeSet<_> = (1..segments.len())
-            .filter(|index| {
-                let mut shape: Vec<_> = segments
-                    .iter()
-                    .map(|segment| (*segment).to_owned())
-                    .collect();
-                shape[*index] = "{slug}".into();
-                slug_shapes.contains(&(origin.clone(), shape, *index))
-                    && plural_resource(segments[*index - 1])
-                    && slug_segment(segments[*index])
-            })
-            .collect();
+        let slug_positions = inferred_slug_positions(frame.url.path(), &origin, &slug_shapes);
         let (path, _) = parameterize_path_with_slugs(frame.url.path(), &slug_positions);
         groups
             .entry((
@@ -343,7 +326,11 @@ pub fn cluster_refs<'a>(
                 let mut path_parameters: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 let mut queries: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 for frame in &frames {
-                    for (name, value) in parameterize_path(frame.url.path()).1 {
+                    let slug_positions =
+                        inferred_slug_positions(frame.url.path(), &origin, &slug_shapes);
+                    for (name, value) in
+                        parameterize_path_with_slugs(frame.url.path(), &slug_positions).1
+                    {
                         path_parameters.entry(name).or_default().push(value);
                     }
                     let mut values: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -429,6 +416,10 @@ mod tests {
             .find(|cluster| cluster.path_template == "/v1/movies/{movie_slug}")
             .expect("two distinct slugs should share a template");
         assert_eq!(slug.frames.len(), 2);
+        assert_eq!(
+            slug.path_parameters["movie_slug"],
+            vec![serde_json::json!("arrival"), serde_json::json!("dune")]
+        );
         for path in [
             "/v1/movies/about",
             "/v1/movies/contact",
