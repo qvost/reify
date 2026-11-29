@@ -115,13 +115,78 @@ pub(crate) fn candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec
     urls.dedup_by(|(_, a), (_, b)| a == b);
     urls.into_iter().take(32).map(|(_, url)| url).collect()
 }
+// The crawl API has no natural-language goal. Use the landing route as context
+// and prioritize documentation wherever it appears in a discovered path.
+fn documentation_relevance(base: &Url, url: &Url) -> usize {
+    let Some(path) = decoded_path(url) else {
+        return 0;
+    };
+    let context = decoded_path(base).unwrap_or_default();
+    path.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let documentation = if [
+                "docs",
+                "documentation",
+                "guide",
+                "guides",
+                "reference",
+                "tutorial",
+                "tutorials",
+                "manual",
+                "sdk",
+            ]
+            .iter()
+            .any(|term| word.eq_ignore_ascii_case(term))
+            {
+                8
+            } else if ["research", "papers", "publications"]
+                .iter()
+                .any(|term| word.eq_ignore_ascii_case(term))
+            {
+                4
+            } else {
+                0
+            };
+            let related = word.len() >= 3
+                && context
+                    .split(|ch: char| !ch.is_alphanumeric())
+                    .any(|term| word.eq_ignore_ascii_case(term));
+            documentation + usize::from(related) * 16
+        })
+        .sum()
+}
+
+fn rank_pending(queue: &mut VecDeque<(Url, u8)>, base: &Url) {
+    queue.make_contiguous().sort_by_cached_key(|(url, depth)| {
+        (
+            *depth,
+            std::cmp::Reverse(documentation_relevance(base, url)),
+            url.as_str().to_owned(),
+        )
+    });
+}
+
 pub(crate) async fn discover(probe: SsrProbe, root: &ProbeOutput, budget: Duration) -> Vec<Url> {
+    discover_with(root, budget, move |url| {
+        let probe = probe.clone();
+        async move { probe.probe_internal(&Target { url, goal: None }).await }
+    })
+    .await
+}
+
+async fn discover_with<F, Fut>(root: &ProbeOutput, budget: Duration, mut fetch: F) -> Vec<Url>
+where
+    F: FnMut(Url) -> Fut,
+    Fut: std::future::Future<Output = Option<ProbeOutput>> + Send + 'static,
+{
     let base = &root.final_url;
     let deadline = Instant::now() + budget.min(Duration::from_millis(1500));
     let mut queue: VecDeque<_> = candidates(base, root.document_links.clone())
         .into_iter()
         .map(|url| (url, 1u8))
         .collect();
+    rank_pending(&mut queue, base);
     let mut visited = BTreeSet::from([canonical(base.clone()).to_string()]);
     let mut found = BTreeSet::new();
     let mut tasks = JoinSet::new();
@@ -135,13 +200,8 @@ pub(crate) async fn discover(probe: SsrProbe, root: &ProbeOutput, budget: Durati
                 continue;
             }
             scheduled += 1;
-            let probe = probe.clone();
-            tasks.spawn(async move {
-                (
-                    depth,
-                    probe.probe_internal(&Target { url, goal: None }).await,
-                )
-            });
+            let output = fetch(url);
+            tasks.spawn(async move { (depth, output.await) });
         }
         if tasks.is_empty() {
             break;
@@ -155,6 +215,8 @@ pub(crate) async fn discover(probe: SsrProbe, root: &ProbeOutput, budget: Durati
             continue;
         };
         if output.final_url.origin() != base.origin()
+            || !output.final_url.username().is_empty()
+            || output.final_url.password().is_some()
             || !output
                 .auth
                 .to_headers()
@@ -172,6 +234,7 @@ pub(crate) async fn discover(probe: SsrProbe, root: &ProbeOutput, budget: Durati
                     .into_iter()
                     .map(|url| (url, depth + 1)),
             );
+            rank_pending(&mut queue, base);
         }
     }
     // Dropping JoinSet aborts every unfinished fetch on deadline or cancellation.
@@ -183,6 +246,231 @@ pub(crate) async fn discover(probe: SsrProbe, root: &ProbeOutput, budget: Durati
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn output(url: Url, paths: &[&str]) -> ProbeOutput {
+        ProbeOutput {
+            document_links: paths.iter().map(|path| url.join(path).unwrap()).collect(),
+            documents: Vec::new(),
+            frames: Vec::new(),
+            auth: Default::default(),
+            final_url: url,
+            page_title: None,
+            rendered_document: None,
+            duration_ms: 0,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn depth_two_documentation_outranks_earlier_blog_links() {
+        use std::sync::{Arc, Mutex};
+        use tokio::sync::{Notify, Semaphore};
+
+        let low_started = Arc::new(Notify::new());
+        let release_low = Arc::new(Semaphore::new(0));
+        let requested = Arc::new(Mutex::new(Vec::new()));
+        let base = Url::parse("https://example.com/").unwrap();
+        let root = output(base, &["/docs/a", "/docs/b"]);
+        let recorded = requested.clone();
+        let found = discover_with(&root, Duration::from_millis(1500), move |url| {
+            let notify = low_started.clone();
+            let release = release_low.clone();
+            recorded.lock().unwrap().push(url.path().to_owned());
+            async move {
+                match url.path() {
+                    "/docs/a" => {
+                        let paths: Vec<_> = (0..16).map(|i| format!("/blog/{i:02}")).collect();
+                        Some(output(
+                            url,
+                            &paths.iter().map(String::as_str).collect::<Vec<_>>(),
+                        ))
+                    }
+                    "/docs/b" => {
+                        notify.notified().await;
+                        Some(output(url, &["/docs/reference"]))
+                    }
+                    "/docs/reference" => {
+                        release.add_permits(MAX_PAGES);
+                        Some(output(url, &[]))
+                    }
+                    _ => {
+                        notify.notify_one();
+                        let future = async {
+                            let _permit = release.acquire().await.unwrap();
+                            output(url, &[])
+                        };
+                        tokio::time::timeout(Duration::from_millis(500), future)
+                            .await
+                            .ok()
+                    }
+                }
+            }
+        })
+        .await;
+        let requested = requested.lock().unwrap();
+        assert!(
+            found.iter().any(|url| url.path() == "/docs/reference"),
+            "{requested:?}"
+        );
+        assert!(found.len() <= MAX_PAGES);
+        assert!(requested.len() <= MAX_PAGES);
+        assert!(
+            requested
+                .iter()
+                .position(|path| path == "/docs/reference")
+                .unwrap()
+                <= 5
+        );
+    }
+
+    #[test]
+    fn queue_ranking_preserves_depth_and_matches_documentation_to_the_landing_route() {
+        let base = Url::parse("https://example.com/rust").unwrap();
+        let mut queue = VecDeque::from([
+            (base.join("/news").unwrap(), 1),
+            (base.join("/python/reference").unwrap(), 2),
+            (base.join("/rust/guides").unwrap(), 2),
+            (base.join("/blog/first").unwrap(), 2),
+            (base.join("/learn/documentation").unwrap(), 2),
+        ]);
+        rank_pending(&mut queue, &base);
+        assert_eq!(
+            queue.iter().map(|(url, _)| url.path()).collect::<Vec<_>>(),
+            [
+                "/news",
+                "/rust/guides",
+                "/learn/documentation",
+                "/python/reference",
+                "/blog/first"
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn crawl_enforces_four_workers_eight_pages_and_depth_two() {
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let requested = Arc::new(Mutex::new(Vec::new()));
+        let recorded = requested.clone();
+        let seen_peak = peak.clone();
+        let root = output(
+            Url::parse("https://example.com/").unwrap(),
+            &["/docs/a", "/docs/b", "/docs/c", "/docs/d"],
+        );
+        let found = discover_with(&root, Duration::from_secs(10), move |url| {
+            let active = active.clone();
+            let peak = seen_peak.clone();
+            recorded.lock().unwrap().push(url.path().to_owned());
+            async move {
+                let workers = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(workers, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                active.fetch_sub(1, Ordering::SeqCst);
+                if url.path().len() == 7 {
+                    Some(output(url.clone(), &[&format!("{}/deeper", url.path())]))
+                } else {
+                    Some(output(
+                        url.clone(),
+                        &[&format!("{}/forbidden-depth-three", url.path())],
+                    ))
+                }
+            }
+        })
+        .await;
+        assert_eq!(peak.load(Ordering::SeqCst), CONCURRENCY);
+        assert_eq!(found.len(), MAX_PAGES);
+        assert_eq!(requested.lock().unwrap().len(), MAX_PAGES);
+        assert!(
+            requested
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|path| !path.contains("depth-three"))
+        );
+    }
+
+    #[tokio::test]
+    async fn crawl_stops_at_depth_two_before_reaching_the_page_cap() {
+        let root = output(Url::parse("https://example.com/").unwrap(), &["/docs"]);
+        let found = discover_with(&root, Duration::from_secs(1), |url| async move {
+            match url.path() {
+                "/docs" => Some(output(url, &["/docs/child"])),
+                "/docs/child" => Some(output(url, &["/docs/child/grandchild"])),
+                _ => panic!("depth-three fetch {url}"),
+            }
+        })
+        .await;
+        assert_eq!(
+            found.iter().map(Url::path).collect::<Vec<_>>(),
+            ["/docs", "/docs/child"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn crawl_deadline_cancels_unfinished_workers_at_1500_ms() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        struct Active(Arc<AtomicUsize>);
+        impl Drop for Active {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let active = Arc::new(AtomicUsize::new(0));
+        let running = active.clone();
+        let root = output(
+            Url::parse("https://example.com/").unwrap(),
+            &["/docs/a", "/docs/b", "/docs/c", "/docs/d", "/docs/e"],
+        );
+        let started = Instant::now();
+        let found = discover_with(&root, Duration::from_secs(30), move |_| {
+            let running = running.clone();
+            async move {
+                running.fetch_add(1, Ordering::SeqCst);
+                let _active = Active(running);
+                std::future::pending().await
+            }
+        })
+        .await;
+        assert!(found.is_empty());
+        assert_eq!(started.elapsed(), Duration::from_millis(1500));
+        tokio::task::yield_now().await;
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn child_auth_and_redirect_origin_or_credentials_cannot_expand_the_crawl() {
+        let base = Url::parse("https://example.com/").unwrap();
+        let root = output(base, &["/docs/auth", "/docs/escape", "/docs/credentials"]);
+        let found = discover_with(&root, Duration::from_secs(1), |url| async move {
+            match url.path() {
+                "/docs/auth" => {
+                    let mut result = output(url, &["/docs/private"]);
+                    result
+                        .auth
+                        .cookies
+                        .insert("session".into(), "private".into());
+                    Some(result)
+                }
+                "/docs/escape" => Some(output(
+                    Url::parse("https://evil.test/docs").unwrap(),
+                    &["/docs/secret"],
+                )),
+                "/docs/credentials" => Some(output(
+                    Url::parse("https://user:secret@example.com/docs").unwrap(),
+                    &["/docs/secret"],
+                )),
+                _ => panic!("unexpected fetch {url}"),
+            }
+        })
+        .await;
+        assert!(found.is_empty());
+    }
+
     #[test]
     fn candidates_are_same_origin_bounded_deduplicated_and_ranked() {
         let base = Url::parse("https://example.com/").unwrap();
@@ -197,6 +485,11 @@ mod tests {
             "/blog/a?delete=1",
             "https://evil.test/docs/",
             "https://u@example.com/docs/",
+            "https://:secret@example.com/docs/",
+            "https://example.com:444/docs/",
+            "/docs/%64elete",
+            "/docs/%252flogout",
+            "/docs/%5csecret",
         ];
         let result = candidates(&base, urls.iter().map(|s| base.join(s).unwrap()));
         assert_eq!(
