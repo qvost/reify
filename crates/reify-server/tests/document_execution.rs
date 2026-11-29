@@ -576,7 +576,7 @@ impl reify_server::AppBuilder for SearchRenderer {
         >,
     > {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        assert!(budget <= std::time::Duration::from_secs(8));
+        assert!(budget <= std::time::Duration::from_secs(12));
         assert!(html.contains("search-results"));
         Box::pin(async move {
             match self.outcome {
@@ -584,7 +584,7 @@ impl reify_server::AppBuilder for SearchRenderer {
                     return reify_server::server::render_search_document(url, html, budget).await;
                 }
                 RenderOutcome::Delayed => {
-                    tokio::time::sleep(std::time::Duration::from_millis(4500)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(8500)).await;
                 }
                 RenderOutcome::CrossOrigin => {
                     url.set_host(Some("different.invalid")).unwrap();
@@ -768,7 +768,7 @@ async fn observed_search_renders_thin_html_and_rejects_unsafe_or_unrelated_fallb
     upstream.abort();
 }
 #[tokio::test]
-async fn observed_search_render_hook_is_canceled_after_eight_seconds() {
+async fn observed_search_render_hook_is_canceled_after_twelve_seconds() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let upstream = tokio::spawn(async move {
@@ -793,12 +793,12 @@ async fn observed_search_render_hook_is_canceled_after_eight_seconds() {
     .await;
     let start = std::time::Instant::now();
     let result = tokio::time::timeout(
-        std::time::Duration::from_secs(9),
+        std::time::Duration::from_secs(13),
         search_call(&server, &token, "application/json"),
     )
     .await
     .unwrap();
-    assert!(start.elapsed() >= std::time::Duration::from_secs(8));
+    assert!(start.elapsed() >= std::time::Duration::from_secs(12));
     assert_eq!(result["isError"], false);
     assert_eq!(builder.calls.load(Ordering::SeqCst), 1);
     upstream.abort();
@@ -960,7 +960,7 @@ async fn chromium_search_renderer_hydrates_and_blocks_cross_origin_credentials_a
 }
 
 #[tokio::test]
-async fn observed_search_render_hook_allows_results_after_four_seconds() {
+async fn observed_search_render_hook_allows_results_after_eight_seconds() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let upstream = tokio::spawn(async move {

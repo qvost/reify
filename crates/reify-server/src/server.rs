@@ -24,7 +24,7 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
-pub(crate) const SEARCH_RENDER_BUDGET: Duration = Duration::from_secs(8);
+pub(crate) const SEARCH_RENDER_BUDGET: Duration = Duration::from_secs(12);
 
 /// Injectable asynchronous compiler boundary; production and fixture builders use
 /// the same mount and healing paths. No external mocking runtime is required.
@@ -284,7 +284,7 @@ impl AppBuilder for BrowserAppBuilder {
 /// Render an already-fetched public search shell only when `REIFY_RENDER_SEARCH=1`.
 /// A fresh browser has no bridge credentials; intercepted traffic is GET-only,
 /// exact-origin, and stripped of cookies and authorization. The entire operation
-/// has an eight-second cap and two shared admission slots, with no waiting queue.
+/// has a twelve-second cap and two shared admission slots, with no waiting queue.
 pub async fn render_search_document(
     url: url::Url,
     html: Arc<str>,
