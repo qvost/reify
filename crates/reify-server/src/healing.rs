@@ -27,7 +27,7 @@ pub enum DriftEvent {
     SchemaDrift {
         /// Compiled application identity.
         key: CacheKey,
-        /// Upstream status (400/404).
+        /// Upstream status carrying endpoint or schema drift, including HTTP 200.
         status: u16,
         /// Sanitized diagnostic category.
         reason: String,
@@ -75,45 +75,78 @@ impl DriftEvent {
         }
     }
 }
-/// Classify drift without treating ordinary validation/business-rule 400s as drift.
+const OUTPUT_SCHEMA_DRIFT: &str = "Upstream output does not match the tool's output schema";
+
+fn schema_rejection(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    [
+        "unknown field",
+        "unrecognized field",
+        "unexpected field",
+        "unknown parameter",
+        "unknown argument",
+        "cannot query field",
+        "schema mismatch",
+        "schema validation",
+        "missing required field",
+        "unknown type",
+        "is not defined by type",
+    ]
+    .iter()
+    .any(|phrase| text.contains(phrase))
+}
+
+fn graphql_schema_rejection(value: &serde_json::Value) -> bool {
+    value
+        .get("errors")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|errors| {
+            errors.iter().any(|error| {
+                error
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(schema_rejection)
+                    || error
+                        .pointer("/extensions/code")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some_and(|code| {
+                            matches!(code, "GRAPHQL_VALIDATION_FAILED" | "GRAPHQL_PARSE_FAILED")
+                        })
+            })
+        })
+        || value
+            .get("messages")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|messages| messages.iter().any(graphql_schema_rejection))
+}
+
+/// Classify explicit drift without treating ordinary business validation as drift.
 pub fn detect(key: CacheKey, status: u16, content: &[ContentBlock]) -> Option<DriftEvent> {
     match status {
         401 | 403 => Some(DriftEvent::AuthDrift { key, status }),
-        404 => Some(DriftEvent::SchemaDrift {
+        404 | 410 => Some(DriftEvent::SchemaDrift {
             key,
             status,
-            reason: "endpoint not found".into(),
+            reason: "endpoint removed or not found".into(),
         }),
-        400 => {
-            let text = content
-                .iter()
-                .map(|block| match block {
-                    ContentBlock::Text { text } => text.clone(),
-                    ContentBlock::Json { json } => json.to_string(),
-                    _ => String::new(),
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_ascii_lowercase();
-            [
-                "unknown field",
-                "unrecognized field",
-                "unexpected field",
-                "unknown parameter",
-                "unknown argument",
-                "cannot query field",
-                "schema mismatch",
-                "schema validation",
-                "missing required field",
-            ]
+        200 | 400 | 422 => content
             .iter()
-            .any(|s| text.contains(s))
+            .any(|block| match block {
+                ContentBlock::Text { text } if status == 200 => {
+                    text == OUTPUT_SCHEMA_DRIFT
+                        || serde_json::from_str(text)
+                            .is_ok_and(|value| graphql_schema_rejection(&value))
+                }
+                ContentBlock::Json { json } if status == 200 => graphql_schema_rejection(json),
+                ContentBlock::Text { text } => schema_rejection(text),
+                ContentBlock::Json { json } => schema_rejection(&json.to_string()),
+                _ => false,
+            })
             .then(|| DriftEvent::SchemaDrift {
                 key,
                 status,
                 reason: "upstream field/schema rejection".into(),
-            })
-        }
+            }),
         _ => None,
     }
 }
@@ -129,6 +162,21 @@ struct Coordinator {
     builder: Arc<dyn AppBuilder>,
     cooldown: Duration,
     task: Mutex<Option<tokio::task::AbortHandle>>,
+    queued: QueuedKeys,
+}
+type QueuedKeys = Arc<Mutex<HashMap<CacheKey, Option<Weak<CachedApp>>>>>;
+
+// One reservation covers queued and active recovery, including cancellation.
+struct RecoveryReservation {
+    key: CacheKey,
+    queued: QueuedKeys,
+}
+impl Drop for RecoveryReservation {
+    fn drop(&mut self) {
+        if let Ok(mut queued) = self.queued.lock() {
+            queued.remove(&self.key);
+        }
+    }
 }
 impl SelfHealingCoordinator {
     /// Create a 64-event queue and a canonical-authority cooldown.
@@ -142,6 +190,7 @@ impl SelfHealingCoordinator {
                 builder,
                 cooldown,
                 task: Mutex::new(None),
+                queued: Arc::default(),
             }),
         }
     }
@@ -187,10 +236,25 @@ impl SelfHealingCoordinator {
                 store,
                 builder,
                 AuthorityRegistry::new(cooldown),
+                self.inner.queued.clone(),
             ));
             *owner = Some(task.abort_handle());
         }
-        self.inner.sender.try_send(pending).is_ok()
+        let Ok(mut queued) = self.inner.queued.lock() else {
+            return false;
+        };
+        if let Some(expected) = queued.get_mut(&pending.key) {
+            // Keep the latest observation while the key waits for a worker.
+            *expected = pending.expected;
+            return true;
+        }
+        let key = pending.key;
+        queued.insert(key, pending.expected.clone());
+        if self.inner.sender.try_send(pending).is_err() {
+            queued.remove(&key);
+            return false;
+        }
+        true
     }
 }
 async fn worker(
@@ -198,24 +262,31 @@ async fn worker(
     store: ServerStore,
     builder: Arc<dyn AppBuilder>,
     mut authorities: AuthorityRegistry,
+    queued: QueuedKeys,
 ) {
     let mut jobs = JoinSet::new();
     let mut identities: HashMap<tokio::task::Id, (CacheKey, String)> = HashMap::new();
     loop {
         tokio::select! {
             event = receiver.recv(), if jobs.len() < 2 => {
-                let Some(event) = event else { break; }; let key = event.key;
+                let Some(mut event) = event else { break; }; let key = event.key;
+                let reservation = RecoveryReservation { key, queued: queued.clone() };
+                if let Ok(queued) = queued.lock()
+                    && let Some(expected) = queued.get(&key) {
+                    event.expected = expected.clone();
+                }
                 if identities.values().any(|(active,_)| *active == key) { continue; }
                 let Some(previous) = event.current(&store).await else { continue; };
                 let domain = authority(&previous.target);
                 if !authorities.reserve(&domain, Instant::now()) { continue; }
                 let builder = builder.clone(); let store = store.clone();
                 let job = jobs.spawn(async move {
+                    let _reservation = reservation;
                     // The deadline covers validation, bounded preparation and
                     // publication too. Actual blocking work retains its own slot
                     // after cancellation; it cannot publish without this future.
                     let _ = tokio::time::timeout(Duration::from_secs(45), async {
-                        if !store.invalidate_local_if_current(key, &previous).await { return; }
+                        if !store.current(&key).await.is_some_and(|current| Arc::ptr_eq(&current, &previous)) { return; }
                         if let Ok(updated) = builder.build_live(previous.target.clone()).await
                             && updated.valid_for(key) {
                             let _ = store.replace_if_current(key,&previous,updated).await;
@@ -234,11 +305,7 @@ async fn worker(
 }
 
 fn authority(target: &reify_core::domain::Target) -> String {
-    format!(
-        "{}:{:?}",
-        target.url.host_str().unwrap_or(""),
-        target.url.port()
-    )
+    target.url.origin().ascii_serialization()
 }
 
 impl Drop for Coordinator {

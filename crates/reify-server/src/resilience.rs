@@ -18,6 +18,7 @@ const ORIGINS_PER_SHARD: usize = 128;
 const IDLE_TTL: Duration = Duration::from_secs(600);
 const REQUEST_BUDGET: Duration = Duration::from_secs(20);
 const QUEUE_BUDGET: Duration = Duration::from_secs(3);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
 const CIRCUIT_COOLDOWN: Duration = Duration::from_secs(5);
 const FAILURE_THRESHOLD: u32 = 5;
 const MAX_RATE: f64 = 10.0;
@@ -41,7 +42,6 @@ struct State {
     updated: Instant,
     last_activity: Instant,
     not_before: Instant,
-    deferred_forever: bool,
     failures: u32,
     epoch: u64,
     circuit: Circuit,
@@ -104,7 +104,6 @@ impl State {
             updated: now,
             last_activity: now,
             not_before: now,
-            deferred_forever: false,
             failures: 0,
             epoch: 0,
             circuit: Circuit::Closed,
@@ -115,8 +114,7 @@ impl State {
         self.tokens =
             (self.tokens + now.duration_since(self.updated).as_secs_f64() * self.rate).min(BURST);
         self.updated = now;
-        if self.deferred_forever
-            || matches!(self.circuit, Circuit::HalfOpen)
+        if matches!(self.circuit, Circuit::HalfOpen)
             || matches!(self.circuit, Circuit::Open(until) if until > now)
         {
             return Admission::Rejected;
@@ -155,11 +153,7 @@ impl State {
         {
             self.rate = (self.rate * 0.5).max(MIN_RATE);
             self.tokens = self.tokens.min(1.0);
-            if let Some(until) = now.checked_add(defer) {
-                self.not_before = self.not_before.max(until);
-            } else {
-                self.deferred_forever = true;
-            }
+            self.not_before = self.not_before.max(now + defer.min(MAX_RETRY_AFTER));
         }
         // Concurrent successes from before the breaker opened cannot close it.
         if epoch != self.epoch {
@@ -182,7 +176,6 @@ impl State {
     }
     fn idle(&self, now: Instant) -> bool {
         now.duration_since(self.last_activity) >= IDLE_TTL
-            && !self.deferred_forever
             && self.not_before <= now
             && !matches!(self.circuit, Circuit::HalfOpen)
     }
@@ -325,6 +318,7 @@ impl Resilience {
         allow_retry: bool,
     ) -> Result<(reqwest::Response, Completion), ReifyError> {
         let origin = self.origin(request.url())?;
+        let retry_deadline = Instant::now() + QUEUE_BUDGET;
         let deadline = Instant::now()
             + request
                 .timeout()
@@ -333,16 +327,17 @@ impl Resilience {
                 .min(REQUEST_BUDGET);
         // Only GET/HEAD/OPTIONS with no body are replayed. All synthesized
         // mutations, including idempotent PUT/DELETE, are sent once.
-        let retryable = allow_retry
-            && matches!(
-                *request.method(),
-                Method::GET | Method::HEAD | Method::OPTIONS
-            )
-            && request.body().is_none()
-            && !request.headers().contains_key(http::header::UPGRADE);
+        let upgrade = request.headers().contains_key(http::header::UPGRADE);
+        let event_stream = accepts_event_stream(request.headers());
+        let retryable = permits_retry(&request, allow_retry);
         let mut pending = request;
         for retry in 0..=2 {
-            let attempt = Self::admit(&origin, deadline).await?;
+            let head_deadline = if retry == 0 {
+                deadline
+            } else {
+                deadline.min(retry_deadline)
+            };
+            let attempt = Self::admit(&origin, head_deadline).await?;
             let backup = if retryable && retry < 2 {
                 pending.try_clone()
             } else {
@@ -352,29 +347,62 @@ impl Resilience {
             if remaining.is_zero() {
                 return Err(failure("upstream execution deadline exceeded"));
             }
-            let response =
-                match tokio::time::timeout_at(deadline, client.execute(pending, deadline, early))
-                    .await
-                {
-                    Ok(Ok(response)) => response,
-                    Ok(Err(error @ ReifyError::CapacityExceeded(_))) => {
-                        // Local rejection says nothing about upstream health.
-                        // Drop still releases an abandoned recovery probe.
-                        drop(attempt);
-                        return Err(error);
+            let response = match tokio::time::timeout_at(
+                head_deadline,
+                client.execute(pending, deadline, early),
+            )
+            .await
+            {
+                Ok(Ok(response)) => response,
+                Ok(Err(error @ ReifyError::CapacityExceeded(_))) => {
+                    // Local rejection says nothing about upstream health.
+                    // Drop still releases an abandoned recovery probe.
+                    drop(attempt);
+                    return Err(error);
+                }
+                Ok(Err(error)) => {
+                    attempt.finish(Outcome::Failed {
+                        overloaded: false,
+                        defer: Duration::ZERO,
+                    });
+                    if transient_preheader_failure(&error)
+                        && let Some(backup) = backup
+                        && let Some(wake) = self.retry_wake(
+                            &origin,
+                            retry,
+                            Duration::ZERO,
+                            deadline.min(retry_deadline),
+                        )?
+                    {
+                        tokio::time::sleep_until(wake).await;
+                        pending = backup;
+                        continue;
                     }
-                    _ => {
-                        attempt.finish(Outcome::Failed {
-                            overloaded: false,
-                            defer: Duration::ZERO,
-                        });
-                        return Err(failure("upstream request failed or timed out"));
-                    }
-                };
+                    return Err(error);
+                }
+                Err(_) => {
+                    attempt.finish(Outcome::Failed {
+                        overloaded: false,
+                        defer: Duration::ZERO,
+                    });
+                    return Err(failure("upstream execution deadline exceeded"));
+                }
+            };
             let status = response.status();
+            if event_stream && matches!(status, StatusCode::NOT_FOUND | StatusCode::GONE) {
+                attempt.finish(Outcome::Healthy);
+                return Err(failure(format!(
+                    "upstream HTTP error response: {}",
+                    status.as_u16()
+                )));
+            }
             let overloaded = matches!(
                 status,
                 StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
+            );
+            let transient_gateway = matches!(
+                status,
+                StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT
             );
             if overloaded || status.is_server_error() {
                 let delay = if overloaded {
@@ -387,17 +415,10 @@ impl Resilience {
                     overloaded,
                     defer: delay,
                 });
-                let circuit_open = origin
-                    .state
-                    .lock()
-                    .map_err(|_| failure("upstream admission state unavailable"))?
-                    .circuit_is_open();
-                if overloaded
+                if (overloaded || transient_gateway)
                     && let Some(backup) = backup
-                    && let Some(wake) = Instant::now()
-                        .checked_add(delay)
-                        .filter(|wake| *wake < deadline && delay < QUEUE_BUDGET)
-                    && !circuit_open
+                    && let Some(wake) =
+                        self.retry_wake(&origin, retry, delay, deadline.min(retry_deadline))?
                 {
                     // Discard the bounded-error response without draining an
                     // arbitrary body. Cancellation drops the timer and backup.
@@ -406,6 +427,12 @@ impl Resilience {
                     pending = backup;
                     continue;
                 }
+                if upgrade {
+                    return Err(failure(format!(
+                        "upstream HTTP error response: {}",
+                        status.as_u16()
+                    )));
+                }
                 return Ok((
                     response,
                     Completion {
@@ -413,6 +440,13 @@ impl Resilience {
                         deadline,
                     },
                 ));
+            }
+            if upgrade && status != StatusCode::SWITCHING_PROTOCOLS {
+                attempt.finish(Outcome::Healthy);
+                return Err(failure(format!(
+                    "upstream HTTP error response: {}",
+                    status.as_u16()
+                )));
             }
             return Ok((
                 response,
@@ -424,6 +458,56 @@ impl Resilience {
         }
         Err(failure("upstream retry budget exhausted"))
     }
+
+    fn retry_wake(
+        &self,
+        origin: &Origin,
+        retry: u32,
+        delay: Duration,
+        deadline: Instant,
+    ) -> Result<Option<Instant>, ReifyError> {
+        if origin
+            .state
+            .lock()
+            .map_err(|_| failure("upstream admission state unavailable"))?
+            .circuit_is_open()
+        {
+            return Ok(None);
+        }
+        Ok(Instant::now()
+            .checked_add(delay.max(self.backoff(retry)))
+            .filter(|wake| *wake < deadline))
+    }
+}
+
+fn transient_preheader_failure(error: &ReifyError) -> bool {
+    matches!(error, ReifyError::ExecutionError(message) if matches!(message.as_str(),
+        "HTTP request failed" | "upstream connection failed" | "upstream connection reset"))
+}
+
+fn permits_retry(request: &reqwest::Request, allow_retry: bool) -> bool {
+    allow_retry
+        && matches!(
+            *request.method(),
+            Method::GET | Method::HEAD | Method::OPTIONS
+        )
+        && request.body().is_none()
+        && !request.headers().contains_key(http::header::UPGRADE)
+}
+
+fn accepts_event_stream(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(http::header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|value| {
+            value
+                .trim()
+                .split(';')
+                .next()
+                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream"))
+        })
 }
 impl State {
     fn circuit_is_open(&self) -> bool {
@@ -437,16 +521,142 @@ fn retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
         return None;
     }
     if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
-        return value.parse::<u64>().ok().map(Duration::from_secs);
+        let seconds = value.bytes().fold(0u64, |seconds, digit| {
+            seconds
+                .saturating_mul(10)
+                .saturating_add(u64::from(digit - b'0'))
+        });
+        return Some(Duration::from_secs(seconds).min(MAX_RETRY_AFTER));
     }
-    httpdate::parse_http_date(value)
-        .ok()
-        .map(|date| date.duration_since(now).unwrap_or_default())
+    httpdate::parse_http_date(value).ok().map(|date| {
+        date.duration_since(now)
+            .unwrap_or_default()
+            .min(MAX_RETRY_AFTER)
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overflowing_retry_after_recovers_and_does_not_prevent_idle_eviction() {
+        let now = Instant::now();
+        let mut state = State::new(now);
+        state.observe(
+            0,
+            Outcome::Failed {
+                overloaded: true,
+                defer: Duration::MAX,
+            },
+            now,
+        );
+        assert!(matches!(
+            state.admit(now + Duration::from_secs(301)),
+            Admission::Granted { .. }
+        ));
+        assert!(state.idle(now + IDLE_TTL + Duration::from_secs(301)));
+    }
+
+    #[test]
+    fn transient_preheader_retries_exclude_auth_tls_deadlines_and_capacity() {
+        for message in [
+            "HTTP request failed",
+            "upstream connection failed",
+            "upstream connection reset",
+        ] {
+            assert!(transient_preheader_failure(&super::failure(message)));
+        }
+        for message in [
+            "HTTP transport deadline exceeded",
+            "TLS certificate rejected",
+            "upstream circuit is open",
+            "missing required upstream credential key: authorization",
+        ] {
+            assert!(!transient_preheader_failure(&super::failure(message)));
+        }
+        assert!(!transient_preheader_failure(&ReifyError::CapacityExceeded(
+            "HTTP origin stream limit"
+        )));
+    }
+
+    #[test]
+    fn only_bodyless_safe_methods_without_upgrades_are_replayable() {
+        for method in [
+            Method::GET,
+            Method::HEAD,
+            Method::OPTIONS,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ] {
+            let safe = matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
+            let mut request =
+                reqwest::Request::new(method, "https://example.test/".parse().unwrap());
+            assert_eq!(permits_retry(&request, true), safe);
+            assert!(
+                !permits_retry(&request, false),
+                "workflow/once calls never retry"
+            );
+            *request.body_mut() = Some(reqwest::Body::from(Vec::new()));
+            assert!(
+                !permits_retry(&request, true),
+                "even an empty explicit body prevents retries"
+            );
+            *request.body_mut() = None;
+            request
+                .headers_mut()
+                .insert(http::header::UPGRADE, "websocket".parse().unwrap());
+            assert!(!permits_retry(&request, true));
+        }
+    }
+
+    #[test]
+    fn event_stream_accept_is_detected_without_matching_other_media_types() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::header::ACCEPT,
+            "application/json, text/event-stream;q=0.5".parse().unwrap(),
+        );
+        assert!(accepts_event_stream(&headers));
+        headers.insert(http::header::ACCEPT, "application/json".parse().unwrap());
+        assert!(!accepts_event_stream(&headers));
+    }
+
+    #[test]
+    fn retry_backoff_obeys_the_shared_queue_deadline_and_open_circuit() {
+        let resilience = Resilience::new();
+        let origin = resilience
+            .origin(&"https://example.test/".parse().unwrap())
+            .unwrap();
+        let now = Instant::now();
+        assert!(
+            resilience
+                .retry_wake(&origin, 0, QUEUE_BUDGET, now + QUEUE_BUDGET)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            resilience
+                .retry_wake(&origin, 0, Duration::ZERO, now + Duration::from_millis(40))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            resilience
+                .retry_wake(&origin, 0, Duration::ZERO, now + QUEUE_BUDGET)
+                .unwrap()
+                .is_some()
+        );
+        origin.state.lock().unwrap().circuit = Circuit::Open(now + CIRCUIT_COOLDOWN);
+        assert!(
+            resilience
+                .retry_wake(&origin, 0, Duration::ZERO, now + QUEUE_BUDGET)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     fn failure() -> Outcome {
         Outcome::Failed {
@@ -548,9 +758,9 @@ mod tests {
         );
         state.observe(0, Outcome::Healthy, now);
         assert!(
-            matches!(state.admit(now + Duration::from_secs(30)), Admission::Wait(delay) if delay == Duration::from_secs(3570))
+            matches!(state.admit(now + Duration::from_secs(30)), Admission::Wait(delay) if delay == MAX_RETRY_AFTER - Duration::from_secs(30))
         );
-        assert!(!state.idle(now + IDLE_TTL));
+        assert!(state.idle(now + IDLE_TTL + Duration::from_secs(30)));
     }
     #[tokio::test(start_paused = true)]
     async fn cancelled_recovery_probes_reopen_and_remain_recoverable() {
@@ -625,9 +835,13 @@ mod tests {
     fn retry_after_parses_dates_seconds_and_rejects_ambiguous_malformed_values() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         let mut headers = HeaderMap::new();
-        for bad in ["", "-1", "+1", "0.5", "soon", "18446744073709551616"] {
+        for bad in ["", "-1", "+1", "0.5", "soon"] {
             headers.insert(http::header::RETRY_AFTER, bad.parse().unwrap());
             assert_eq!(retry_after(&headers, now), None, "{bad}");
+        }
+        for enormous in ["301", "18446744073709551616", &"9".repeat(100)] {
+            headers.insert(http::header::RETRY_AFTER, enormous.parse().unwrap());
+            assert_eq!(retry_after(&headers, now), Some(MAX_RETRY_AFTER));
         }
         headers.insert(http::header::RETRY_AFTER, "17".parse().unwrap());
         assert_eq!(retry_after(&headers, now), Some(Duration::from_secs(17)));

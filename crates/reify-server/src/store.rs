@@ -301,6 +301,7 @@ impl PreparedApp {
 pub(crate) struct StoredApp {
     app: Arc<CachedApp>,
     prepared: Result<Arc<PreparedApp>, String>,
+    generation: uuid::Uuid,
 }
 impl StoredApp {
     fn build(app: CachedApp) -> Arc<Self> {
@@ -308,6 +309,7 @@ impl StoredApp {
         Arc::new(Self {
             prepared: PreparedApp::new(app.clone()).map(Arc::new),
             app,
+            generation: uuid::Uuid::new_v4(),
         })
     }
 
@@ -406,14 +408,8 @@ impl ServerStore {
             self.invalidate_local(target);
             return Ok(None);
         }
-        if self
-            .publish(key, &candidate, Publication::Restoration)
-            .await?
-        {
-            Ok(Some(candidate.entry.clone()))
-        } else {
-            Ok(self.inner.entries.read().await.get(&key).cloned())
-        }
+        self.publish_selected(key, &candidate, Publication::Restoration)
+            .await
     }
     /// Separate generation ownership while sharing the gateway's finite physical
     /// preparation admission. No credential-bearing entries cross this boundary.
@@ -528,18 +524,77 @@ impl ServerStore {
     // Workflow synthesis and validator preparation share the same physical
     // worker admission as ordinary installs. Cancellation keeps its permit in
     // the worker; no unbounded task or schema compilation queue is introduced.
+    #[cfg(test)]
     pub(crate) async fn install_workflow(
         &self,
         source: Arc<CachedApp>,
         recipe: reify_core::domain::workflow::WorkflowRecipe,
     ) -> Result<(CacheKey, Arc<StoredApp>), ReifyError> {
-        source.ensure_fresh()?;
-        let permit = self
+        let permit = self.admit_workflow(&source)?;
+        let generation = self
             .inner
+            .entries
+            .read()
+            .await
+            .get(&source.key())
+            .filter(|entry| Arc::ptr_eq(entry.app(), &source))
+            .map(|entry| entry.generation)
+            .unwrap_or_else(uuid::Uuid::new_v4);
+        self.install_workflow_for_generation(source, generation, recipe, permit)
+            .await
+    }
+
+    pub(crate) async fn install_workflow_for_entry(
+        &self,
+        source: Arc<StoredApp>,
+        recipe: reify_core::domain::workflow::WorkflowRecipe,
+    ) -> Result<(CacheKey, Arc<StoredApp>), ReifyError> {
+        let permit = self.admit_workflow(source.app())?;
+        self.install_workflow_for_generation(
+            source.app().clone(),
+            source.generation,
+            recipe,
+            permit,
+        )
+        .await
+    }
+
+    fn admit_workflow(&self, source: &CachedApp) -> Result<OwnedSemaphorePermit, ReifyError> {
+        source.ensure_fresh()?;
+        self.inner
             .preparation
             .clone()
             .try_acquire_owned()
-            .map_err(|_| ReifyError::CapacityExceeded("application preparation admission"))?;
+            .map_err(|_| ReifyError::CapacityExceeded("application preparation admission"))
+    }
+
+    async fn install_workflow_for_generation(
+        &self,
+        source: Arc<CachedApp>,
+        generation: uuid::Uuid,
+        recipe: reify_core::domain::workflow::WorkflowRecipe,
+        permit: OwnedSemaphorePermit,
+    ) -> Result<(CacheKey, Arc<StoredApp>), ReifyError> {
+        reify_core::domain::workflow::json_size(
+            &recipe,
+            reify_core::domain::workflow::WorkflowSpec::MAX_RECIPE_BYTES,
+        )?;
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"reify:workflow:v1\0");
+        hasher.update(generation.as_bytes());
+        hasher.update(&serde_json::to_vec(&recipe)?);
+        let key = CacheKey::from_bytes(*hasher.finalize().as_bytes());
+        if let Some(entry) = self
+            .inner
+            .entries
+            .read()
+            .await
+            .get(&key)
+            .filter(|entry| !entry.app.remaining().is_zero())
+            .cloned()
+        {
+            return Ok((key, entry));
+        }
         let candidate = tokio::task::spawn_blocking(move || {
             let tool = reify_synth::workflow::compile(&recipe, &source.tools)?;
             crate::parameter_headers::ParameterMirrors::new(&tool.definition.input_schema)
@@ -567,16 +622,13 @@ impl ServerStore {
         })
         .await
         .map_err(|_| crate::failure("workflow compilation worker failed"))??;
-        // Each composition owns a distinct mount, with the source's original
-        // deadline. It cannot replace domain/document plans or extend credentials.
-        let key = CacheKey::from_bytes(*blake3::hash(uuid::Uuid::new_v4().as_bytes()).as_bytes());
-        self.publish(
-            key,
-            &candidate,
-            Publication::Compilation { superseded: None },
-        )
-        .await?;
-        Ok((key, candidate.entry.clone()))
+        // Concurrent identical recipes share one row without extending the
+        // source deadline or replacing domain/document plans.
+        let entry = self
+            .publish_selected(key, &candidate, Publication::Restoration)
+            .await?
+            .ok_or_else(|| crate::failure("workflow mount expired during publication"))?;
+        Ok((key, entry))
     }
 
     async fn prepare(&self, app: CachedApp) -> Result<PreparedCandidate, ReifyError> {
@@ -612,6 +664,17 @@ impl ServerStore {
         candidate: &PreparedCandidate,
         publication: Publication<'_>,
     ) -> Result<bool, ReifyError> {
+        self.publish_selected(key, candidate, publication)
+            .await
+            .map(|entry| entry.is_some())
+    }
+
+    async fn publish_selected(
+        &self,
+        key: CacheKey,
+        candidate: &PreparedCandidate,
+        publication: Publication<'_>,
+    ) -> Result<Option<Arc<StoredApp>>, ReifyError> {
         let (superseded, expected) = match publication {
             Publication::TrustedPreload | Publication::Restoration => (None, None),
             Publication::Compilation { superseded } => (superseded, None),
@@ -627,7 +690,7 @@ impl ServerStore {
                 .get(&key)
                 .is_some_and(|entry| !entry.app.remaining().is_zero())
         {
-            return Ok(false);
+            return Ok(entries.get(&key).cloned());
         }
         if expected.is_some_and(|expected| {
             !entries
@@ -635,7 +698,7 @@ impl ServerStore {
                 .is_some_and(|entry| Arc::ptr_eq(&entry.app, expected))
         }) {
             drop(entries);
-            return Ok(false);
+            return Ok(None);
         }
         entries.retain(|stored_key, entry| {
             if *stored_key != key && entry.app.remaining().is_zero() {
@@ -668,6 +731,7 @@ impl ServerStore {
         if let Some(previous) = entries.insert(key, candidate.entry.clone()) {
             retired.push(previous);
         }
+        let installed = entries.get(&key).cloned();
         drop(entries);
         drop(retired);
         if !matches!(publication, Publication::Restoration)
@@ -690,7 +754,7 @@ impl ServerStore {
                 cache.invalidate(key);
             }
         }
-        Ok(true)
+        Ok(installed)
     }
     /// Remove a generation so in-flight healers cannot resurrect it.
     pub async fn invalidate(&self, key: &CacheKey) {
@@ -701,25 +765,6 @@ impl ServerStore {
             cache.invalidate(*key);
         }
     }
-    pub(crate) async fn invalidate_local_if_current(
-        &self,
-        key: CacheKey,
-        expected: &Arc<CachedApp>,
-    ) -> bool {
-        let _publication = self.inner.publication.lock().await;
-        if !self
-            .current(&key)
-            .await
-            .is_some_and(|app| Arc::ptr_eq(&app, expected))
-        {
-            return false;
-        }
-        // Check ownership and invalidate under the same ordering as disk
-        // publication, so an obsolete recovery cannot delete a newer plan.
-        self.invalidate_local(&expected.target);
-        true
-    }
-
     /// Replace only the expected installed generation; newer writes win. Obsolete
     /// writes return `Ok(false)`; capacity/worker failure or an expired result
     /// returns `Err` without replacing the incumbent. The result must be fresh
@@ -730,7 +775,11 @@ impl ServerStore {
         expected: &Arc<CachedApp>,
         app: CachedApp,
     ) -> Result<bool, ReifyError> {
-        if !self.invalidate_local_if_current(key, expected).await {
+        if !self
+            .current(&key)
+            .await
+            .is_some_and(|app| Arc::ptr_eq(&app, expected))
+        {
             return Ok(false);
         }
         app.ensure_fresh()?;
