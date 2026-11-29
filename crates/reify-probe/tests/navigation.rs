@@ -133,6 +133,74 @@ async fn dynamic_modules_attach_the_search_reveal_before_discovery_clicks() {
 }
 
 #[tokio::test]
+async fn slow_dynamic_initialization_gets_one_bounded_grace_after_usable_html() {
+    let Ok(binary) = process::discover() else {
+        eprintln!("skipping navigation integration test: Chromium is unavailable");
+        return;
+    };
+    let Some(listener) = environment::loopback_listener().await else {
+        return;
+    };
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = axum::Router::new()
+        .route(
+            "/",
+            axum::routing::get(|| async {
+                axum::response::Html(
+                    r#"<!doctype html><title>Book search</title>
+                    <button type="button" aria-label="Search">Search</button>
+                    <script type="module">import('/search-module.js');void fetch;</script>"#,
+                )
+            }),
+        )
+        .route(
+            "/search-module.js",
+            axum::routing::get(|| async {
+                tokio::time::sleep(Duration::from_secs(11)).await;
+                (
+                    [(axum::http::header::CONTENT_TYPE, "text/javascript")],
+                    r#"customElements.define('search-dialog',class extends HTMLElement{
+                        connectedCallback(){this.attachShadow({mode:'open'}).innerHTML=
+                            '<form action="/search" method="get"><input type="search" name="q"></form>';}
+                    });
+                    const modal=document.createElement('search-dialog');modal.hidden=true;
+                    document.body.append(modal);
+                    document.querySelector('button').addEventListener('click',()=>modal.hidden=false);"#,
+                )
+            }),
+        )
+        .route(
+            "/search",
+            axum::routing::get(|| async {
+                axum::response::Html("<!doctype html><title>Books</title><main>Book results</main>")
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let target = Target::new(&base, Some("search books".into())).unwrap();
+    let result = ProbeEngine::with_chromium(binary)
+        .probe(&target, Duration::from_secs(18))
+        .await;
+    server.abort();
+    let output =
+        result.expect("usable HTML must permit bounded completion of pending initialization");
+    assert!(
+        output.frames.iter().any(|frame| {
+            frame.url.path() == "/search"
+                && frame
+                    .url
+                    .query_pairs()
+                    .any(|(name, value)| name == "q" && value == "books")
+        }),
+        "pending initialization was cancelled before discovery after {}ms",
+        output.duration_ms
+    );
+    assert!(
+        output.duration_ms < 15_000,
+        "initialization must settle promptly"
+    );
+}
+
+#[tokio::test]
 async fn native_search_form_does_not_wait_for_unrelated_dynamic_modules() {
     let Ok(binary) = process::discover() else {
         eprintln!("skipping navigation integration test: Chromium is unavailable");

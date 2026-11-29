@@ -31,6 +31,7 @@ const NETWORK_QUIET_WINDOW: Duration = Duration::from_millis(200);
 const DEBOUNCED_SEARCH_QUIET_WINDOW: Duration = Duration::from_millis(450);
 const DEBOUNCED_SEARCH_CAP: Duration = Duration::from_millis(1500);
 const NAVIGATION_CAP: Duration = Duration::from_secs(10);
+const NAVIGATION_INITIALIZATION_GRACE: Duration = Duration::from_secs(5);
 const DOM_READY_FORM: &str = r#"new Promise(resolve=>{
  const ready=()=>resolve(!!document.querySelector('form input[type=search], form input[name=q], form input[name=query], form [role=searchbox], form [role=combobox]'));
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});
@@ -907,6 +908,9 @@ impl Capture {
         let mut readiness = FuturesUnordered::new();
         let mut document_ready = self.discovery.is_some();
         let mut native_form_ready = false;
+        let mut successful_html_response = false;
+        let mut initial_html_complete = false;
+        let mut initialization_deadline = None;
         let mut navigation: Option<Navigation> = None;
         let mut scripts = std::collections::HashSet::new();
         let mut stylesheets = std::collections::HashSet::new();
@@ -920,16 +924,18 @@ impl Capture {
                 };
             // Redirects and event chatter cannot reset the first admitted
             // document's cap. The outer probe deadline still covers every await.
-            let effective_deadline = navigation
-                .as_ref()
-                .map(|nav| {
-                    if self.discovery.is_none() {
-                        deadline.map_or(nav.deadline, |deadline| deadline.min(nav.deadline))
-                    } else {
-                        nav.deadline
-                    }
-                })
-                .or(deadline);
+            let effective_deadline = initialization_deadline.or_else(|| {
+                navigation
+                    .as_ref()
+                    .map(|nav| {
+                        if self.discovery.is_none() {
+                            deadline.map_or(nav.deadline, |deadline| deadline.min(nav.deadline))
+                        } else {
+                            nav.deadline
+                        }
+                    })
+                    .or(deadline)
+            });
             tokio::select! {
                 biased;
                 _ = async {
@@ -938,6 +944,16 @@ impl Capture {
                         None => std::future::pending().await,
                     }
                 } => {
+                    // Completed HTML may still be waiting for dynamic imports
+                    // to install search listeners. Extend this phase only once.
+                    if self.discovery.is_none() && initialization_deadline.is_none()
+                        && initial_html_complete && !native_form_ready
+                        && (!scripts.is_empty() || !stylesheets.is_empty())
+                        && let Some(deadline) = effective_deadline
+                    {
+                        initialization_deadline = Some(deadline + NAVIGATION_INITIALIZATION_GRACE);
+                        continue;
+                    }
                     if navigation.is_some() || !document_ready {
                         // Do not leave a paused navigation blocking the final
                         // Runtime inspection after the finite allowance expires.
@@ -1040,6 +1056,8 @@ impl Capture {
                         && event.params["requestId"].as_str() == Some(nav.request_id.as_str())
                     {
                         nav.html_response = event.params["response"]["mimeType"].as_str().is_some_and(|mime| matches!(mime, "text/html" | "application/xhtml+xml"));
+                        successful_html_response = nav.html_response
+                            && event.params["response"]["status"].as_u64().is_some_and(|status| (200..300).contains(&status));
                     }
                     if event.method == "Page.loadEventFired" { document_ready = true; last_activity = tokio::time::Instant::now(); }
                     let id = event.params["requestId"].as_str().map(str::to_owned);
@@ -1061,6 +1079,8 @@ impl Capture {
                             nav.request_id = id;
                             nav.html_complete = false;
                             nav.html_response = false;
+                            successful_html_response = false;
+                            initial_html_complete = false;
                         }
                     }
                     if completed_html && scripts.is_empty() && let Some(nav) = &mut navigation {
@@ -1074,6 +1094,9 @@ impl Capture {
                         // Await DOMContentLoaded in the page while continuing to
                         // service network interception on the CDP connection.
                         readiness.push(cdp.command("Runtime.evaluate", json!({"expression":DOM_READY_FORM, "returnByValue":true,"awaitPromise":true}), Some(session)));
+                    }
+                    if completed_document && self.discovery.is_none() {
+                        initial_html_complete = successful_html_response;
                     }
                 }
             }
@@ -1974,9 +1997,18 @@ mod settle_tests {
     use tokio_tungstenite::{accept_async, tungstenite::Message};
 
     async fn observe_sequence(
+        capture: Capture,
+        script: Vec<(u64, &'static str, Value)>,
+        cap: Duration,
+    ) -> (Duration, Capture, Vec<String>) {
+        observe_sequence_with_native_form(capture, script, cap, true).await
+    }
+
+    async fn observe_sequence_with_native_form(
         mut capture: Capture,
         script: Vec<(u64, &'static str, Value)>,
         cap: Duration,
+        native_form: bool,
     ) -> (Duration, Capture, Vec<String>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -1990,7 +2022,7 @@ mod settle_tests {
                 let method = request["method"].as_str().unwrap();
                 recorded.lock().unwrap().push(method.to_owned());
                 let result = match method {
-                    "Runtime.evaluate" => json!({"result":{"value":true}}),
+                    "Runtime.evaluate" => json!({"result":{"value":native_form}}),
                     "Network.getResponseBody" => {
                         json!({"body":"{\"items\":[1]}","base64Encoded":false})
                     }
@@ -2053,6 +2085,42 @@ mod settle_tests {
         assert!(elapsed >= Duration::from_millis(400));
         assert!(elapsed < Duration::from_millis(700), "elapsed={elapsed:?}");
         assert_eq!(commands, ["Page.stopLoading"]);
+    }
+
+    #[tokio::test]
+    async fn unfinished_initialization_stops_after_one_grace() {
+        let mut script = vec![
+            (
+                0,
+                "Network.requestWillBeSent",
+                json!({"requestId":"document","type":"Document","request":{"url":"https://example.com/","method":"GET","headers":{}}}),
+            ),
+            (
+                5,
+                "Network.responseReceived",
+                json!({"requestId":"document","response":{"status":200,"mimeType":"text/html","headers":{}}}),
+            ),
+            (
+                10,
+                "Network.requestWillBeSent",
+                json!({"requestId":"module","type":"Script","request":{"url":"https://example.com/module.js","method":"GET","headers":{}}}),
+            ),
+            (
+                15,
+                "Network.loadingFinished",
+                json!({"requestId":"document"}),
+            ),
+            (20, "Page.loadEventFired", json!({})),
+        ];
+        for millis in (500..6000).step_by(500) {
+            script.push((millis, "Network.requestWillBeSent", json!({"requestId":format!("module-{millis}"),"type":"Script","request":{"url":"https://example.com/more.js","method":"GET","headers":{}}})));
+        }
+        let cap = Duration::from_millis(100);
+        let (elapsed, _, commands) =
+            observe_sequence_with_native_form(Capture::default(), script, cap, false).await;
+        assert!(elapsed >= cap + NAVIGATION_INITIALIZATION_GRACE);
+        assert!(elapsed < cap + NAVIGATION_INITIALIZATION_GRACE + Duration::from_millis(700));
+        assert_eq!(commands, ["Runtime.evaluate", "Page.stopLoading"]);
     }
 
     #[tokio::test]
