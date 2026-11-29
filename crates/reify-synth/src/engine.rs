@@ -149,7 +149,7 @@ impl SynthEngine {
                 graphql_schema,
                 scope.goal.as_deref(),
             )?;
-            crate::openapi::enrich(&mut tool, cluster, &openapi)?;
+            crate::openapi::enrich(&mut tool, cluster, &openapi, auth)?;
             // A captured workflow needs explicit query inputs to preserve the
             // observed request's intent, even when the endpoint allows omission.
             let mut workflow_source = tool.clone();

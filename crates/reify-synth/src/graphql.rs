@@ -852,6 +852,8 @@ fn enrich_persisted_query(
     envelope: &Value,
 ) -> Result<(), ReifyError> {
     let persisted = persisted_query(envelope).ok_or_else(invalid)?;
+    let original_method = tool.execution.http_method.clone();
+    let original_mutation = tool.is_mutation;
     let properties = tool.definition.input_schema["properties"]
         .as_object_mut()
         .ok_or_else(invalid)?;
@@ -896,16 +898,36 @@ fn enrich_persisted_query(
     tool.execution.http_method = "POST".into();
     tool.execution.body_encoding = BodyEncoding::Json;
     tool.execution.body_template = Some(body);
-    if let Some(metadata) = &mut tool.definition.metadata
-        && !metadata.tags.iter().any(|tag| tag == "graphql")
-    {
-        metadata.tags.push("graphql".into());
+    tool.is_mutation = tool.execution.is_mutation(tool.execution_mode);
+    if let Some(metadata) = &mut tool.definition.metadata {
+        metadata.tags.retain(|tag| {
+            ![
+                "get", "head", "options", "post", "put", "patch", "delete", "mutation",
+            ]
+            .contains(&tag.as_str())
+        });
+        metadata.tags.push("post".into());
+        if tool.is_mutation {
+            metadata.tags.push("mutation".into());
+        }
+        if !metadata.tags.iter().any(|tag| tag == "graphql") {
+            metadata.tags.push("graphql".into());
+        }
     }
     if tool.definition.output_schema.is_none()
         && let Some(response) = frame.response_body.as_ref()
     {
         tool.definition.output_schema =
             Some(crate::schema::induce(std::slice::from_ref(response))?);
+    }
+    tool.definition.description = tool
+        .definition
+        .description
+        .replace(&format!("using {original_method} "), "using POST ");
+    if tool.is_mutation && !original_mutation {
+        tool.definition
+            .description
+            .push_str(" Mutates upstream state.");
     }
     tool.definition
         .description

@@ -248,8 +248,9 @@ fn operation(frame: &CapturedFrame) -> String {
         })
         .to_string();
     }
-    let body = frame.request_body.as_ref();
-    if crate::graphql::request(frame).is_none()
+    let request = crate::graphql::request(frame);
+    let body = request.as_ref().or(frame.request_body.as_ref());
+    if request.is_none()
         && body
             .and_then(|body| body.pointer("/extensions/persistedQuery"))
             .is_none()

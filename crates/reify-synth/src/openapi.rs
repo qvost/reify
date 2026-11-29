@@ -2,7 +2,9 @@
 use crate::{cluster, prune, words::snake};
 use reify_core::{
     ReifyError,
-    domain::{BodyEncoding, CapturedFrame, CompiledTool, ResourceType, is_mutating_method},
+    domain::{
+        AuthContext, BodyEncoding, CapturedFrame, CompiledTool, ResourceType, is_mutating_method,
+    },
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -526,7 +528,28 @@ fn response_schema(
         return Ok(None);
     };
     let response = object_ref(document, response)?;
-    let Some((media, encoding)) = json_content(&response["content"])? else {
+    if document.get("swagger").is_some() {
+        if let Some(produces) = operation
+            .get("produces")
+            .or_else(|| document.get("produces"))
+            && !produces
+                .as_array()
+                .ok_or_else(invalid)?
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|mime| media_encoding(mime) == Some(BodyEncoding::Json))
+        {
+            return Ok(None);
+        }
+        return response
+            .get("schema")
+            .map(|schema| resolver.schema(schema))
+            .transpose();
+    }
+    let Some(content) = response.get("content") else {
+        return Ok(None);
+    };
+    let Some((media, encoding)) = json_content(content)? else {
         return Ok(None);
     };
     if encoding != BodyEncoding::Json
@@ -1028,6 +1051,7 @@ pub(crate) fn enrich(
     tool: &mut CompiledTool,
     group: &cluster::EndpointCluster<'_>,
     candidates: &[Candidate],
+    auth: &AuthContext,
 ) -> Result<(), ReifyError> {
     let Some(candidate) = generated_candidate(group, candidates) else {
         return Ok(());
@@ -1042,10 +1066,71 @@ pub(crate) fn enrich(
         .as_ref()
         .map(|_| json!("{body}"));
     tool.definition.output_schema = candidate.output.clone();
+    let credentials: Vec<_> = auth
+        .cookies
+        .values()
+        .chain(auth.csrf_tokens.values())
+        .chain(auth.custom_headers.values())
+        .map(String::as_str)
+        .chain(
+            auth.authorization_header
+                .iter()
+                .flat_map(|header| header.split_whitespace()),
+        )
+        .filter(|credential| !credential.is_empty())
+        .collect();
+    redact_schema_examples(&mut tool.definition.input_schema, &credentials, false);
+    if let Some(output) = &mut tool.definition.output_schema {
+        redact_schema_examples(output, &credentials, false);
+    }
     if let Some(metadata) = &mut tool.definition.metadata {
         metadata.tags.retain(|tag| tag != "observed");
         metadata.tags.push("openapi".into());
         metadata.source_endpoint = Some(candidate.template.clone());
     }
     tool.definition.validate()
+}
+
+fn redact_schema_examples(schema: &mut Value, credentials: &[&str], private: bool) {
+    match schema {
+        Value::Object(properties) => {
+            if private {
+                properties.remove("examples");
+            } else if let Some(examples) =
+                properties.get_mut("examples").and_then(Value::as_array_mut)
+            {
+                examples.retain(|example| {
+                    example.as_str().is_some_and(|value| {
+                        !credentials
+                            .iter()
+                            .any(|credential| value.contains(credential))
+                    })
+                });
+                if examples.is_empty() {
+                    properties.remove("examples");
+                }
+            }
+            for (key, value) in properties {
+                if key == "properties" || key == "patternProperties" {
+                    if let Some(fields) = value.as_object_mut() {
+                        for (name, field) in fields {
+                            redact_schema_examples(
+                                field,
+                                credentials,
+                                private || reify_core::security::hidden_name_is_private(name),
+                            );
+                        }
+                    }
+                } else if key != "examples" {
+                    redact_schema_examples(value, credentials, private);
+                }
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                redact_schema_examples(value, credentials, private);
+            }
+        }
+        _ => {}
+    }
 }

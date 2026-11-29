@@ -336,6 +336,9 @@ fn add_safe_schema_examples(
     }
     if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
         for (name, property_schema) in properties {
+            if reify_core::security::hidden_name_is_private(name) {
+                continue;
+            }
             let property_samples: Vec<_> = samples
                 .iter()
                 .filter_map(|sample| sample.get(name))
@@ -455,13 +458,15 @@ pub(crate) fn compile_with_graphql_schema(
     }
     for (key, values) in &cluster.path_parameters {
         let mut path_schema = schema::induce(values)?;
-        let mut example_budget = 1;
-        add_safe_schema_examples(
-            &mut path_schema,
-            &values.iter().collect::<Vec<_>>(),
-            auth,
-            &mut example_budget,
-        );
+        if !reify_core::security::hidden_name_is_private(key) {
+            let mut example_budget = 1;
+            add_safe_schema_examples(
+                &mut path_schema,
+                &values.iter().collect::<Vec<_>>(),
+                auth,
+                &mut example_budget,
+            );
+        }
         properties.insert(key.clone(), path_schema);
         required.insert(key.clone());
     }
@@ -1299,6 +1304,67 @@ mod tests {
         {"name":"q","kind":"string","required":true,"minLength":1,"maxLength":4096},
         {"name":"category","kind":"enum","required":false,"values":["all","science","arts"]}
     ]"#;
+
+    #[test]
+    fn credential_examples_exclude_private_body_fields_and_ancestors() {
+        let mut frame = captured_frame("[]");
+        frame.method = "POST".into();
+        frame.request_headers = HashMap::from([("content-type".into(), "application/json".into())]);
+        frame.request_body = Some(json!({
+            "password":"violet",
+            "api_key":"orchard",
+            "credentials":{"label":"cedar"},
+            "entries":[{"session":"maple","label":"public"}],
+            "label":"public",
+            "alias":"river"
+        }));
+        let mut cluster = search_cluster(&frame);
+        cluster.method = "POST".into();
+        cluster.query_parameters.clear();
+        let auth = AuthContext {
+            cookies: HashMap::from([("session".into(), "river".into())]),
+            ..AuthContext::default()
+        };
+        let tool = compile(&cluster, &auth, "create".into()).unwrap();
+        let body = &tool.definition.input_schema["properties"]["body"];
+        for pointer in [
+            "/properties/password",
+            "/properties/api_key",
+            "/properties/credentials/properties/label",
+            "/properties/entries/items/properties/session",
+            "/properties/alias",
+        ] {
+            let property = body.pointer(pointer).unwrap();
+            assert_eq!(property["type"], "string", "{pointer}");
+            assert!(property.get("examples").is_none(), "{pointer}: {property}");
+        }
+        assert_eq!(body["properties"]["label"]["examples"], json!(["public"]));
+        assert_eq!(
+            body["properties"]["entries"]["items"]["properties"]["label"]["examples"],
+            json!(["public"])
+        );
+    }
+
+    #[test]
+    fn credential_examples_exclude_private_path_parameter_names() {
+        let frame = captured_frame("[]");
+        let mut cluster = search_cluster(&frame);
+        cluster.path_template = "/items/{api_key}/{category}".into();
+        cluster.path_parameters = BTreeMap::from([
+            ("api_key".into(), vec![json!("orchard")]),
+            ("category".into(), vec![json!("public")]),
+        ]);
+        cluster.query_parameters.clear();
+        let tool = compile(&cluster, &AuthContext::default(), "read_item".into()).unwrap();
+        let properties = &tool.definition.input_schema["properties"];
+        assert_eq!(properties["api_key"]["type"], "string");
+        assert!(properties["api_key"].get("examples").is_none());
+        assert_eq!(properties["category"]["examples"], json!(["public"]));
+        assert_eq!(
+            tool.definition.input_schema["required"],
+            json!(["api_key", "category"])
+        );
+    }
 
     #[test]
     fn exact_get_form_refines_requiredness_bounds_and_public_enums() {
