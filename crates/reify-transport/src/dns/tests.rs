@@ -441,13 +441,17 @@ async fn hostname_tcp_native_and_raw_builders_share_one_authority_and_preserve_p
     peer.client = client_with(&peer.client, resolver.clone());
     peer.url.set_host(Some("localhost")).unwrap();
     peer.seed().await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     let response = peer.call("/").await;
     assert_eq!(response.version(), http::Version::HTTP_3);
     assert_eq!(response.bytes().await.unwrap(), "ok");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
     let response = peer.client.get(peer.url.clone()).send().await.unwrap();
     assert_eq!(response.version(), http::Version::HTTP_2);
     assert_eq!(response.bytes().await.unwrap(), "ok");
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    // Raw requests reuse the TCP connection established by the seed request.
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(peer.h2_connections.load(Ordering::SeqCst), 1);
     assert_eq!(peer.h2_calls.load(Ordering::SeqCst), 2);
     assert_eq!(peer.h3_calls.load(Ordering::SeqCst), 1);
     available(&resolver, 1).await;
