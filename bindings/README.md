@@ -108,10 +108,12 @@ decoding is implicit, and no response credentials are propagated to later calls.
 declared `outputSchema` on successful responses, including decoded gRPC-Web text
 output. A mismatch raises `REIFY_SCHEMA` before caching. Non-success HTTP statuses
 retain the raw transport behavior. Each session has an isolated cache of at most
-64 responses and 4 MiB total. Only successful anonymous GETs without caller
-headers or required auth keys qualify, and explicit HTTP freshness is required.
-`private`, `no-store`, `Set-Cookie`, and `Vary` bypass caching. Closing clears the
-cache and prevents accepted calls from refilling it. Cache hits still require
+64 responses and 4 MiB total. Only successful anonymous GETs without bodies,
+caller headers, or required auth keys qualify, and explicit HTTP freshness is
+required. `private`, `no-store`, and `Set-Cookie` bypass caching. `Vary` permits
+only `Accept-Encoding` and `Origin`, compared without case sensitivity; other
+fields bypass caching. Closing clears the cache and prevents accepted calls from
+refilling it. Cache hits still require
 valid arguments, an open client, admission, and an unexpired deadline.
 
 Both response types have explicit `.text()` and `.json()` helpers; bytes remain

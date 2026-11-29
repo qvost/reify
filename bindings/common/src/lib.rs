@@ -261,6 +261,7 @@ impl PreparedSession {
         let request = self.plan.render(arguments_json)?;
         let mut headers: Vec<(String, String)> = decode(headers_json)?;
         let cache_key = (request.method == "GET"
+            && request.body.is_none()
             && headers.is_empty()
             && self.plan.tool.execution.required_auth_keys.is_empty())
         .then(|| {

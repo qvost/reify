@@ -184,3 +184,40 @@ fn response_headers(response: &HttpResponse) -> Option<HeaderMap> {
 pub(crate) fn unavailable() -> ReifyError {
     ReifyError::ExecutionError("binding session unavailable or deadline exceeded".into())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{PreparedSession, TransportOptions, synthesize_json};
+    use reify_core::domain::CompiledTool;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn url_only_cache_admits_bodyless_gets_and_rejects_body_variants()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let catalog: Value = serde_json::from_str(&synthesize_json(
+            "http://127.0.0.1:1",
+            include_str!("../../fixtures/captures.json"),
+            None,
+            None,
+        )?)?;
+        let mut tool: CompiledTool = serde_json::from_value(catalog["tools"][0].clone())?;
+        tool.execution.query_param_mappings.clear();
+        tool.execution.upstream_url_template = "http://127.0.0.1:1/items".into();
+        for body in [None, Some(json!({"q":"{q}"}))] {
+            tool.execution.body_template = body.clone();
+            let session =
+                PreparedSession::new(&serde_json::to_string(&tool)?, TransportOptions::default())?;
+            for q in ["one", "two"] {
+                let arguments = json!({"q":q}).to_string();
+                let rendered = session.plan.render(&arguments)?;
+                assert_eq!(rendered.url.as_str(), "http://127.0.0.1:1/items");
+                if body.is_some() {
+                    assert_eq!(rendered.body, Some(json!({"q":q}).to_string()));
+                }
+                let call = session.prepare_call(&arguments, "[]")?;
+                assert_eq!(call.key.is_some(), body.is_none());
+            }
+        }
+        Ok(())
+    }
+}

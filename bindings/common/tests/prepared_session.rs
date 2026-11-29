@@ -143,3 +143,21 @@ async fn invalid_success_output_is_rejected_before_it_can_enter_cache() -> TestR
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
     Ok(())
 }
+
+#[tokio::test]
+async fn get_body_variants_never_reuse_a_url_only_response() -> TestResult {
+    let fixture = Fixture::start("Cache-Control: public, max-age=60").await?;
+    let mut tool = fixture.tool()?;
+    tool["execution"]["upstream_url_template"] = json!(format!("{}/items", fixture.url));
+    tool["execution"]["query_param_mappings"] = json!({});
+    tool["execution"]["body_template"] = json!({"q":"{q}"});
+    let session = api::PreparedSession::new(&tool.to_string(), Default::default())?;
+    for q in ["one", "two"] {
+        session
+            .prepare_call(&json!({"q":q}).to_string(), "[]")?
+            .execute()
+            .await?;
+    }
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
