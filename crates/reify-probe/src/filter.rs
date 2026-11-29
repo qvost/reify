@@ -1,44 +1,64 @@
 //! Conservative first-party scoping without unsafe registrable-domain guessing.
-use reify_core::domain::{CapturedFrame, ResourceType};
+use reify_core::{
+    domain::{CapturedFrame, ResourceType},
+    security::is_first_party_host,
+};
 use url::Url;
+
+const TRACKERS: &[&str] = &[
+    "google-analytics",
+    "doubleclick",
+    "segment.io",
+    "sentry",
+    "datadog",
+    "clarity.ms",
+    "mixpanel",
+    "intercom",
+    "hotjar",
+    "facebook.net",
+    "launchdarkly",
+    "telemetry",
+];
+
+pub(crate) fn blocked_urls(discovery: bool) -> Vec<String> {
+    TRACKERS
+        .iter()
+        .map(|tracker| format!("*{tracker}*"))
+        .chain(
+            discovery
+                .then_some(["ws://*", "wss://*"])
+                .into_iter()
+                .flatten()
+                .map(str::to_owned),
+        )
+        .collect()
+}
+
+pub(crate) fn nonessential_type(resource_type: &str) -> bool {
+    matches!(resource_type, "Image" | "Media" | "Font")
+}
+
+pub(crate) fn is_tracker(url: &Url) -> bool {
+    let lower = if url.as_str().bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(url.as_str().to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(url.as_str())
+    };
+    TRACKERS.iter().any(|tracker| lower.contains(tracker))
+}
 /// Host and its subdomains are first party. Sibling hosts are deliberately excluded.
 pub fn is_first_party(target: &Url, candidate: &Url) -> bool {
     let (Some(a), Some(b)) = (target.host_str(), candidate.host_str()) else {
         return false;
     };
-    matches!(candidate.scheme(), "http" | "https")
-        && (a == b
-            || (target.domain().is_some()
-                && b.strip_suffix(a)
-                    .is_some_and(|prefix| prefix.ends_with('.'))))
+    matches!(candidate.scheme(), "http" | "https") && is_first_party_host(a, b)
 }
 /// Discard static resources and known tracker URL substrings before retaining state.
 pub fn is_noise(url: &Url, resource_type: &str) -> bool {
     if is_static_type(resource_type) {
         return true;
     }
-    let lower = if url.as_str().bytes().any(|b| b.is_ascii_uppercase()) {
-        std::borrow::Cow::Owned(url.as_str().to_ascii_lowercase())
-    } else {
-        std::borrow::Cow::Borrowed(url.as_str())
-    };
-    if [
-        "google-analytics",
-        "doubleclick",
-        "segment.io",
-        "sentry",
-        "datadog",
-        "clarity.ms",
-        "mixpanel",
-        "intercom",
-        "hotjar",
-        "facebook.net",
-        "launchdarkly",
-        "telemetry",
-    ]
-    .iter()
-    .any(|s| lower.contains(s))
-    {
+    if is_tracker(url) {
         return true;
     }
     let path = url.path();
