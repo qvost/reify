@@ -2,11 +2,14 @@
 //! Documents are fixed execution data; captured variable values are never defaults.
 use graphql_parser::{
     parse_query,
-    query::{Definition, Document, OperationDefinition, Selection, SelectionSet, Type},
+    query::{
+        Definition, Directive, Document, OperationDefinition, Selection, SelectionSet, Type,
+        Value as QueryValue,
+    },
 };
 use reify_core::{
     ReifyError,
-    domain::{BodyEncoding, CapturedFrame, CompiledTool, ToolKind},
+    domain::{AuthContext, BodyEncoding, CapturedFrame, CompiledTool, ToolKind},
 };
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,6 +104,111 @@ fn bounded(query: &str) -> Result<(), ReifyError> {
     // The parser itself enforces its recursion limit. The byte limit bounds
     // token/AST allocation even for shallow documents with many definitions.
     Ok(())
+}
+
+fn credential_literal(value: &QueryValue<'_, String>, credentials: &[&str]) -> bool {
+    match value {
+        QueryValue::String(value) | QueryValue::Enum(value) => credentials
+            .iter()
+            .any(|credential| value.contains(credential)),
+        QueryValue::List(values) => values
+            .iter()
+            .any(|value| credential_literal(value, credentials)),
+        QueryValue::Object(values) => values
+            .values()
+            .any(|value| credential_literal(value, credentials)),
+        _ => false,
+    }
+}
+
+fn credential_directive(directives: &[Directive<'_, String>], credentials: &[&str]) -> bool {
+    directives.iter().any(|directive| {
+        directive
+            .arguments
+            .iter()
+            .any(|(_, value)| credential_literal(value, credentials))
+    })
+}
+
+fn credential_selection(set: &SelectionSet<'_, String>, credentials: &[&str]) -> bool {
+    set.items.iter().any(|selection| match selection {
+        Selection::Field(field) => {
+            field
+                .arguments
+                .iter()
+                .any(|(_, value)| credential_literal(value, credentials))
+                || credential_directive(&field.directives, credentials)
+                || credential_selection(&field.selection_set, credentials)
+        }
+        Selection::InlineFragment(fragment) => {
+            credential_directive(&fragment.directives, credentials)
+                || credential_selection(&fragment.selection_set, credentials)
+        }
+        Selection::FragmentSpread(spread) => credential_directive(&spread.directives, credentials),
+    })
+}
+
+fn known_credentials(auth: &AuthContext) -> Vec<&str> {
+    auth.cookies
+        .values()
+        .chain(auth.csrf_tokens.values())
+        .chain(auth.custom_headers.values())
+        .map(String::as_str)
+        .chain(
+            auth.authorization_header
+                .iter()
+                .flat_map(|header| header.split_whitespace()),
+        )
+        .filter(|credential| !credential.is_empty())
+        .collect()
+}
+
+fn reject_fixed_credentials(
+    query: &str,
+    document: &Document<'_, String>,
+    auth: &AuthContext,
+) -> Result<(), ReifyError> {
+    let credentials = known_credentials(auth);
+    if credentials.is_empty() {
+        return Ok(());
+    }
+    // Inspect decoded literals too, so GraphQL escapes cannot hide a secret.
+    // Reject the fixed document rather than rewriting its operation or defaults.
+    let contains = credentials.iter().any(|secret| query.contains(secret))
+        || document.definitions.iter().any(|definition| {
+            let (variables, directives, selections) = match definition {
+                Definition::Fragment(fragment) => {
+                    return credential_directive(&fragment.directives, &credentials)
+                        || credential_selection(&fragment.selection_set, &credentials);
+                }
+                Definition::Operation(operation) => match operation {
+                    OperationDefinition::Query(op) => (
+                        op.variable_definitions.as_slice(),
+                        op.directives.as_slice(),
+                        &op.selection_set,
+                    ),
+                    OperationDefinition::Mutation(op) => (
+                        op.variable_definitions.as_slice(),
+                        op.directives.as_slice(),
+                        &op.selection_set,
+                    ),
+                    OperationDefinition::Subscription(op) => (
+                        op.variable_definitions.as_slice(),
+                        op.directives.as_slice(),
+                        &op.selection_set,
+                    ),
+                    OperationDefinition::SelectionSet(set) => (&[][..], &[][..], set),
+                },
+            };
+            variables.iter().any(|variable| {
+                variable
+                    .default_value
+                    .as_ref()
+                    .is_some_and(|value| credential_literal(value, &credentials))
+            }) || credential_directive(directives, &credentials)
+                || credential_selection(selections, &credentials)
+        });
+    if contains { Err(invalid()) } else { Ok(()) }
 }
 fn index(schema: &Value) -> Result<Index<'_>, ReifyError> {
     let types = schema
@@ -645,6 +753,7 @@ pub(crate) fn enrich(
     tool: &mut CompiledTool,
     cluster: &crate::cluster::EndpointCluster<'_>,
     schema: Option<&Value>,
+    auth: &AuthContext,
 ) -> Result<(), ReifyError> {
     let frame = cluster.frames.first().copied().ok_or_else(invalid)?;
     let original_method = tool.execution.http_method.clone();
@@ -653,13 +762,14 @@ pub(crate) fn enrich(
         return Ok(());
     };
     let Some(query) = envelope["query"].as_str() else {
-        return enrich_persisted_query(tool, frame, &envelope);
+        return enrich_persisted_query(tool, frame, &envelope, auth);
     };
     bounded(query)?;
     let document = parse_query::<String>(query).map_err(|_| invalid())?;
     if document.definitions.len() > 128 {
         return Err(invalid());
     }
+    reject_fixed_credentials(query, &document, auth)?;
     let selected = selected_operation(&document, &envelope)?;
     let (kind, vars, selections) = match selected {
         OperationDefinition::Query(op) => (
@@ -794,8 +904,14 @@ pub(crate) fn enrich(
     if let Some(schema) = schema {
         let root = format!("{kind}Type");
         if let Some(key) = schema[&root]["name"].as_str() {
-            let output =
-                selection_schema(&types, &document, key, selections, 0, &mut BTreeSet::new())?;
+            let output = selection_schema(
+                &types,
+                &document,
+                key,
+                selections,
+                0,
+                &mut SelectionWork::new(),
+            )?;
             let output = json!({"type":"object","properties":{"data":nullable(output),"errors":{"type":"array","items":{"type":"object"}},"extensions":{"type":"object"}},"anyOf":[{"required":["data"]},{"required":["errors"]}],"additionalProperties":false});
             tool.definition.output_schema = Some(
                 if frame.is_websocket() || tool.execution_mode == ToolKind::StreamSubscription {
@@ -850,6 +966,7 @@ fn enrich_persisted_query(
     tool: &mut CompiledTool,
     frame: &CapturedFrame,
     envelope: &Value,
+    auth: &AuthContext,
 ) -> Result<(), ReifyError> {
     let persisted = persisted_query(envelope).ok_or_else(invalid)?;
     let original_method = tool.execution.http_method.clone();
@@ -888,16 +1005,34 @@ fn enrich_persisted_query(
             .retain(|value| value != &argument);
     }
 
-    let mut body = json!({"extensions":{"persistedQuery":persisted},"variables":"{variables}"});
+    let mut body = json!({"extensions":{"persistedQuery":{
+        "version":1,"sha256Hash":persisted["sha256Hash"]
+    }},"variables":"{variables}"});
     if let Some(operation_name) = envelope.get("operationName").and_then(Value::as_str) {
-        if !name(operation_name) {
+        if !name(operation_name)
+            || known_credentials(auth)
+                .iter()
+                .any(|credential| operation_name.contains(credential))
+        {
             return Err(invalid());
         }
         body["operationName"] = json!(operation_name);
     }
-    tool.execution.http_method = "POST".into();
     tool.execution.body_encoding = BodyEncoding::Json;
-    tool.execution.body_template = Some(body);
+    if frame.is_websocket() {
+        tool.definition.input_schema["properties"]["connection"] = json!({"type":"object","description":"Explicit connection_init payload. Supply {} when handshake headers provide authentication. Observed secrets are never replayed."});
+        tool.definition.input_schema["required"]
+            .as_array_mut()
+            .ok_or_else(invalid)?
+            .push(json!("connection"));
+        tool.execution.body_template = Some(
+            json!([{"type":"connection_init","payload":"{connection}"},{"id":"reify","type":"subscribe","payload":body}]),
+        );
+        tool.definition.description = tool.definition.description.replace("Does not coordinate acknowledgement-dependent protocols; requires SSE Accept for incremental delivery.", "Waits for connection_ack before subscribing, answers protocol pings, and returns only this operation's execution results; requires SSE Accept for incremental delivery.");
+    } else {
+        tool.execution.http_method = "POST".into();
+        tool.execution.body_template = Some(body);
+    }
     tool.is_mutation = tool.execution.is_mutation(tool.execution_mode);
     if let Some(metadata) = &mut tool.definition.metadata {
         metadata.tags.retain(|tag| {
@@ -906,7 +1041,9 @@ fn enrich_persisted_query(
             ]
             .contains(&tag.as_str())
         });
-        metadata.tags.push("post".into());
+        metadata
+            .tags
+            .push(tool.execution.http_method.to_ascii_lowercase());
         if tool.is_mutation {
             metadata.tags.push("mutation".into());
         }
@@ -920,10 +1057,10 @@ fn enrich_persisted_query(
         tool.definition.output_schema =
             Some(crate::schema::induce(std::slice::from_ref(response))?);
     }
-    tool.definition.description = tool
-        .definition
-        .description
-        .replace(&format!("using {original_method} "), "using POST ");
+    tool.definition.description = tool.definition.description.replace(
+        &format!("using {original_method} "),
+        &format!("using {} ", tool.execution.http_method),
+    );
     if tool.is_mutation && !original_mutation {
         tool.definition
             .description
@@ -952,19 +1089,36 @@ fn merge_selection_properties(target: &mut Map<String, Value>, selection: Value)
     }
 }
 
+// Every branch shares one operation budget. Cycle detection alone does not
+// bound the work of repeated sibling fragment spreads.
+struct SelectionWork {
+    fragments: BTreeSet<String>,
+    remaining: usize,
+}
+
+impl SelectionWork {
+    fn new() -> Self {
+        Self {
+            fragments: BTreeSet::new(),
+            remaining: 4096,
+        }
+    }
+}
+
 fn selection_schema(
     types: &Index<'_>,
     document: &Document<'_, String>,
     key: &str,
     set: &SelectionSet<'_, String>,
     depth: usize,
-    visited: &mut BTreeSet<String>,
+    work: &mut SelectionWork,
 ) -> Result<Value, ReifyError> {
     if depth >= 16 {
         return Err(invalid());
     }
     let mut properties = Map::new();
     for selection in &set.items {
+        work.remaining = work.remaining.checked_sub(1).ok_or_else(invalid)?;
         match selection {
             Selection::Field(field) => {
                 let ty = types
@@ -981,7 +1135,7 @@ fn selection_schema(
                         &field.selection_set,
                         depth + 1,
                         false,
-                        visited,
+                        work,
                     )?
                 } else {
                     json!({})
@@ -996,12 +1150,13 @@ fn selection_schema(
                     fragment_key,
                     &fragment.selection_set,
                     depth + 1,
-                    visited,
+                    work,
                 )?;
                 merge_selection_properties(&mut properties, selected);
             }
             Selection::FragmentSpread(spread)
-                if spread.directives.is_empty() && visited.insert(spread.fragment_name.clone()) =>
+                if spread.directives.is_empty()
+                    && work.fragments.insert(spread.fragment_name.clone()) =>
             {
                 if let Some(fragment) =
                     document
@@ -1024,11 +1179,11 @@ fn selection_schema(
                         fragment_key,
                         &fragment.selection_set,
                         depth + 1,
-                        visited,
+                        work,
                     )?;
                     merge_selection_properties(&mut properties, selected);
                 }
-                visited.remove(&spread.fragment_name);
+                work.fragments.remove(&spread.fragment_name);
             }
             _ => {}
         }
@@ -1043,26 +1198,18 @@ fn output_type(
     set: &SelectionSet<'_, String>,
     depth: usize,
     nonnull: bool,
-    visited: &mut BTreeSet<String>,
+    work: &mut SelectionWork,
 ) -> Result<Value, ReifyError> {
     if depth >= 32 {
         return Err(invalid());
     }
     if ty["kind"] == "NON_NULL" {
-        return output_type(
-            types,
-            document,
-            &ty["ofType"],
-            set,
-            depth + 1,
-            true,
-            visited,
-        );
+        return output_type(types, document, &ty["ofType"], set, depth + 1, true, work);
     }
     let result = if ty["kind"] == "LIST" {
-        json!({"type":"array","items":output_type(types,document,&ty["ofType"],set,depth+1,false,visited)?})
+        json!({"type":"array","items":output_type(types,document,&ty["ofType"],set,depth+1,false,work)?})
     } else if !set.items.is_empty() {
-        selection_schema(types, document, underlying(ty, 0)?, set, depth + 1, visited)?
+        selection_schema(types, document, underlying(ty, 0)?, set, depth + 1, work)?
     } else {
         type_schema(ty, types, true, 0)?
     };
@@ -1133,7 +1280,7 @@ mod tests {
             "Query",
             selections,
             0,
-            &mut BTreeSet::new(),
+            &mut SelectionWork::new(),
         )
         .expect("expanded output schema");
         let output = output.to_string();

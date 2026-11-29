@@ -752,7 +752,7 @@ pub(crate) fn compile_with_graphql_schema(
             required_auth_keys: auth_keys(auth),
         },
     };
-    crate::graphql::enrich(&mut tool, cluster, graphql_schema)?;
+    crate::graphql::enrich(&mut tool, cluster, graphql_schema, auth)?;
     Ok(tool)
 }
 fn protobuf_schema() -> Value {

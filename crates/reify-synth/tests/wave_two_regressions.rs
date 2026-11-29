@@ -173,6 +173,124 @@ fn distinct_get_persisted_hashes_produce_distinct_fixed_tools() {
     );
 }
 
+fn persisted_websocket(hash: &str) -> CapturedFrame {
+    let mut observed = frame(
+        "wss://example.com/graphql",
+        json!({"data":{"bookChanged":{"id":"7"}}}),
+    );
+    observed.status_code = 101;
+    observed.resource_type = ResourceType::WebSocket;
+    observed.response_headers = HashMap::from([
+        ("x-reify-stream".into(), "websocket".into()),
+        (
+            "x-reify-websocket-origin".into(),
+            "https://example.com".into(),
+        ),
+        (
+            "sec-websocket-protocol".into(),
+            "graphql-transport-ws".into(),
+        ),
+    ]);
+    observed.request_body = Some(json!([
+        {"type":"connection_init","payload":{"token":"captured-connection-secret"}},
+        {"id":"captured-id","type":"subscribe","payload":{
+            "operationName":"Changed",
+            "extensions":{"persistedQuery":{"version":1,"sha256Hash":hash}},
+            "variables":{"id":"captured-variable-secret"}
+        }}
+    ]));
+    observed
+}
+
+#[test]
+fn persisted_websocket_preserves_handshake_and_explicit_protocol_inputs() {
+    let hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let tools = synthesize(&[persisted_websocket(hash)], &AuthContext::default());
+    assert_eq!(tools.len(), 1);
+    let tool = &tools[0];
+    let prepared = PreparedTool::new(tool).expect("prepared persisted WebSocket operation");
+    assert_eq!(
+        tool.execution_mode,
+        reify_core::domain::ToolKind::WebSocketSubscription
+    );
+    assert!(
+        tool.is_mutation,
+        "WebSocket sends remain conservatively mutating"
+    );
+    let tags = &tool.definition.metadata.as_ref().expect("metadata").tags;
+    assert!(tags.iter().any(|tag| tag == "get"));
+    assert!(tags.iter().any(|tag| tag == "mutation"));
+    assert!(!tags.iter().any(|tag| tag == "post"));
+    let websocket = tool
+        .execution
+        .websocket
+        .as_ref()
+        .expect("handshake context");
+    assert_eq!(websocket.origin, "https://example.com");
+    assert_eq!(
+        websocket.subprotocol.as_deref(),
+        Some("graphql-transport-ws")
+    );
+    assert!(
+        prepared
+            .render(&json!({"variables":{"id":"live"}}))
+            .is_err()
+    );
+    let arguments = json!({"variables":{"id":"live"},"connection":{"token":"live-token"}});
+    let rendered = prepared
+        .render(&arguments)
+        .expect("explicit persisted subscription inputs");
+    assert_eq!(rendered.method, "GET");
+    assert_eq!(rendered.url.as_str(), "wss://example.com/graphql");
+    assert_eq!(
+        rendered.body.expect("protocol messages").as_ref(),
+        &json!([
+            {"type":"connection_init","payload":{"token":"live-token"}},
+            {"id":"reify","type":"subscribe","payload":{
+                "operationName":"Changed",
+                "extensions":{"persistedQuery":{"version":1,"sha256Hash":hash}},
+                "variables":{"id":"live"}
+            }}
+        ])
+    );
+    assert!(
+        !serde_json::to_string(tool)
+            .expect("public plan")
+            .contains("captured-")
+    );
+    prepared
+        .validate_websocket_message(&json!({"data":{"bookChanged":{"id":"8"}}}))
+        .expect("observed execution result schema");
+}
+
+#[test]
+fn persisted_websocket_hashes_produce_distinct_fixed_tools() {
+    let hashes = [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    ];
+    let captures = hashes.map(persisted_websocket);
+    let tools = synthesize(&captures, &AuthContext::default());
+    assert_eq!(tools.len(), 2);
+    let rendered_hashes: BTreeSet<_> = tools
+        .iter()
+        .map(|tool| {
+            let prepared = PreparedTool::new(tool).expect("prepared persisted subscription");
+            let arguments = json!({"variables":{},"connection":{}});
+            let rendered = prepared.render(&arguments).expect("persisted subscription");
+            rendered.body.expect("protocol messages")[1]["payload"]["extensions"]["persistedQuery"]
+                ["sha256Hash"]
+                .as_str()
+                .expect("fixed hash")
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(
+        rendered_hashes,
+        hashes.into_iter().map(str::to_owned).collect()
+    );
+}
+
 #[test]
 fn openapi_examples_exclude_private_properties_and_known_auth_values() {
     let auth = AuthContext {
@@ -233,4 +351,137 @@ fn openapi_examples_exclude_private_properties_and_known_auth_values() {
             .expect("response schema")["properties"]["label"]["examples"],
         json!(["rust"])
     );
+}
+
+#[test]
+fn graphql_fixed_documents_reject_known_credentials_with_redacted_errors() {
+    let secret = "violet-private-fixture";
+    let auth = AuthContext {
+        custom_headers: HashMap::from([("x-api-key".into(), secret.into())]),
+        ..AuthContext::default()
+    };
+    for query in [
+        r#"query Search { search(apiKey: "violet-private-fixture") { id } }"#,
+        r#"query Search { search(apiKey: "\u0076iolet-private-fixture") { id } }"#,
+        r#"query Search($key: String = "violet-private-fixture") { search(apiKey: $key) { id } }"#,
+        r#"query Search { search @context(auth: {keys: ["violet-private-fixture"]}) { id } }"#,
+        r#"query Search { search { ...Private } } fragment Private on Result { item(apiKey: "violet-private-fixture") }"#,
+    ] {
+        let mut observed = frame("https://example.com/graphql", json!({"data":{"search":[]}}));
+        observed.method = "POST".into();
+        observed.request_body = Some(json!({"query":query,"operationName":"Search"}));
+        let result = SynthEngine.synthesize(
+            &Target::new("https://example.com", None).expect("fixture target"),
+            &[observed],
+            &auth,
+        );
+        let error = match result {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("known credential must not become fixed query data"),
+        };
+        assert!(!error.contains(secret));
+        assert!(!error.contains("search(apiKey"));
+    }
+}
+
+#[test]
+fn graphql_explicit_credential_variables_remain_caller_inputs() {
+    let secret = "violet-private-fixture";
+    let auth = AuthContext {
+        custom_headers: HashMap::from([("x-api-key".into(), secret.into())]),
+        ..AuthContext::default()
+    };
+    let mut observed = frame("https://example.com/graphql", json!({"data":{"search":[]}}));
+    observed.method = "POST".into();
+    observed.request_body = Some(json!({
+        "query":"query Search($apiKey: String!) { search(apiKey: $apiKey) { id } }",
+        "variables":{"apiKey":secret}
+    }));
+    let tools = synthesize(&[observed], &auth);
+    assert_eq!(tools.len(), 1);
+    assert!(
+        !serde_json::to_string(&tools)
+            .expect("public plans")
+            .contains(secret)
+    );
+    let prepared = PreparedTool::new(&tools[0]).expect("prepared explicit inputs");
+    let arguments = json!({"variables":{"apiKey":"caller-credential"}});
+    let rendered = prepared
+        .render(&arguments)
+        .expect("caller credential variables");
+    assert_eq!(
+        rendered.body.expect("GraphQL envelope")["variables"]["apiKey"],
+        "caller-credential"
+    );
+}
+
+#[test]
+fn graphql_persisted_queries_drop_unvalidated_extension_siblings() {
+    let hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let mut post = frame("https://example.com/graphql", json!({"data":{"search":[]}}));
+    post.method = "POST".into();
+    post.request_body = Some(
+        json!({"operationName":"Search","extensions":{"persistedQuery":{
+        "version":1,"sha256Hash":hash,"authorization":"violet-private-fixture",
+        "unknown":{"credential":"hidden-extension-fixture"}
+    }},"variables":{}}),
+    );
+    let mut get = get_graphql(Some(hash));
+    get.url.query_pairs_mut().clear().append_pair(
+        "extensions",
+        &post.request_body.as_ref().expect("request envelope")["extensions"].to_string(),
+    );
+    let mut websocket = persisted_websocket(hash);
+    websocket.request_body.as_mut().expect("protocol messages")[1]["payload"]["extensions"] =
+        post.request_body.as_ref().expect("request envelope")["extensions"].clone();
+    for observed in [post, get, websocket] {
+        let tools = synthesize(&[observed], &AuthContext::default());
+        assert_eq!(tools.len(), 1);
+        let plan = serde_json::to_string(&tools).expect("public plans");
+        assert!(!plan.contains("violet-private-fixture"));
+        assert!(!plan.contains("hidden-extension-fixture"));
+        let prepared = PreparedTool::new(&tools[0]).expect("prepared persisted query");
+        let arguments =
+            if tools[0].execution_mode == reify_core::domain::ToolKind::WebSocketSubscription {
+                json!({"variables":{},"connection":{}})
+            } else {
+                json!({"variables":{}})
+            };
+        let rendered = prepared
+            .render(&arguments)
+            .expect("explicit operation inputs");
+        let body = rendered.body.expect("persisted envelope");
+        let persisted = if body.is_array() {
+            &body[1]["payload"]["extensions"]["persistedQuery"]
+        } else {
+            &body["extensions"]["persistedQuery"]
+        };
+        assert_eq!(persisted, &json!({"version":1,"sha256Hash":hash}));
+    }
+}
+
+#[test]
+fn graphql_persisted_operation_names_reject_known_credentials() {
+    let secret = "VioletPrivateFixture";
+    let auth = AuthContext {
+        custom_headers: HashMap::from([("x-api-key".into(), secret.into())]),
+        ..AuthContext::default()
+    };
+    let mut observed = get_graphql(Some(
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ));
+    observed
+        .url
+        .query_pairs_mut()
+        .append_pair("operationName", secret);
+    let result = SynthEngine.synthesize(
+        &Target::new("https://example.com", None).expect("fixture target"),
+        &[observed],
+        &auth,
+    );
+    let error = match result {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("known credential must not become a fixed persisted operation name"),
+    };
+    assert!(!error.contains(secret));
 }
