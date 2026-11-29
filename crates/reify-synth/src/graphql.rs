@@ -106,6 +106,58 @@ fn bounded(query: &str) -> Result<(), ReifyError> {
     Ok(())
 }
 
+fn credential_source(query: &str, credentials: &[&str]) -> bool {
+    // Identifier substrings are ordinary syntax, including short locale values
+    // such as `en` in `events`. Keep comments and literal source unmasked.
+    let bytes = query.as_bytes();
+    let mut names = Vec::new();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'#' {
+            while cursor < bytes.len() && !matches!(bytes[cursor], b'\r' | b'\n') {
+                cursor += 1;
+            }
+        } else if bytes[cursor] == b'"' {
+            let block = bytes.get(cursor..cursor + 3) == Some(b"\"\"\"".as_slice());
+            cursor += if block { 3 } else { 1 };
+            while cursor < bytes.len() {
+                if bytes[cursor] == b'\\' {
+                    cursor = (cursor + 2).min(bytes.len());
+                } else if block && bytes.get(cursor..cursor + 3) == Some(b"\"\"\"".as_slice()) {
+                    cursor += 3;
+                    break;
+                } else if !block && bytes[cursor] == b'"' {
+                    cursor += 1;
+                    break;
+                } else {
+                    cursor += 1;
+                }
+            }
+        } else if bytes[cursor].is_ascii_alphabetic() || bytes[cursor] == b'_' {
+            let start = cursor;
+            while cursor < bytes.len()
+                && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_')
+            {
+                cursor += 1;
+            }
+            names.push((start, cursor));
+        } else {
+            cursor += 1;
+        }
+    }
+    credentials.iter().any(|secret| {
+        query.match_indices(secret).any(|(start, _)| {
+            let end = start + secret.len();
+            names
+                .partition_point(|(name_start, _)| *name_start <= start)
+                .checked_sub(1)
+                .and_then(|index| names.get(index))
+                .filter(|(_, name_end)| end <= *name_end)
+                .is_none_or(|(name_start, name_end)| start == *name_start && end == *name_end)
+        })
+    })
+}
+
 fn credential_literal(value: &QueryValue<'_, String>, credentials: &[&str]) -> bool {
     match value {
         QueryValue::String(value) | QueryValue::Enum(value) => credentials
@@ -174,7 +226,7 @@ fn reject_fixed_credentials(
     }
     // Inspect decoded literals too, so GraphQL escapes cannot hide a secret.
     // Reject the fixed document rather than rewriting its operation or defaults.
-    let contains = credentials.iter().any(|secret| query.contains(secret))
+    let contains = credential_source(query, &credentials)
         || document.definitions.iter().any(|definition| {
             let (variables, directives, selections) = match definition {
                 Definition::Fragment(fragment) => {
@@ -1009,11 +1061,7 @@ fn enrich_persisted_query(
         "version":1,"sha256Hash":persisted["sha256Hash"]
     }},"variables":"{variables}"});
     if let Some(operation_name) = envelope.get("operationName").and_then(Value::as_str) {
-        if !name(operation_name)
-            || known_credentials(auth)
-                .iter()
-                .any(|credential| operation_name.contains(credential))
-        {
+        if !name(operation_name) || known_credentials(auth).contains(&operation_name) {
             return Err(invalid());
         }
         body["operationName"] = json!(operation_name);
