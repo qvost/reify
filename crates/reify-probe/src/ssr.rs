@@ -708,9 +708,17 @@ fn parse_html(html: &str) -> PageScan<'_> {
             if tag.name.eq_ignore_ascii_case("base") && page.base.is_none() {
                 page.base = attribute(tag.attrs, "href");
             }
-            // HTML form navigation is already available in the static document.
-            // Runtime handlers and framework boot markers still need Chromium.
+            // Search forms need live observation before synthesis can compile
+            // their executable query parameters.
             page.needs_browser |= tag.name.eq_ignore_ascii_case("iframe")
+                || (tag.name.eq_ignore_ascii_case("form")
+                    && attribute(tag.attrs, "action")
+                        .is_some_and(|action| !action.trim().is_empty())
+                    && attribute(tag.attrs, "method")
+                        .is_none_or(|method| method.eq_ignore_ascii_case("get")))
+                || (tag.name.eq_ignore_ascii_case("input")
+                    && attribute(tag.attrs, "type")
+                        .is_some_and(|kind| kind.eq_ignore_ascii_case("search")))
                 || attributes(tag.attrs).any(|(name, value)| {
                     ["data-reactroot", "data-server-rendered", "ng-version"]
                         .iter()
@@ -1507,7 +1515,7 @@ mod tests {
 
     #[tokio::test]
     async fn module_assets_are_inspected_with_the_same_security_limits_as_classic_scripts() {
-        let html = r#"<script type="module" src="/enhance.js"></script><form action="/search"><input type="search"></form>"#;
+        let html = r#"<script type="module" src="/enhance.js"></script><h1>Docs</h1>"#;
         let page = parse_html(html);
         assert!(!page.needs_browser);
         assert_eq!(page.scripts, ["/enhance.js"]);
@@ -1675,9 +1683,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn static_search_forms_and_inline_modules_use_the_ssr_path() {
+    async fn inline_modules_use_ssr_but_native_search_forms_require_observation() {
         for html in [
-            r#"<h1>Docs</h1><form action="/search"><input type="search" name="q"></form>"#,
             r#"<script type="module">document.body.classList.add('ready');</script>"#,
             r#"<script type="module">const imported = true; const prefetch = false;</script>"#,
             r#"<link rel="modulepreload" href="/ui.js"><script type="module">export const ready = true;</script>"#,
@@ -1685,6 +1692,7 @@ mod tests {
             assert!(from_response(response(html)).await.is_some(), "{html}");
         }
         for html in [
+            r#"<h1>Docs</h1><form action="/search"><input type="search" name="q"></form>"#,
             r#"<form action="/search" onsubmit="loadResults()"><input type="search"></form>"#,
             r#"<script type="module">fetch('/results')</script>"#,
             r#"<script type="module">import '/application.js';</script>"#,
@@ -1963,7 +1971,7 @@ mod tests {
                 r#"<form action="/search"><input name="q"></form>"#
             ))
             .await
-            .is_some()
+            .is_none()
         );
     }
 
