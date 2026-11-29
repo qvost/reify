@@ -197,7 +197,17 @@ pub(super) fn source_matches(
         .iter()
         .filter_map(|tool| tool.execution.pipeline.as_ref())
         .flat_map(|pipeline| &pipeline.steps)
-        .all(|step| source.tools.contains(&step.tool))
+        .all(|step| {
+            source
+                .tools
+                .iter()
+                .filter(|tool| tool.definition.name == step.tool.definition.name)
+                .any(|tool| {
+                    let mut tool = tool.clone();
+                    reify_synth::workflow::strip_observed_examples(&mut tool);
+                    tool == step.tool
+                })
+        })
 }
 
 struct Run {
@@ -239,6 +249,10 @@ mod tests {
             "definition":{"name":"create","description":"test","inputSchema":{"type":"object","properties":{}}},
             "execution":{"upstream_url_template":format!("{base}/create"),"http_method":"POST","query_param_mappings":{},"body_template":null,"required_auth_keys":[]}
         })).unwrap();
+        compile_twice(step)
+    }
+
+    fn compile_twice(step: CompiledTool) -> CompiledTool {
         let recipe: WorkflowRecipe = serde_json::from_value(json!({
             "name":"twice","description":"Create then create.","inputSchema":{"type":"object","properties":{}},
             "steps":[{"id":"first","tool":"create"},{"id":"second","tool":"create"}],
@@ -246,6 +260,69 @@ mod tests {
         })).unwrap();
         reify_synth::workflow::compile(&recipe, &[step]).unwrap()
     }
+
+    #[test]
+    fn source_matching_ignores_only_stripped_observed_examples() {
+        let mut source_tool = compiled("https://example.test")
+            .execution
+            .pipeline
+            .unwrap()
+            .steps
+            .remove(0)
+            .tool;
+        source_tool.definition.metadata = Some(reify_core::mcp::ToolMetadata {
+            tags: vec!["observed".into()],
+            source_endpoint: None,
+        });
+        source_tool.definition.input_schema = json!({
+            "type":"object","properties":{"label":{"type":"string","examples":["public"]}}
+        });
+        source_tool.definition.output_schema = Some(json!({
+            "type":"object","properties":{"label":{"type":"string","examples":["result"]}}
+        }));
+        let app = |tools| crate::store::CachedApp {
+            target: reify_core::domain::Target::new("https://example.test", None).unwrap(),
+            tools,
+            auth: AuthContext::default(),
+            created_at: Instant::now(),
+            ttl: Duration::from_secs(60),
+            rendered_document: None,
+        };
+        let recipe = app(vec![compile_twice(source_tool.clone())]);
+        let source = app(vec![source_tool.clone()]);
+        assert!(source_matches(&recipe, &source));
+
+        let mut changed = source.clone();
+        changed.tools[0].definition.input_schema["properties"]["label"]["examples"] =
+            json!(["different"]);
+        changed.tools[0].definition.output_schema.as_mut().unwrap()["properties"]["label"]["examples"] =
+            json!(["different"]);
+        assert!(source_matches(&recipe, &changed));
+
+        let mut changed = source.clone();
+        changed.tools[0].execution.upstream_url_template = "https://other.test/create".into();
+        assert!(!source_matches(&recipe, &changed));
+
+        let mut changed = source.clone();
+        changed.tools[0]
+            .execution
+            .required_auth_keys
+            .push("authorization".into());
+        assert!(!source_matches(&recipe, &changed));
+
+        let mut changed = source;
+        changed.tools[0].definition.input_schema["properties"]["label"]["type"] = json!("number");
+        assert!(!source_matches(&recipe, &changed));
+
+        source_tool.definition.metadata.as_mut().unwrap().tags = vec!["openapi".into()];
+        let recipe = app(vec![compile_twice(source_tool.clone())]);
+        let mut source = app(vec![source_tool]);
+        assert!(source_matches(&recipe, &source));
+        source.tools[0].definition.input_schema["properties"]["label"]["examples"] =
+            json!(["different"]);
+        assert!(!source_matches(&recipe, &source));
+    }
+
     async fn stalled_upstream() -> (String, Arc<Notify>, tokio::task::JoinHandle<()>) {
         let received = Arc::new(Notify::new());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

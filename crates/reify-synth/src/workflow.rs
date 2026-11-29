@@ -43,7 +43,7 @@ fn strip_examples(schema: &mut Value) {
 }
 
 /// Keep captured request values out of workflow schemas that pin observed tools.
-pub(crate) fn strip_observed_examples(tool: &mut CompiledTool) {
+pub fn strip_observed_examples(tool: &mut CompiledTool) {
     if !observed_tool(tool) {
         return;
     }
