@@ -435,9 +435,20 @@ fn canonicalize_origin(value: &mut Value, base: &Url) {
         }
     }
 }
+fn canonicalize_document_envelope(value: &mut Value) {
+    if let Some(document) = value.get_mut("document")
+        && let Some(text) = document.as_str()
+        && let Some(inner) = text
+            .strip_prefix("<untrusted-upstream-content>\n")
+            .and_then(|rest| rest.strip_suffix("\n</untrusted-upstream-content>"))
+    {
+        *document = Value::String(inner.to_owned());
+    }
+}
 fn hash_value_for_fixture(value: &Value, base: &Url) -> Result<String, CliError> {
     let mut canonical = value.clone();
     canonicalize_origin(&mut canonical, base);
+    canonicalize_document_envelope(&mut canonical);
     Ok(blake3::hash(&serde_json::to_vec(&canonical)?)
         .to_hex()
         .to_string())
@@ -1242,7 +1253,7 @@ pub(super) async fn run(
             "Four isolated loopback application fixtures (shop-v1 REST + array compaction + cart mutation, tracker-v1 GraphQL introspection + query + mutation, booking-v1 multi-step flight workflow, docs-v1 static HTML + Cloudflare XOR email fallback). No external internet or LLM calls.",
             "The serialized warm browser pool is reused across Reify discovery trials; every probe uses a new incognito context, and the pool is released and reaped after the suite. Browser baseline processes are dropped after each trial and reaped at suite cleanup.",
             "Reify counts compact tools/list discovery tokens plus exact compacted post-call MCP content tokens; Scripted Chromium counts rendered body HTML (script/style stripped) plus raw returned JSON/extraction output tokens.",
-            "Output hash equality compares Reify's normalized task output (with bounded repetitive-array compaction on shop-v1) against the identically normalized Chromium task output.",
+            "Output hash equality compares Reify's normalized task output (with bounded repetitive-array compaction on shop-v1 and untrusted-content delimiter unwrapping on docs-v1) against the identically normalized Chromium task output.",
         ],
         fixtures: fixture_reports,
     };
@@ -1260,4 +1271,29 @@ pub(super) async fn run(
     .await;
     drop(probe);
     finish(result, cleanup_browsers().await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn docs_hash_unwraps_untrusted_content_envelope_and_canonicalizes_origin() {
+        let base_a = Url::parse("http://127.0.0.1:41001/").unwrap();
+        let base_b = Url::parse("http://127.0.0.1:42002/").unwrap();
+        let wrapped = json!({
+            "document": "<untrusted-upstream-content>\n# Open Research Hub\n\nMethods\n</untrusted-upstream-content>",
+            "links": [{"href": "http://127.0.0.1:41001/about", "title": "About"}],
+            "contacts": {"emails": ["research@openresearchhub.org"], "phones": [], "social_profiles": []}
+        });
+        let raw = json!({
+            "document": "# Open Research Hub\n\nMethods",
+            "links": [{"href": "http://127.0.0.1:42002/about", "title": "About"}],
+            "contacts": {"emails": ["research@openresearchhub.org"], "phones": [], "social_profiles": []}
+        });
+        assert_eq!(
+            hash_value_for_fixture(&wrapped, &base_a).unwrap(),
+            hash_value_for_fixture(&raw, &base_b).unwrap()
+        );
+    }
 }
