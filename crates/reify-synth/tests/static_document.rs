@@ -103,6 +103,34 @@ fn hydration_json_is_not_misclassified_as_a_wire_api() {
 }
 
 #[test]
+fn next_data_prefetch_json_is_not_misclassified_as_a_wire_api() {
+    let target = Target::new("https://react.dev/", None).unwrap();
+    let next_data = CapturedFrame {
+        id: Uuid::new_v4(),
+        url: Url::parse("https://react.dev/_next/data/build-123/reference/react.json").unwrap(),
+        method: "GET".into(),
+        request_headers: HashMap::new(),
+        request_body: None,
+        status_code: 200,
+        response_headers: HashMap::from([("content-type".into(), "application/json".into())]),
+        response_body: Some(json!({"pageProps": {"title": "React"}, "__N_SSG": true})),
+        timestamp: Utc::now(),
+        resource_type: ResourceType::Fetch,
+    };
+    assert!(next_data.is_ssr_projection());
+    let output = SynthEngine::new()
+        .synthesize(&target, &[next_data], &AuthContext::default())
+        .unwrap();
+    assert_eq!(output.tools.len(), 4);
+    assert!(
+        output
+            .tools
+            .iter()
+            .all(|tool| tool.execution_mode != ToolKind::WireRpc)
+    );
+}
+
+#[test]
 fn discovered_pages_become_deterministic_scoped_granular_readers() {
     let target = Target::new("https://example.com/", None).unwrap();
     let urls: Vec<_> = [

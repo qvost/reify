@@ -42,6 +42,12 @@ pub fn is_noise(url: &Url, resource_type: &str) -> bool {
         return true;
     }
     let path = url.path();
+    if path.starts_with("/_next/data/")
+        || path.starts_with("/_next/static/")
+        || path == "/_next/image"
+    {
+        return true;
+    }
     [
         ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".avif", ".css", ".woff",
         ".woff2", ".ttf", ".otf", ".mp4", ".webm", ".mp3", ".wav", ".ogg", ".m4a",

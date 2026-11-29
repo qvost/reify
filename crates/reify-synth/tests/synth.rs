@@ -201,6 +201,9 @@ fn test_path_parameter_clustering() {
         parameterize_path("/users/1/users/2/").0,
         "/users/{user_id}/users/{user_id_2}/"
     );
+    assert_eq!(parameterize_path("/3/search.html").0, "/3/search.html");
+    assert!(parameterize_path("/3/search.html").1.is_empty());
+    assert_eq!(parameterize_path("/3/items/42").0, "/3/items/{item_id}");
 }
 #[test]
 fn clustering_preserves_origins_methods_trailing_slashes_and_repeated_queries() {

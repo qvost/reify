@@ -55,6 +55,13 @@ fn static_noise_and_tracker_filtering() {
     ] {
         assert!(!filter::is_noise(&url(endpoint), "Fetch"));
     }
+    for next_asset in [
+        "https://react.dev/_next/data/OD-iUkfVH2gz8tvhfi-rWJ/reference/react.json",
+        "https://react.dev/_next/static/chunks/main.json",
+        "https://react.dev/_next/image?url=%2Fhero.png",
+    ] {
+        assert!(filter::is_noise(&url(next_asset), "Fetch"));
+    }
 }
 #[test]
 fn first_party_scope_has_hostname_boundaries() {

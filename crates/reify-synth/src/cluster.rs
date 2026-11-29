@@ -39,7 +39,7 @@ pub fn cluster_key(cluster: &EndpointCluster<'_>) -> String {
         cluster.method, cluster.origin, cluster.path_template, cluster.operation
     )
 }
-fn dynamic(segment: &str) -> Option<&'static str> {
+fn dynamic(segment: &str, resource: &str) -> Option<&'static str> {
     if segment.len() == 10 && NaiveDate::parse_from_str(segment, "%Y-%m-%d").is_ok() {
         Some("date")
     } else if (!segment.is_empty()
@@ -48,7 +48,10 @@ fn dynamic(segment: &str) -> Option<&'static str> {
             .unwrap_or(segment)
             .bytes()
             .all(|c| c.is_ascii_digit())
-        && segment != "-")
+        && segment != "-"
+        // Keep short leading version prefixes such as `/3/search.html` static when
+        // no preceding resource segment exists.
+        && !(resource.is_empty() && segment.len() <= 3 && !segment.starts_with('-')))
         || Uuid::parse_str(segment).is_ok()
         || (segment.len() >= 16 && segment.bytes().all(|c| c.is_ascii_hexdigit()))
     {
@@ -64,7 +67,7 @@ pub fn parameterize_path(path: &str) -> (String, BTreeMap<String, Value>) {
     let mut segments = Vec::new();
     let mut resource = String::new();
     for segment in path.split('/') {
-        if let Some(kind) = dynamic(segment) {
+        if let Some(kind) = dynamic(segment, &resource) {
             let base = if resource.is_empty() {
                 kind.to_owned()
             } else {

@@ -161,11 +161,17 @@ impl CapturedFrame {
                 .is_some_and(|v| v == "websocket")
     }
     /// Whether this frame is an extracted JSON projection of an HTML document
-    /// rather than an observed network request to an API.
+    /// or Next.js route-data prefetch payload rather than an application API.
     pub fn is_ssr_projection(&self) -> bool {
         self.response_headers
             .keys()
             .any(|header| header.eq_ignore_ascii_case("x-reify-ssr-state"))
+            || (self.method.eq_ignore_ascii_case("GET")
+                && (self.url.path().starts_with("/_next/data/")
+                    || self.response_body.as_ref().is_some_and(|body| {
+                        body.get("__N_SSG").and_then(Value::as_bool) == Some(true)
+                            || body.get("__N_SSP").and_then(Value::as_bool) == Some(true)
+                    })))
     }
 
     /// Detect JSON MIME types, including structured `+json` suffixes. An already
