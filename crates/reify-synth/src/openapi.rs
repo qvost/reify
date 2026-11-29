@@ -525,7 +525,7 @@ fn candidate(
                     return Ok(None);
                 }
                 // Repeated-key serialization emits no query parameter for an empty array.
-                if mandatory && array && schema["minItems"].as_u64().unwrap_or(0) == 0 {
+                if mandatory && array && schema["minItems"].as_f64().is_none_or(|min| min < 1.0) {
                     schema["minItems"] = json!(1);
                 }
                 let base = snake(name);

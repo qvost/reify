@@ -371,6 +371,17 @@ fn form_url_template(
     }
 }
 
+fn ensure_nonempty_required_array(schema: &mut Value) {
+    if schema["type"] == "array" && schema["minItems"].as_f64().is_none_or(|min| min < 1.0) {
+        schema["minItems"] = json!(1);
+    }
+    if let Some(branches) = schema.get_mut("anyOf").and_then(Value::as_array_mut) {
+        for branch in branches {
+            ensure_nonempty_required_array(branch);
+        }
+    }
+}
+
 fn schema_matches_form(schema: &Value, hint: &FormControlHint, samples: &[Value]) -> bool {
     if samples.iter().any(|sample| {
         let Some(value) = sample.as_str() else {
@@ -678,7 +689,11 @@ pub(crate) fn compile_with_graphql_schema(
                 }
             }
         } else {
-            inferred
+            let mut schema = inferred;
+            if parameter_required {
+                ensure_nonempty_required_array(&mut schema);
+            }
+            schema
         };
         if !parameter_required
             && hint.is_none()

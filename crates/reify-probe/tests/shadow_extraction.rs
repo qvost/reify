@@ -105,3 +105,54 @@ async fn rendered_snapshot_flattens_open_shadow_roots_and_sanitizes_children() {
     );
     upstream.abort();
 }
+
+#[tokio::test]
+async fn large_attributes_are_not_double_counted_in_rendered_snapshot() {
+    let Some(listener) = environment::loopback_listener().await else {
+        return;
+    };
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let big_attr = "x".repeat(300 * 1024);
+    let page_html = format!(
+        r#"<!doctype html><html><body><div id="root" data-blob="{big_attr}"></div>
+        <div style="position:fixed;width:1px;height:1px;overflow:hidden">Fixed hidden noise</div>
+        <div style="clip-path:circle(0)">Clipped circle noise</div>
+        <script>
+          const root = document.getElementById('root');
+          const p = document.createElement('p');
+          p.textContent = 'Visible payload after large attribute';
+          root.appendChild(p);
+        </script></body></html>"#
+    );
+    let upstream = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().route(
+                "/",
+                get(move || {
+                    let page_html = page_html.clone();
+                    async move { Html(page_html) }
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    });
+    let target = Target::new(&base, None).unwrap();
+    let Ok(output) = ProbeEngine::new()
+        .probe(&target, Duration::from_secs(15))
+        .await
+    else {
+        upstream.abort();
+        return;
+    };
+    let rendered = output.rendered_document.expect("rendered snapshot");
+    assert!(
+        rendered
+            .html
+            .contains("Visible payload after large attribute")
+    );
+    assert!(!rendered.html.contains("Fixed hidden noise"));
+    assert!(!rendered.html.contains("Clipped circle noise"));
+    upstream.abort();
+}

@@ -787,3 +787,41 @@ fn optional_endpoint_queries_remain_explicit_inputs_to_captured_workflows() {
         Some("q=new+query")
     );
 }
+
+#[test]
+fn operational_endpoints_drop_on_non_operational_goals_and_keep_explicit_multi_cluster_matches() {
+    let telemetry = frame("https://crates.io/api/v1/analytics?crate=serde", "GET");
+    let target = Target::new("https://crates.io", Some("get serde crate".into())).unwrap();
+    let fallback = SynthEngine
+        .synthesize(
+            &target,
+            std::slice::from_ref(&telemetry),
+            &AuthContext::default(),
+        )
+        .unwrap();
+    assert_eq!(fallback.primary_tool_name, "read_document");
+
+    let heartbeat = frame("https://crates.io/api/v1/heartbeat", "GET");
+    let explicit = Target::new("https://crates.io", Some("inspect analytics".into())).unwrap();
+    let matched = SynthEngine
+        .synthesize(&explicit, &[telemetry, heartbeat], &AuthContext::default())
+        .unwrap();
+    assert_eq!(matched.tools.len(), 1);
+    assert_eq!(matched.primary_tool_name, "get_analytics");
+}
+
+#[test]
+fn repeated_observed_required_query_arrays_reject_empty_lists() {
+    let frames = [
+        frame("https://example.test/pets?tags=dog&tags=cat", "GET"),
+        frame("https://example.test/pets?tags=bird&tags=fish", "GET"),
+    ];
+    let tool = compiled(&frames, &AuthContext::default());
+    assert_eq!(tool.definition.input_schema["required"], json!(["tags"]));
+    assert_eq!(
+        tool.definition.input_schema["properties"]["tags"]["minItems"],
+        1
+    );
+    assert!(render(&tool, &json!({"tags": []})).is_err());
+    assert!(render(&tool, &json!({"tags": ["dog"]})).is_ok());
+}

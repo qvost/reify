@@ -1316,3 +1316,26 @@ async fn public_keyword_search_name_is_not_mistaken_for_a_credential_key() {
                 && frame.response_headers.contains_key("x-reify-form-controls"))
     );
 }
+
+#[tokio::test]
+async fn custom_role_button_respects_formmethod_and_formaction_and_non_html_controls() {
+    let Some(fixture) = Fixture::new(
+        r#"
+        <div role="button" formmethod="post" onclick="fetch('/api/unsafe-post')">Search</div>
+        <div role="button" formaction="https://evil.test/delete" onclick="fetch('/api/unsafe-action')">Search</div>
+        <svg role="button"><title>Search</title></svg>
+        <div role="button" tabindex="0" onclick="fetch('/api/search?q=safe')">Search</div>
+        "#
+        .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("search")).await else {
+        return;
+    };
+    fixture.assert_no_unsafe_requests();
+    assert_eq!(output.frames.len(), 1);
+    assert_eq!(output.frames[0].url.path(), "/api/search");
+}

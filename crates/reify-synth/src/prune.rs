@@ -96,6 +96,38 @@ pub struct EndpointScore {
     /// Operational noise should never become an agent tool.
     pub noise: bool,
 }
+const OPERATIONAL_PATHS: &[&str] = &[
+    "config",
+    "configuration",
+    "bootstrap",
+    "telemetry",
+    "heartbeat",
+    "health",
+    "healthcheck",
+    "analytics",
+    "tracking",
+    "metric",
+    "ping",
+    "metadata",
+    "manifest",
+    "flag",
+    "sentry",
+    "stats",
+];
+
+fn path_has_operational(path: &BTreeSet<String>) -> bool {
+    OPERATIONAL_PATHS
+        .iter()
+        .any(|word| path.contains(&stem(word)))
+}
+
+fn goal_names_operational(path: &BTreeSet<String>, goal: &BTreeSet<String>) -> bool {
+    OPERATIONAL_PATHS.iter().any(|word| {
+        let word = stem(word);
+        path.contains(&word) && goal.contains(&word)
+    })
+}
+
 /// Score path/query/body/response field names without reading scalar payload values.
 /// Lexical-pattern initialization errors use `ReifyError`.
 pub fn score(
@@ -161,26 +193,7 @@ pub fn score(
             .iter()
             .all(|frame| crate::compiler::is_verified_search(frame));
     let goal = keywords(goal.unwrap_or(""));
-    let noise = [
-        "config",
-        "configuration",
-        "bootstrap",
-        "telemetry",
-        "heartbeat",
-        "health",
-        "healthcheck",
-        "analytics",
-        "tracking",
-        "metric",
-        "ping",
-        "metadata",
-        "manifest",
-        "flag",
-        "sentry",
-        "stats",
-    ]
-    .iter()
-    .any(|word| path.contains(&stem(word)));
+    let noise = path_has_operational(&path);
     let read_only = READ_ACTIONS.iter().any(|word| goal.contains(*word)) && !mutating_goal;
     let mutation_penalty = if read_only && reify_core::domain::is_mutating_method(&cluster.method) {
         1000
@@ -224,18 +237,22 @@ pub fn select<'a>(
     goal: Option<&str>,
 ) -> Result<Vec<&'a EndpointCluster<'a>>, ReifyError> {
     let mut scored = Vec::new();
+    let mut all_noise = !clusters.is_empty();
+    let goal_stems = keywords(goal.unwrap_or(""));
     for cluster in clusters {
         let score = score(cluster, goal)?;
+        all_noise &= score.noise;
         if score.relevant && !score.noise {
             scored.push((cluster, score, cluster_key(cluster)));
         }
     }
-    if scored.is_empty() && clusters.len() == 1 && goal.is_some_and(|goal| !goal.trim().is_empty())
-    {
-        let cluster = &clusters[0];
-        let score = score(cluster, goal)?;
-        if score.relevant && score.noise {
-            return Ok(vec![cluster]);
+    if scored.is_empty() && all_noise && !goal_stems.is_empty() {
+        for cluster in clusters {
+            let path = stems(&cluster.path_template);
+            let score = score(cluster, goal)?;
+            if score.relevant && goal_names_operational(&path, &goal_stems) {
+                scored.push((cluster, score, cluster_key(cluster)));
+            }
         }
     }
     scored.sort_by(|(_, a, ka), (_, b, kb)| b.score.cmp(&a.score).then_with(|| ka.cmp(kb)));

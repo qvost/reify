@@ -93,11 +93,16 @@ impl Document {
     /// Render visible prose. A section matches a heading's text or ID without
     /// regard to case and ends at the next heading of equal or higher rank.
     pub fn markdown(&self, section: Option<&str>) -> String {
+        let visible_root = |el: ElementRef<'_>| !hidden(el) && !el.ancestors().any(hidden_node);
         let root = self
             .html
             .select(&self.rules.main)
-            .next()
-            .or_else(|| self.html.select(&self.rules.article).next())
+            .find(|el| visible_root(*el))
+            .or_else(|| {
+                self.html
+                    .select(&self.rules.article)
+                    .find(|el| visible_root(*el))
+            })
             .or_else(|| self.html.select(&self.rules.body).next());
         let Some(body) = root else {
             return String::new();
@@ -443,15 +448,36 @@ fn is_visually_hidden_name(name: &str) -> bool {
 }
 
 fn style_property<'a>(style: &'a str, property: &str) -> Option<&'a str> {
-    style
-        .split(';')
-        .rev()
-        .filter_map(|declaration| declaration.split_once(':'))
-        .find_map(|(name, value)| {
-            name.trim()
-                .eq_ignore_ascii_case(property)
-                .then(|| value.split('!').next().unwrap_or(value).trim())
-        })
+    let mut fallback = None;
+    for declaration in style.split(';').rev() {
+        let Some((name, raw)) = declaration.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case(property) {
+            continue;
+        }
+        let (value, priority) = raw
+            .split_once('!')
+            .map_or((raw.trim(), ""), |(v, p)| (v.trim(), p.trim()));
+        if priority.eq_ignore_ascii_case("important") {
+            return Some(value);
+        }
+        if fallback.is_none() {
+            fallback = Some(value);
+        }
+    }
+    fallback
+}
+
+fn px_or_zero(value: &str) -> Option<f32> {
+    let trimmed = value.trim();
+    if trimmed == "0" {
+        return Some(0.0);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower
+        .strip_suffix("px")
+        .and_then(|number| number.trim().parse::<f32>().ok())
 }
 
 fn inline_hidden(style: &str) -> bool {
@@ -476,8 +502,7 @@ fn inline_hidden(style: &str) -> bool {
         .is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "absolute" | "fixed"));
     let offscreen = ["left", "top"].into_iter().any(|property| {
         style_property(style, property)
-            .and_then(|value| value.strip_suffix("px"))
-            .and_then(|value| value.trim().parse::<f32>().ok())
+            .and_then(px_or_zero)
             .is_some_and(|value| value <= -1_000.0)
     });
     if position && offscreen {
@@ -489,22 +514,27 @@ fn inline_hidden(style: &str) -> bool {
             .chars()
             .filter(|character| !character.is_whitespace())
             .collect();
-        compact.eq_ignore_ascii_case("rect(0,0,0,0)")
-            || compact.eq_ignore_ascii_case("rect(0px,0px,0px,0px)")
+        [
+            "rect(0,0,0,0)",
+            "rect(0px,0px,0px,0px)",
+            "rect(0000)",
+            "rect(0px0px0px0px)",
+        ]
+        .iter()
+        .any(|pattern| compact.eq_ignore_ascii_case(pattern))
     });
     let clip_path = style_property(style, "clip-path").is_some_and(|value| {
         let compact: String = value
             .chars()
             .filter(|character| !character.is_whitespace())
             .collect();
-        ["inset(50%)", "circle(0)", "circle(0px)"]
-            .iter()
-            .any(|pattern| compact.eq_ignore_ascii_case(pattern))
+        let lower = compact.to_ascii_lowercase();
+        matches!(lower.as_str(), "inset(50%)" | "inset(100%)" | "circle(0)")
+            || lower.starts_with("circle(0px")
     });
     let one_pixel_box = ["width", "height"].into_iter().all(|property| {
         style_property(style, property)
-            .and_then(|value| value.strip_suffix("px"))
-            .and_then(|value| value.trim().parse::<f32>().ok())
+            .and_then(px_or_zero)
             .is_some_and(|value| (0.0..=1.0).contains(&value))
     });
     let clipped_overflow = style_property(style, "overflow")
@@ -646,6 +676,8 @@ struct Markdown {
     space: bool,
     quotes: usize,
     lists: Vec<Option<i64>>,
+    cell_depth: usize,
+    pending_bullet: Option<String>,
     after_anchor: bool,
 }
 
@@ -663,9 +695,17 @@ impl Markdown {
                     self.lists.pop();
                     self.line(if self.lists.is_empty() { 2 } else { 1 });
                 }
-                "li" => self.line(1),
+                "li" => {
+                    self.pending_bullet = None;
+                    self.line(1);
+                }
                 "a" => self.after_anchor = true,
-                "td" | "th" => self.write(" |"),
+                "td" | "th" => {
+                    self.cell_depth = self.cell_depth.saturating_sub(1);
+                    self.breaks = 0;
+                    self.space = false;
+                    self.write(if self.text.ends_with(' ') { "|" } else { " |" });
+                }
                 "tr" => self.line(1),
                 "table" => self.line(2),
                 _ if is_block(name) || heading_level(name).is_some() => self.line(2),
@@ -694,12 +734,16 @@ impl Markdown {
                     self.line(1);
                     self.write("|");
                 }
-                "td" | "th" => self.space = true,
+                "td" | "th" => {
+                    self.cell_depth = self.cell_depth.saturating_add(1);
+                    self.space = true;
+                }
                 "blockquote" => {
                     self.line(2);
                     self.quotes += 1;
                 }
                 "ul" | "ol" => {
+                    self.pending_bullet = None;
                     self.line(if self.lists.is_empty() { 2 } else { 1 });
                     self.lists.push(
                         (name == "ol")
@@ -715,7 +759,7 @@ impl Markdown {
                     } else {
                         marker.push_str("- ");
                     }
-                    self.write(&marker);
+                    self.pending_bullet = Some(marker);
                 }
                 "pre" | "code" => {
                     let code = el.text().collect::<String>();
@@ -752,6 +796,12 @@ impl Markdown {
     }
 
     fn line(&mut self, breaks: usize) {
+        if self.cell_depth > 0 {
+            if !self.text.ends_with('|') {
+                self.space = true;
+            }
+            return;
+        }
         self.breaks = self.breaks.max(breaks);
         self.space = false;
     }
@@ -767,6 +817,7 @@ impl Markdown {
     }
 
     fn write(&mut self, text: &str) {
+        let prefix = self.pending_bullet.take();
         if self.breaks > 0 || self.text.is_empty() {
             if !self.text.is_empty() {
                 for _ in 0..self.breaks {
@@ -776,10 +827,18 @@ impl Markdown {
             for _ in 0..self.quotes.min(12) {
                 self.text.push_str("> ");
             }
+            self.space = false;
+        } else if self.space && !self.text.ends_with(' ') {
+            self.text.push(' ');
+            self.space = false;
+        }
+        self.breaks = 0;
+        if let Some(bullet) = prefix {
+            self.text.push_str(&bullet);
+            self.space = false;
         } else if self.space && !self.text.ends_with(' ') {
             self.text.push(' ');
         }
-        self.breaks = 0;
         self.space = false;
         self.after_anchor = false;
         self.text.push_str(text);
@@ -931,6 +990,48 @@ mod tests {
                 .title,
             "Visible label"
         );
+    }
+
+    #[test]
+    fn markdown_handles_important_hidden_rules_block_table_cells_and_nested_lists() {
+        let url = Url::parse("https://example.com/").unwrap();
+        let document = Document::parse(
+            br#"
+                <main hidden><p>Hidden main should be skipped</p></main>
+                <main>
+                  <p style="display:none !important; display:block">Important hidden</p>
+                  <p style="position:absolute; left:-2000PX">Uppercase offscreen</p>
+                  <p style="position:fixed; width:0; height:0; overflow:clip">Zero size fixed</p>
+                  <p style="position:absolute; clip:rect(0 0 0 0); width:1px; height:1px">Space rect clipped</p>
+                  <p style="clip-path:inset(100%)">Inset clipped</p>
+                  <ul><li><ul><li>Only nested item</li></ul></li></ul>
+                  <table>
+                    <tr><th>Col</th><th>Empty</th><th>Block</th></tr>
+                    <tr><td><p>First</p><br><p>Line</p></td><td></td><td><p>Done</p></td></tr>
+                  </table>
+                </main>
+            "#,
+            &url,
+        )
+        .unwrap();
+
+        let markdown = document.markdown(None);
+        for hidden in [
+            "Hidden main should be skipped",
+            "Important hidden",
+            "Uppercase offscreen",
+            "Zero size fixed",
+            "Space rect clipped",
+            "Inset clipped",
+        ] {
+            assert!(
+                !markdown.contains(hidden),
+                "{hidden:?} leaked in {markdown:?}"
+            );
+        }
+        assert!(markdown.contains("  - Only nested item"));
+        assert!(!markdown.contains("- \n"));
+        assert!(markdown.contains("| Col | Empty | Block |\n| First Line | | Done |"));
     }
 
     #[test]

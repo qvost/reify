@@ -46,11 +46,11 @@ const RENDERED_DOM_SNAPSHOT: &str = r#"(()=>{
   if(style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||Number(style.opacity)===0)return true;
   const rect=element.getBoundingClientRect();
   if((style.position==='absolute'||style.position==='fixed')&&(rect.right< -1000||rect.bottom< -1000))return true;
-  const clipped=style.clip.replace(/\s/g,'').toLowerCase()==='rect(0px,0px,0px,0px)'
-   ||style.clipPath.replace(/\s/g,'').toLowerCase()==='inset(50%)'
-   ||style.clipPath.replace(/\s/g,'').toLowerCase()==='circle(0px)';
+  const clipPath=style.clipPath.replace(/\s/g,'').toLowerCase();
+  if(clipPath==='inset(50%)'||clipPath==='inset(100%)'||clipPath==='circle(0)'||clipPath.startsWith('circle(0px'))return true;
+  const clipped=style.clip.replace(/\s/g,'').toLowerCase()==='rect(0px,0px,0px,0px)';
   return clipped&&(rect.width<=1||rect.height<=1)
-   ||(style.position==='absolute'&&(rect.width<=1&&rect.height<=1)&&(style.overflow==='hidden'||style.overflow==='clip'));
+   ||((style.position==='absolute'||style.position==='fixed')&&(rect.width<=1&&rect.height<=1)&&(style.overflow==='hidden'||style.overflow==='clip'));
  };
  const copy=(source,depth)=>{
   if(depth>maxDepth||nodes>=maxNodes||remaining<=0)return '';
@@ -74,7 +74,10 @@ const RENDERED_DOM_SNAPSHOT: &str = r#"(()=>{
   }
   if(source.nodeType!==Node.ELEMENT_NODE)return '';
   const tag=source.localName.toLowerCase();
-  if(blocked.has(tag)||source.namespaceURI==='http://www.w3.org/2000/svg'||source.hasAttribute('hidden')||source.getAttribute('aria-hidden')==='true'||visuallyHidden(source))return '';
+  if(blocked.has(tag)||source.namespaceURI==='http://www.w3.org/2000/svg'||source.hasAttribute('hidden')||(source.getAttribute('aria-hidden')||'').toLowerCase()==='true'||visuallyHidden(source))return '';
+  const baseCost=bytes(`<${tag}>`)+(voidTags.has(tag)?0:bytes(`</${tag}>`));
+  if(baseCost>remaining)return '';
+  remaining-=baseCost;
   let attributes='';
   for(const attr of Array.from(source.attributes)){
    const name=attr.name.toLowerCase();
@@ -87,9 +90,6 @@ const RENDERED_DOM_SNAPSHOT: &str = r#"(()=>{
   }
   const opening=`<${tag}${attributes}>`;
   const closing=voidTags.has(tag)?'':`</${tag}>`;
-  const wrapperCost=bytes(opening)+bytes(closing);
-  if(wrapperCost>remaining)return '';
-  remaining-=wrapperCost;
   if(tag==='a'){
    const href=source.getAttribute('href');
    if(href)try{links.push(new URL(href,location.href).href)}catch{}

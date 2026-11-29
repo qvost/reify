@@ -156,6 +156,15 @@ fn required_query_arrays_reject_empty_values_before_request_rendering() {
             .1,
         "dog"
     );
+
+    let float_min = json!({"openapi":"3.0.3","paths":{"/pets":{"get":{"parameters":[
+        {"in":"query","name":"tags","required":true,"schema":{"type":"array","minItems":2.0,"items":{"type":"string"}}}
+    ]}}}});
+    let float_catalog = tools(&[spec(float_min)], None).unwrap();
+    assert_eq!(
+        rest(&float_catalog)[0].definition.input_schema["properties"]["tags"]["minItems"],
+        json!(2.0)
+    );
 }
 
 #[test]

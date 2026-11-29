@@ -97,9 +97,9 @@
         if (element.type === "reset" || element.hasAttribute("download")) return false;
         if (element.hasAttribute("href") && (!safeUrl(element.getAttribute("href")) ||
             (element.target && element.target !== "_self"))) return false;
-        if (element.hasAttribute("formmethod") && element.formMethod.toLowerCase() !== "get") return false;
-        if (element.hasAttribute("formtarget") && element.formTarget !== "_self") return false;
-        if (element.hasAttribute("formaction") && !safeUrl(element.formAction)) return false;
+        if (element.hasAttribute("formmethod") && (element.formMethod || element.getAttribute("formmethod") || "").toLowerCase() !== "get") return false;
+        if (element.hasAttribute("formtarget") && (element.formTarget || element.getAttribute("formtarget") || "") !== "_self") return false;
+        if (element.hasAttribute("formaction") && !safeUrl(element.formAction || element.getAttribute("formaction") || "")) return false;
         const form = formOf(element);
         if (!form) return !/(?:^|\W)submit(?:$|\W)/i.test(metadata(element));
         if (forbidden.test(metadata(form) + " " + form.textContent) ||
@@ -239,7 +239,8 @@
     }
     if (inputOnly) return { acted: false };
     const button = controls
-        .find(element => (["button", "submit"].includes(element.type) || element.matches('[role="button"]')) &&
+        .find(element => typeof element.click === "function" &&
+            (["button", "submit"].includes(element.type) || element.matches('[role="button"]')) &&
             discovery.test(metadata(element)) && element.getAttribute("aria-expanded") !== "true" && safe(element) &&
             !(element.matches('[role="button"]') && !element.matches("button, input") &&
                 element.getAttribute("type")?.toLowerCase() === "submit") &&
@@ -247,7 +248,7 @@
     if (button) {
         const form = formOf(button);
         const destination = form ? formProperty(form, "action") : null;
-        setTimeout(() => { if (safe(button)) button.click(); }, 0);
+        setTimeout(() => { if (location.href === page && safe(button)) button.click(); }, 0);
         return { acted: true, page, reveal: !form, destination, form: formShape(form) };
     }
     if (tabs.length) return activate(tabs.slice(0, 3), element => tab(element) && inactive(element));
