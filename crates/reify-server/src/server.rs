@@ -30,7 +30,7 @@ pub(crate) const SEARCH_RENDER_BUDGET: Duration = Duration::from_secs(12);
 /// the same mount and healing paths. No external mocking runtime is required.
 pub trait AppBuilder: Send + Sync + 'static {
     /// Opt in to credential-free rendering of an observed, same-origin search GET.
-    /// The proxy supplies already-fetched HTML and enforces an eight-second deadline.
+    /// The proxy supplies already-fetched HTML and enforces a twelve-second deadline.
     /// Implementations must reject cross-origin traffic and all mutation methods.
     fn render_document(
         &self,

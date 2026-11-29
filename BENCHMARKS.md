@@ -649,7 +649,7 @@ JSON files matched stdout byte for byte. Raw JSON and same-run Markdown are in
 `/tmp/reify-v2-bench-{catalog,multiapp,corpus}/`. Audit, build, gate, profile,
 review and live evidence are local artifacts under `target/wave2-validation/`.
 
-### Live outcomes and publishing restriction
+### Historical live outcomes (earlier release)
 
 The supplied 25-site gauntlet ran on `a5e0611aba6ffa3fb38ec52d8c9d6365e6a3b9ee`, executable SHA-256
 `2cbcde3957c75f736e6425af7a3f194fb776ed5505f0a927a8a0195db73eeb4f`. It mounted 24/25 sites and
@@ -678,4 +678,79 @@ The final live checks were not all clean:
   Direct rendering reached the four-second deadline. The local renderer security
   regression passed; the live hydration check did not.
 
-The conditional push was withheld because these live checks did not all pass.
+The push was withheld at that stage because those live checks did not all pass. The final hardening release results follow.
+
+
+## Final hardening release
+
+Measured on 2026-11-30 from source commit `e243e52d0cacbf14945febed34a02b401b8360e3` on Linux x86-64 with 16 logical CPUs and Chrome/156.0.8078.4. The `24,216,304`-byte release uses Fat LTO, optimization level 3, one codegen unit, abort-on-panic, and stripped symbols. Its SHA-256 is `08444f1d739ce4570f58a1e447d5cef940c58edc240534c98f2c198a7836396f`; the installed `/home/qvost/.cargo/bin/reify` had the same digest. `reify doctor --json` exited 0. Raw Cargo.lock SHA-256 is `cc824f9881426e430e0f500a4a67fcec5684ef0cf6e682df05e61aa234e921f9`.
+
+Each suite used five alternating trials, twenty warm tasks per trial, and 100 ms pacing outside timed calls. All exited 0 with zero unexpected errors and 100% output parity across 900 checked pairs. The independent audit matched each JSON report byte-for-byte with stdout and checked fixture, harness, and lock digests.
+
+| Suite | Checked pairs | Errors | Parity | Report SHA-256 | Fixture BLAKE3 | Harness BLAKE3 |
+| --- | ---: | ---: | ---: | --- | --- | --- |
+| `catalog-v1` | 100 | 0 | 100% | `f3718e184fc8a97102a6bd5851833fb0b8488d05c541e26243eb4af7ec5bde7a` | `8893bcc490c84271c09013efb6cb35b1a3473e78eee0b3f9e38f9c00120d6924` | `46d4798d6666540d58b4e226efef8fa2f141358ef4697809dade926a13cbdd20` |
+| `multi-app-v1` | 400 | 0 | 100% | `12eae49e404e9c1cb2ffbca187cff72c9af94449485baf89ead499d2519a372b` | `5022b118abeb7aca2246256ddb201197cad6eb963f7117699fc8fa17fe748baf` | `4933ebe51f531e76fa8e1bb30909ac48508e73146b6c712df104f6e697491ff2` |
+| `corpus-v1` | 400 | 0 | 100% | `a6ebec526fd6a75949e4236ebe6d480b3cc0157ae7d772b2f59fdd3ea7b531f8` | `9a9612f2b69e6085faa5da534714cff94944bbc09d80d71f055f6b67b2bf0ecd` | `3d33073178448b867270a36b67f54348292fc77bca195c35d5f03caf33995ab2` |
+
+Raw Cargo.lock BLAKE3: `7cdbc715744ea5d8650818afe7468209815776ae167cdaddb2040539a920c069`. Reports and artifacts are in `/tmp/reify-overnight-bench-catalog/`, `/tmp/reify-overnight-bench-multiapp/`, and `/tmp/reify-overnight-bench-corpus/`.
+
+### Catalog timings
+
+| Measure | Reify p50 / p95 (ms) | Chromium p50 / p95 (ms) |
+| --- | ---: | ---: |
+| Cold readiness | 481.461 / 632.368 | 172.961 / 178.743 |
+| Warm calls | 0.532 / 0.785 | 2.559 / 3.146 |
+
+Input classification accuracy was 100.0% (100/100) on both sides; errors were zero.
+
+### Multi-app timings
+
+| Fixture | Reify warm p50 / p95 (ms) | Chromium warm p50 / p95 (ms) | Output match |
+| --- | ---: | ---: | :---: |
+| `shop-v1` | 2.554 / 3.210 | 7.739 / 9.600 | true |
+| `tracker-v1` | 0.907 / 1.260 | 2.658 / 3.240 | true |
+| `booking-v1` | 0.797 / 1.114 | 3.679 / 4.631 | true |
+| `docs-v1` | 0.836 / 1.107 | 1.329 / 1.634 | true |
+
+### Corpus timings
+
+| Fixture | Reify warm p50 / p95 (ms) | Chromium warm p50 / p95 (ms) | Output parity |
+| --- | ---: | ---: | :---: |
+| `ssr-hydration-v1` | 0.772 / 1.118 | 2.903 / 3.705 | true |
+| `auth-csrf-v1` | 0.844 / 1.134 | 2.885 / 3.486 | true |
+| `drift-heal-v1` | 0.516 / 0.702 | 2.780 / 3.496 | true |
+| `stream-sse-v1` | 0.610 / 0.911 | 2.164 / 2.587 | true |
+
+### Final live checks
+
+The final installed build was verified with source commit
+`e243e52d0cacbf14945febed34a02b401b8360e3` and SHA-256
+`08444f1d739ce4570f58a1e447d5cef940c58edc240534c98f2c198a7836396f`. With
+`REIFY_RENDER_SEARCH=1`, Python 3 search `q=rust` returned `search_3_html`
+results in 2,030 characters; mount took 3.395s and the call took 2.131s. Open
+Library's `search_json` returned Hobbit results in 404 characters; mount took
+14.576s and the call took 0.826s. The renderer deadline regression passed with a
+result after 8.5s and cancellation at 12s.
+
+A corrected 36-site subset of the 40-URL matrix recorded 32 successful tool
+calls on source commit `387a62bb15f9f896753995a24dd71ae4bde5b011`, binary
+SHA-256 `684c39873746dc5f2d7fd6373688c9b4629bd6b9ae74f9ae3f2f7759a598b0ac`.
+PyPI, Starlette, Uvicorn, and GraphQLZero were omitted from that subset. PyPI
+returned browser-verification/bridge guidance and was not retried; Starlette and
+Uvicorn had DNS failures; GraphQLZero returned HTTP 400 with an Apollo CSRF
+refusal. Sphinx passed on a separate call when its observed optional query
+arguments were supplied. The original Pydantic URL redirected to another origin
+and remained refused; an explicit mount of the canonical `pydantic.dev` URL
+returned 10,992 characters. Petstore returned 131 pets, four missing the
+schema-required `name`; Reify rejected that response.
+
+Three fresh Open Library mounts on source commit
+`26c6e1bde7e6263e8c07cce65b101ae7b3a98c35` and binary SHA-256
+`fe6ed0e055208decfe4933dc00a7cfb9d8e7fb6e7bf71dc06c1fb6c28c7e3f74` each
+exposed `search_json` and returned Hobbit results. Mount times were 18.482s,
+17.856s, and 21.875s. The final release also passed one fresh `search_json`
+call. The final renderer has a bounded twelve-second total cap; its origin,
+GET-only, credential stripping, and no-redirect checks are unchanged.
+
+The initial full 40-URL pass on source commit `be7451b45b1725a2e424b3927d28403a36357b23`, binary SHA-256 `ec18322ed5543c008fefb9256d068a8a0d3b462765756abc814a77090f0d4b60`, recorded PyPI challenge guidance. No challenge or anti-bot gate was bypassed.

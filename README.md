@@ -121,53 +121,27 @@ required, and a failed sample stops the run. The [benchmark guide](BENCHMARKS.md
 defines the timing boundaries, baseline, tokenizer, held-out schema cases, and
 evidence format.
 
-The following release verification was measured on November 29, 2026, from
-code `be95b66598250038d15c6a7d6146c7a9913ec6b8` on Linux x86-64 with 16 logical
-CPUs and `Chrome/156.0.8078.4`. All three suites used five alternating
-trials, twenty warm tasks per trial, and 100 ms pacing outside timing. All exited
-0 with zero errors and matching outputs for all 900 timed task pairs. The release
-and installed executable have SHA-256
-`dca1880d478447d0ab2c748dac3ffb712f2f2e99f216279984b0273a22832402`.
-The [live checks](BENCHMARKS.md#live-outcomes-and-publishing-restriction) found
-upstream access failures and a Python search-rendering timeout.
+The final Fat-LTO release verification was measured on November 30, 2026, from
+code commit `e243e52d0cacbf14945febed34a02b401b8360e3` on Linux x86-64 with 16
+logical CPUs and Chrome/156.0.8078.4. The `24,216,304`-byte release binary and
+installed executable have SHA-256
+`08444f1d739ce4570f58a1e447d5cef940c58edc240534c98f2c198a7836396f`. The raw
+Cargo.lock SHA-256 is
+`cc824f9881426e430e0f500a4a67fcec5684ef0cf6e682df05e61aa234e921f9`.
 
-**1. `catalog-v1` (5 alternating trials, 100 timed warm calls per side):**
+All three benchmark suites used five alternating trials, twenty warm tasks per
+trial, and 100 ms pacing outside timing. They exited 0 with zero errors and
+matching outputs for all 900 checked pairs.
 
-| Metric | Reify HTTP MCP | Scripted Chromium and DOM constraints |
-| --- | ---: | ---: |
-| Cold p50 / p95 (ms) | 483.373 / 759.521 | 245.284 / 247.216 |
-| Warm p50 / p95 (ms) | 0.402 / 0.583 | 2.244 / 2.850 |
-| Discovery context tokens, p50 | 224 | 536 |
-| Input classification | 100.0% (100/100) | 100.0% (100/100) |
-| Errors | 0 | 0 |
+| Suite | Checked pairs | Output parity | Errors | Report SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| `catalog-v1` | 100 | 100% | 0 | `f3718e184fc8a97102a6bd5851833fb0b8488d05c541e26243eb4af7ec5bde7a` |
+| `multi-app-v1` | 400 | 100% | 0 | `12eae49e404e9c1cb2ffbca187cff72c9af94449485baf89ead499d2519a372b` |
+| `corpus-v1` | 400 | 100% | 0 | `a6ebec526fd6a75949e4236ebe6d480b3cc0157ae7d772b2f59fdd3ea7b531f8` |
 
-**2. `multi-app-v1` (`--suite multi-app`, 5 alternating trials × 20 warm tasks per app):**
-
-| Fixture | Output match | Complete (Reify / DOM) | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
-| --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
-| `shop-v1` (REST + array compaction + mutation) | true | true / true | 3 / 3 | 1807 | 79177 | 2.256 / 3.060 | 7.257 / 9.131 |
-| `tracker-v1` (GraphQL introspection + query + mutation) | true | true / true | 2 / 2 | 684 | 170 | 0.662 / 0.875 | 2.011 / 2.646 |
-| `booking-v1` (Multi-step flight booking workflow) | true | true / true | 1 / 3 | 996 | 342 | 0.761 / 1.496 | 2.998 / 7.004 |
-| `docs-v1` (Static HTML + Cloudflare XOR email) | true | true / true | 1 / 3 | 678 | 762 | 0.553 / 0.738 | 0.755 / 1.004 |
-
-**3. `corpus-v1` (`--suite corpus`, 5 alternating trials × 20 warm calls per fixture):**
-
-| Fixture | Output match | Complete (Reify / DOM) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) | Discovery tokens (Reify / DOM) |
-| --- | :---: | :---: | ---: | ---: | ---: |
-| `ssr-hydration-v1` (`__NEXT_DATA__` + cursor API) | true | true / true | 0.698 / 0.904 | 1.944 / 2.472 | 217 / 187 |
-| `auth-csrf-v1` (Cookie + CSRF workflow, zero leak) | true | true / true | 0.672 / 0.875 | 2.145 / 2.750 | 347 / 68 |
-| `drift-heal-v1` (`404` -> passive healing -> retry) | true | true / true | 0.414 / 0.534 | 2.029 / 2.699 | 223 / 39 |
-| `stream-sse-v1` (`text/event-stream` 3 events) | true | true / true | 0.458 / 0.603 | 1.486 / 1.877 | 216 / 56 |
-
-Round trips count Reify tool calls versus scripted Chromium task steps. The
-booking macro executes three upstream requests in one tool call; `inspect_page`
-retrieves document text, links, and contacts in one call and one fetch.
-
-Cold Reify readiness includes SSR admission, Chromium observation, compilation,
-and mounting.
-Browser readiness does not compile an MCP server. Warm calls verify complete results
-and upstream work. These controlled local observations do not establish a global
-ranking or a general speedup on arbitrary websites.
+The [benchmark guide](BENCHMARKS.md#final-hardening-release) records the audited
+latencies, fixture and harness digests, live checks, and output locations. These
+controlled local fixtures do not establish performance on arbitrary websites.
 
 ## Use streaming, workflows, and community profiles
 
