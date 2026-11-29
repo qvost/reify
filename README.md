@@ -121,18 +121,23 @@ required, and a failed sample stops the run. The [benchmark guide](BENCHMARKS.md
 defines the timing boundaries, baseline, tokenizer, held-out schema cases, and
 evidence format.
 
-The following release verification comes from that guide (November 29, 2026,
-audited code `ee6472e`, Linux x86-64, 16 logical CPUs,
-`HeadlessChrome/156.0.8078.4`). All three suites used 100 ms pacing outside
-timing and ran cleanly with zero errors:
+The following release verification was measured on November 29, 2026, from
+code `be95b66598250038d15c6a7d6146c7a9913ec6b8` on Linux x86-64 with 16 logical
+CPUs and `Chrome/156.0.8078.4`. All three suites used five alternating
+trials, twenty warm tasks per trial, and 100 ms pacing outside timing. All exited
+0 with zero errors and matching outputs for all 900 timed task pairs. The release
+and installed executable have SHA-256
+`dca1880d478447d0ab2c748dac3ffb712f2f2e99f216279984b0273a22832402`.
+The [live checks](BENCHMARKS.md#live-outcomes-and-publishing-restriction) found
+upstream access failures and a Python search-rendering timeout.
 
 **1. `catalog-v1` (5 alternating trials, 100 timed warm calls per side):**
 
 | Metric | Reify HTTP MCP | Scripted Chromium and DOM constraints |
 | --- | ---: | ---: |
-| Cold readiness p50 / p95 | 462.657 ms / 515.279 ms | 82.994 ms / 86.418 ms |
-| Warm dispatch p50 / p95 | 0.763 ms / 0.966 ms | 2.842 ms / 3.486 ms |
-| Discovery context, `cl100k_base` tokens | 224 | 536 |
+| Cold p50 / p95 (ms) | 483.373 / 759.521 | 245.284 / 247.216 |
+| Warm p50 / p95 (ms) | 0.402 / 0.583 | 2.244 / 2.850 |
+| Discovery context tokens, p50 | 224 | 536 |
 | Input classification | 100.0% (100/100) | 100.0% (100/100) |
 | Errors | 0 | 0 |
 
@@ -140,25 +145,26 @@ timing and ran cleanly with zero errors:
 
 | Fixture | Output match | Complete (Reify / DOM) | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
 | --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
-| `shop-v1` (REST + array compaction + mutation) | true | true / true | 3 / 3 | 1797 | 79177 | 3.803 / 5.022 | 12.828 / 15.784 |
-| `tracker-v1` (GraphQL introspection + query + mutation) | true | true / true | 2 / 2 | 684 | 170 | 1.200 / 1.652 | 3.042 / 4.188 |
-| `booking-v1` (Multi-step flight booking workflow) | true | true / true | 1 / 3 | 973 | 342 | 1.116 / 1.456 | 4.212 / 5.534 |
-| `docs-v1` (Static HTML + Cloudflare XOR email) | true | true / true | 1 / 3 | 603 | 686 | 1.036 / 1.330 | 1.268 / 1.697 |
+| `shop-v1` (REST + array compaction + mutation) | true | true / true | 3 / 3 | 1807 | 79177 | 2.256 / 3.060 | 7.257 / 9.131 |
+| `tracker-v1` (GraphQL introspection + query + mutation) | true | true / true | 2 / 2 | 684 | 170 | 0.662 / 0.875 | 2.011 / 2.646 |
+| `booking-v1` (Multi-step flight booking workflow) | true | true / true | 1 / 3 | 996 | 342 | 0.761 / 1.496 | 2.998 / 7.004 |
+| `docs-v1` (Static HTML + Cloudflare XOR email) | true | true / true | 1 / 3 | 678 | 762 | 0.553 / 0.738 | 0.755 / 1.004 |
 
 **3. `corpus-v1` (`--suite corpus`, 5 alternating trials × 20 warm calls per fixture):**
 
 | Fixture | Output match | Complete (Reify / DOM) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) | Discovery tokens (Reify / DOM) |
 | --- | :---: | :---: | ---: | ---: | ---: |
-| `ssr-hydration-v1` (`__NEXT_DATA__` + cursor API) | true | true / true | 1.242 / 1.534 | 3.559 / 4.339 | 217 / 187 |
-| `auth-csrf-v1` (Cookie + CSRF workflow, zero leak) | true | true / true | 1.186 / 1.499 | 3.373 / 4.366 | 347 / 68 |
-| `drift-heal-v1` (`404` -> passive healing -> retry) | true | true / true | 0.700 / 0.871 | 3.509 / 4.234 | 223 / 39 |
-| `stream-sse-v1` (`text/event-stream` 3 events) | true | true / true | 0.837 / 1.102 | 2.451 / 3.001 | 216 / 56 |
+| `ssr-hydration-v1` (`__NEXT_DATA__` + cursor API) | true | true / true | 0.698 / 0.904 | 1.944 / 2.472 | 217 / 187 |
+| `auth-csrf-v1` (Cookie + CSRF workflow, zero leak) | true | true / true | 0.672 / 0.875 | 2.145 / 2.750 | 347 / 68 |
+| `drift-heal-v1` (`404` -> passive healing -> retry) | true | true / true | 0.414 / 0.534 | 2.029 / 2.699 | 223 / 39 |
+| `stream-sse-v1` (`text/event-stream` 3 events) | true | true / true | 0.458 / 0.603 | 1.486 / 1.877 | 216 / 56 |
 
 Round trips count Reify tool calls versus scripted Chromium task steps. The
 booking macro executes three upstream requests in one tool call; `inspect_page`
 retrieves document text, links, and contacts in one call and one fetch.
 
-Cold Reify readiness includes live Chromium discovery, compilation, and mounting.
+Cold Reify readiness includes SSR admission, Chromium observation, compilation,
+and mounting.
 Browser readiness does not compile an MCP server. Warm calls verify complete results
 and upstream work. These controlled local observations do not establish a global
 ranking or a general speedup on arbitrary websites.
@@ -244,10 +250,10 @@ packages. With Python 3.10+, Node 24.12+, npm, and Rust available, run:
 scripts/verify-bindings.sh
 ```
 
-On November 29, 2026, this verifier passed 15 shared Rust binding tests, all 12
+On November 29, 2026, this verifier passed 22 shared Rust binding tests, all 14
 Python tests against both the installed wheel and an offline source-archive
-rebuild, and all 11 Node tests against the packed and installed native addon on
-Node 24.12.0 and CPython 3.14. Generated TypeScript declarations matched and
+rebuild, and all 14 Node tests against the packed and installed native addon on
+Node 24.12.0 and CPython 3.14.10. Generated TypeScript declarations matched and
 strict TypeScript checks passed. These package checks used development builds on
 Linux x86-64. See the [binding contract](bindings/README.md) for supported APIs
 and the [benchmark guide](BENCHMARKS.md) for the separately verified release CLI.

@@ -39,9 +39,10 @@ appropriate local environment for that existing launcher.
 The embedded `catalog-v1` fixture serves one HTML search form and one JSON GET
 endpoint from ephemeral IPv4 loopback ports. The endpoint returns the query,
 category, and twelve deterministic records. Two page-initiated API calls show
-the compiler inputs with and without the optional category. The interactive
-`search` goal forces Chromium discovery and can induce a further real form
-request. Captured traffic goes through the existing probe, synthesis,
+the compiler inputs with and without the optional category. SSR admission
+inspects the page first. The native GET search form requires Chromium observation
+and can induce a further real form request. Captured traffic goes through the
+existing probe, synthesis,
 compilation admission, validation, preparation and store implementations.
 Embedded profiles are disabled; every trial has a new server and empty store.
 
@@ -505,3 +506,168 @@ env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
 
 - Digests (`ee6472e`): `cargo_lock_blake3` `64c3360f736716e0e54d85ae04f828198ae5769bfb22fc5df92ec2aad25e3390`; `catalog-v1` fixture `8893bcc490c84271c09013efb6cb35b1a3473e78eee0b3f9e38f9c00120d6924` / harness `e7f02eed6c7d5ea93a352f3c1a05a3bac92359917bd5f04e7695369405fc3398`; `multi-app-v1` fixture `d009204e425d1351d67450bea95d06eb8ac23c901e18cd6562df33e1bbc9f016` / harness `9fcbf196d9aa9cb0651fae65b9f2923d4ed8ce111499e3ddfc6725db21ec30fc`; `corpus-v1` fixture `9a9612f2b69e6085faa5da534714cff94944bbc09d80d71f055f6b67b2bf0ecd` / harness `0b8b73fe2c8e545878b4f2613ce48459476a744541e0a54f77a32bc2223813f6`.
 - Live 25-site smoke gauntlet against `target/release/reify` (`reify serve --warm-browser`): `24/25` mounted (`graphql_countries` blocked upstream by Stellate HTTP 400 rate limit during discovery), `22/25` returned `isError: false` under synthetic harness inputs (`pypi` received its upstream bot-challenge HTML unchanged without bypass), and `24/25` succeeded when calling `pokeapi` (`pokemon_id="pikachu"`) and `httpbin` (`status=200`) with domain-valid arguments (`python_docs` cleanly generated `search_3_html`, `react_dev` fell back cleanly to `read_document` with `8213` chars, `crates_io` omitted operational telemetry noise, and `arxiv`, `open_library`, `pkg_go_dev`, `rubygems`, `swagger_petstore` synthesized working typed search/API tools).
+
+## Wave 2 verified release, 2026-11-29
+
+Measured source `be95b66598250038d15c6a7d6146c7a9913ec6b8` contains all three Wave 2
+tips:
+
+- `2f5bb32b6b3fc07c9230c60e19b68f44031ebaed`
+- `e4867839ae733bbf3132284ed6e6ce4adcd46dee`
+- `a27ed767f0e9fdd2b5f6e20a3c28cc08c33d1216`
+
+The offline Fat-LTO build used optimization level 3, one codegen unit,
+`panic=abort`, and stripped symbols. The built executable and installed
+`/home/qvost/.cargo/bin/reify` both have SHA-256
+`dca1880d478447d0ab2c748dac3ffb712f2f2e99f216279984b0273a22832402`.
+Installed `doctor --json` exited 0. Its two warnings concern optional community
+profile storage and the unset bridge token.
+
+Formatting, warning-denied workspace/all-target Clippy, offline workspace tests,
+and native binding verification all exited 0 before measurement. Workspace tests
+reported 1092 passed, 0 failed, and 22 ignored.
+The binding verifier passed 22 shared Rust tests, 14 installed-wheel Python tests,
+14 offline source-rebuild Python tests, and 14 packed-addon Node tests on Node
+24.12.0 and CPython 3.14.10. Generated declarations matched and strict TypeScript
+checks passed. The two actual-Chromium benchmark regressions and the separate
+renderer hydration/origin/credential/mutation regression passed. Sol approved the
+behavior diff in three rounds with `gpt-6.1-sol`; model effort and usage were not
+exposed. No blocker or should finding remains open.
+
+All three suites used `Chrome/156.0.8078.4` on Linux x86-64 with 16
+logical CPUs. Each used five alternating trials, twenty warm tasks per trial,
+and 100 ms pacing outside timing. The three environment variables below were
+unset. All suite exits were 0, all 900 timed task pairs had identical normalized
+outputs, and there were zero unexpected errors. The drift fixture's deliberate
+404 is a verified recovery event.
+
+```sh
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --suite catalog --iterations 5 --warm-calls 20 \
+  --pace-ms 100 --format json --output-dir /tmp/reify-v2-bench-catalog
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --suite multi-app --iterations 5 --warm-calls 20 \
+  --pace-ms 100 --format json --output-dir /tmp/reify-v2-bench-multiapp
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --suite corpus --iterations 5 --warm-calls 20 \
+  --pace-ms 100 --format json --output-dir /tmp/reify-v2-bench-corpus
+```
+
+### Catalog
+
+Started `2026-11-29T17:13:02.561183552+00:00`. There were 100 timed calls per
+side. Each repeated input classification uses the same twenty unique cases.
+
+| Metric | Reify HTTP MCP | Scripted Chromium and DOM constraints |
+| --- | ---: | ---: |
+| Cold p50 / p95 (ms) | 483.373 / 759.521 | 245.284 / 247.216 |
+| Cold min to max (ms) | 481.491 to 759.521 | 213.671 to 247.216 |
+| Warm p50 / p95 (ms) | 0.402 / 0.583 | 2.244 / 2.850 |
+| Warm min to max (ms) | 0.308 to 0.710 | 1.622 to 7.542 |
+| Discovery context tokens, p50 | 224 | 536 |
+| Input classification | 100.0% (100/100) | 100.0% (100/100) |
+| Errors | 0 | 0 |
+
+### Multi-app
+
+Started `2026-11-29T17:13:27.563105143+00:00`. Each fixture completed 100 timed tasks per
+side. Token totals combine discovery and post-call content.
+
+| Fixture | Output match | Complete (Reify / DOM) | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
+| --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
+| `shop-v1` | true | true / true | 3 / 3 | 1807 | 79177 | 2.256 / 3.060 | 7.257 / 9.131 |
+| `tracker-v1` | true | true / true | 2 / 2 | 684 | 170 | 0.662 / 0.875 | 2.011 / 2.646 |
+| `booking-v1` | true | true / true | 1 / 3 | 996 | 342 | 0.761 / 1.496 | 2.998 / 7.004 |
+| `docs-v1` | true | true / true | 1 / 3 | 678 | 762 | 0.553 / 0.738 | 0.755 / 1.004 |
+
+### Corpus
+
+Started `2026-11-29T17:17:23.301436383+00:00`. Each fixture completed 100 timed calls per
+side. Discovery contained no captured credentials. Cookie/CSRF propagation,
+404 healing and retry parity, and all three SSE events passed.
+
+| Fixture | Output match | Complete (Reify / DOM) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) | Discovery tokens (Reify / DOM) |
+| --- | :---: | :---: | ---: | ---: | ---: |
+| `ssr-hydration-v1` | true | true / true | 0.698 / 0.904 | 1.944 / 2.472 | 217 / 187 |
+| `auth-csrf-v1` | true | true / true | 0.672 / 0.875 | 2.145 / 2.750 | 347 / 68 |
+| `drift-heal-v1` | true | true / true | 0.414 / 0.534 | 2.029 / 2.699 | 223 / 39 |
+| `stream-sse-v1` | true | true / true | 0.458 / 0.603 | 1.486 / 1.877 | 216 / 56 |
+
+### Warm latency ranges
+
+| Fixture | Reify min to max (ms) | Chromium min to max (ms) |
+| --- | ---: | ---: |
+| `shop-v1` | 1.672 to 3.593 | 5.565 to 12.787 |
+| `tracker-v1` | 0.471 to 1.154 | 1.337 to 4.820 |
+| `booking-v1` | 0.493 to 2.191 | 2.192 to 10.551 |
+| `docs-v1` | 0.450 to 0.872 | 0.485 to 1.565 |
+| `ssr-hydration-v1` | 0.466 to 1.134 | 1.560 to 3.069 |
+| `auth-csrf-v1` | 0.474 to 1.089 | 1.532 to 6.131 |
+| `drift-heal-v1` | 0.271 to 0.733 | 1.370 to 5.102 |
+| `stream-sse-v1` | 0.299 to 0.657 | 0.999 to 2.038 |
+
+Catalog cold discovery recorded exactly two Reify page fetches, one SSR
+admission and one browser observation, versus one browser-baseline page fetch.
+Warm catalog calls each returned all twelve records and exactly one successful
+upstream call. Multi-app document equality preserves Markdown link destinations;
+only each isolated fixture's temporary origin is canonicalized.
+
+A separate, unreported diagnostic ran two trials with twenty warm calls and the
+same 100 ms pacing. It exited 0. Sampling recorded 4.17 process CPU seconds
+across 10.376 wall seconds. This whole-run profile includes
+pacing and browser startup, so it does not isolate a warm-call bottleneck.
+The cold path includes the source-defined network-quiet observation window.
+These are descriptive fixture timings, without a causal or general website
+speedup claim. Desktop applications remained running. One-minute load averages
+at each suite's start and end were:
+
+- `catalog`: 1.06 to 1.03.
+- `multi-app`: 1.03 to 1.79.
+- `corpus`: 1.79 to 2.31.
+
+### Identity and independent checks
+
+Raw `Cargo.lock` SHA-256 is `44f35ac785b57e2e4104a051a2003ba55d10e9a8085ecb561b6b24126299e5d2` and BLAKE3 is
+`64c3360f736716e0e54d85ae04f828198ae5769bfb22fc5df92ec2aad25e3390`.
+
+- `catalog-v1` fixture BLAKE3 `8893bcc490c84271c09013efb6cb35b1a3473e78eee0b3f9e38f9c00120d6924`. Harness BLAKE3 `46d4798d6666540d58b4e226efef8fa2f141358ef4697809dade926a13cbdd20`. JSON report SHA-256 `8d8480dd3c4677357550d6d22260b49a1cb4b76a40da2f8fe699ab4081052b87`.
+- `multi-app-v1` fixture BLAKE3 `5022b118abeb7aca2246256ddb201197cad6eb963f7117699fc8fa17fe748baf`. Harness BLAKE3 `4933ebe51f531e76fa8e1bb30909ac48508e73146b6c712df104f6e697491ff2`. JSON report SHA-256 `4c57f5548f95bacb6f363aea3811a456632a0cafc37a546716dc3ad3e1ef081d`.
+- `corpus-v1` fixture BLAKE3 `9a9612f2b69e6085faa5da534714cff94944bbc09d80d71f055f6b67b2bf0ecd`. Harness BLAKE3 `3d33073178448b867270a36b67f54348292fc77bca195c35d5f03caf33995ab2`. JSON report SHA-256 `95df9200bda41ad04a06eea0b25167f3da8f950d31809154137bee006ad377d6`.
+
+The independent audit reproduced nearest-rank statistics, complete catalog result
+hashes and byte lengths, context token counts/hashes, every schema decision,
+fixture/harness/lockfile digests, raw work counters, and all paired output hashes.
+JSON files matched stdout byte for byte. Raw JSON and same-run Markdown are in
+`/tmp/reify-v2-bench-{catalog,multiapp,corpus}/`. Audit, build, gate, profile,
+review and live evidence are local artifacts under `target/wave2-validation/`.
+
+### Live outcomes and publishing restriction
+
+The supplied 25-site gauntlet ran on `a5e0611aba6ffa3fb38ec52d8c9d6365e6a3b9ee`, executable SHA-256
+`2cbcde3957c75f736e6425af7a3f194fb776ed5505f0a927a8a0195db73eeb4f`. It mounted 24/25 sites and
+21/25 calls reported `isError: false`. One of those was PyPI's
+interstitial, which was not a successful package search. This exposed the inline
+challenge detector gap fixed in the measured source above.
+
+Focused checks on the final installed executable passed 6/10 assertions.
+Hugging Face returned model records for `search="rust"`; PokeAPI returned
+`pikachu` with ID 25; httpbin accepted `status=200` and returned JSON headers;
+React returned documentation. Python generated `search_3_html`; its default
+call returned the static search shell. PyPI now returned explicit browser
+verification/bridge guidance with `isError: true`. No CAPTCHA or challenge bypass
+was attempted.
+
+The final live checks were not all clean:
+
+- Countries discovery failed. A direct ordinary query returned Cloudflare 403,
+  `browser_signature_banned`, `retryable: false`. No further attempt was made.
+- Petstore's `status="available"` response contained 93 pets, with two missing
+  the published schema's required `name`. Reify correctly rejected it. The
+  separate inventory call returned an upstream error.
+- Open Library's original gauntlet search returned results. Its later final-binary
+  mount exposed document fallback tools instead of the requested `search_json`.
+- Python search with `REIFY_RENDER_SEARCH=1` still returned the static shell.
+  Direct rendering reached the four-second deadline. The local renderer security
+  regression passed; the live hydration check did not.
+
+The conditional push was withheld because these live checks did not all pass.
