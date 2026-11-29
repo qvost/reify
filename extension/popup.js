@@ -17,10 +17,10 @@ function render(state) {
   snapshot = state;
   byId("bridge-status").classList.toggle("online", state.online);
   byId("status-label").textContent = state.online
-    ? "Bridge Online (127.0.0.1:9099)" : "Bridge Offline (run ‘reify bridge’)";
+    ? `Bridge online (${new URL(state.endpoint).host})` : `Bridge offline (${new URL(state.endpoint).host})`;
   byId("domain").textContent = state.tab?.domain || "Open a website";
   byId("bridge-tab").disabled = busy || !state.online || !state.paired || !state.tab;
-  byId("connect").disabled = busy || !state.online;
+  byId("connect").disabled = busy;
   if (!state.paired) byId("connection").open = true;
   byId("session-count").textContent = String(state.sessions.length);
   byId("empty-state").hidden = state.sessions.length > 0;
@@ -34,11 +34,12 @@ function render(state) {
     const origin = document.createElement("span");
     origin.className = "session-origin";
     origin.textContent = new URL(session.origin).host;
-    origin.title = session.origin;
+    origin.title = [session.origin, ...(session.allowed_origins || [])].join("\n");
     const expiry = document.createElement("span");
     expiry.className = "session-expiry";
     const minutes = Math.max(1, Math.ceil((Date.parse(session.expires_at) - Date.now()) / 60000));
-    expiry.textContent = `${new URL(session.origin).protocol === "https:" ? "HTTPS" : "HTTP"} · ${minutes} min left`;
+    const scope = (session.allowed_origins || []).map(origin => new URL(origin).host).join(", ");
+    expiry.textContent = `${new URL(session.origin).protocol === "https:" ? "HTTPS" : "HTTP"} · ${minutes} min left${scope ? ` · Also shared with ${scope}` : ""}`;
     const revoke = document.createElement("button");
     revoke.className = "revoke";
     revoke.type = "button";
@@ -86,7 +87,7 @@ async function perform(message, success) {
 byId("bridge-tab").addEventListener("click", () => perform({ type: "BRIDGE", origin: snapshot?.tab?.origin }, "Session shared with your local gateway."));
 byId("pair-form").addEventListener("submit", event => {
   event.preventDefault();
-  perform({ type: "PAIR", token: byId("token").value }, "Connected to your local bridge.");
+  perform({ type: "PAIR", token: byId("token").value, rememberToken: false }, "Connected to your local bridge.");
 });
 refresh();
 setInterval(refresh, 10000);

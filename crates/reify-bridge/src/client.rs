@@ -106,9 +106,19 @@ impl BridgeClient {
         self.tenant = tenant;
         self
     }
-    /// Read current credentials for exactly one origin. Revoked/expired sessions
-    /// return None; unavailable or unauthorized bridges fail without stale fallback.
+    /// Read current credentials for an exact origin, legacy host key or explicit
+    /// session scope. Revoked/expired sessions return None; unavailable or
+    /// unauthorized bridges fail without stale fallback.
     pub async fn auth_for(&self, url: &Url) -> Result<Option<AuthContext>, ReifyError> {
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(ReifyError::InvalidTargetUrl(
+                "expected an HTTP(S) session origin".into(),
+            ));
+        }
         let failed = || {
             ReifyError::ExecutionError(
                 "cannot read companion session; run reify bridge with the same REIFY_BRIDGE_TOKEN"

@@ -9,6 +9,7 @@ use axum::{
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use reify_core::domain::AuthContext;
+use reify_core::http_headers::check_header_limits;
 use serde::Deserialize;
 use serde_json::json;
 use std::{collections::HashMap, sync::Arc};
@@ -38,6 +39,8 @@ impl TryFrom<String> for BrowserOrigin {
 #[serde(deny_unknown_fields)]
 struct SessionRequest {
     origin: BrowserOrigin,
+    #[serde(default)]
+    allowed_origins: Vec<BrowserOrigin>,
     headers: HashMap<String, String>,
     ttl_seconds: u32,
 }
@@ -116,27 +119,35 @@ fn session_auth(headers: HashMap<String, String>, ttl: u32) -> Option<AuthContex
     if !(1..=3600).contains(&ttl) {
         return None;
     }
+    check_header_limits(
+        headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes())),
+    )
+    .ok()?;
     let mut normalized = HashMap::new();
     for (name, value) in headers {
-        let name = name.to_ascii_lowercase();
-        if ![
-            "cookie",
-            "user-agent",
-            "authorization",
-            "x-csrf-token",
-            "x-xsrf-token",
-        ]
-        .contains(&name.as_str())
-            || normalized.insert(name, value).is_some()
-        {
+        let name = http::HeaderName::from_bytes(name.as_bytes())
+            .ok()?
+            .to_string();
+        if normalized.insert(name, value).is_some() {
             return None;
         }
     }
-    let cookie = normalized.get("cookie")?;
-    if cookie.is_empty() {
+    if normalized.get("cookie").is_some_and(String::is_empty) {
+        normalized.remove("cookie");
+    }
+    if !normalized
+        .iter()
+        .any(|(name, value)| name != "user-agent" && !value.trim().is_empty())
+    {
         return None;
     }
-    for pair in cookie.split(';') {
+    for pair in normalized
+        .get("cookie")
+        .into_iter()
+        .flat_map(|cookie| cookie.split(';'))
+    {
         let (name, value) = pair.trim().split_once('=')?;
         let value = value
             .strip_prefix('"')
@@ -157,7 +168,18 @@ fn session_auth(headers: HashMap<String, String>, ttl: u32) -> Option<AuthContex
             return None;
         }
     }
+    let authorization_header = normalized.remove("authorization");
+    let csrf_tokens = ["x-csrf-token", "x-xsrf-token"]
+        .into_iter()
+        .filter_map(|name| {
+            normalized
+                .remove(name)
+                .map(|value| (name.to_owned(), value))
+        })
+        .collect();
     Some(AuthContext {
+        authorization_header,
+        csrf_tokens,
         custom_headers: normalized,
         expires_at: Some(chrono::Utc::now() + chrono::Duration::seconds(ttl.into())),
         ..Default::default()
@@ -179,7 +201,16 @@ async fn share(
         );
     };
     let expires_at = auth.expires_at;
-    if store.insert_origin(&request.origin.0, auth).await.is_err() {
+    let allowed_origins: Vec<_> = request
+        .allowed_origins
+        .into_iter()
+        .map(|origin| origin.0)
+        .collect();
+    if store
+        .insert_origin_scoped(&request.origin.0, &allowed_origins, auth)
+        .await
+        .is_err()
+    {
         return api_error(StatusCode::BAD_REQUEST, "invalid session credentials");
     }
     Json(json!({"origin":request.origin.0.origin().ascii_serialization(), "expires_at":expires_at}))

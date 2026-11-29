@@ -78,6 +78,17 @@ pub struct Observation {
     pub early: EarlyData,
 }
 
+/// Diagnostic Location metadata on 301/302/303/307/308 responses. This is not
+/// permission to follow a redirect or to forward credentials to its destination.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RedirectTarget {
+    /// Resolved HTTP(S) URL with query and fragment removed. URL credentials,
+    /// control characters, backslashes and ambiguous Location fields are rejected.
+    pub url: url::Url,
+    /// Exact scheme, host and port comparison against the request origin.
+    pub same_origin: bool,
+}
+
 struct Config {
     network: Network,
     timeout: Duration,
@@ -108,7 +119,7 @@ impl Config {
             vec![b"h2".to_vec(), b"http/1.1".to_vec()]
         };
         tls.enable_early_data = false;
-        tls.resumption = rustls::client::Resumption::in_memory_sessions(2);
+        tls.resumption = rustls::client::Resumption::in_memory_sessions(16);
         let builder = reqwest::Client::builder()
             .dns_resolver(self.network.dns.clone())
             .connector_layer(layer)
@@ -123,7 +134,7 @@ impl Config {
             .connect_timeout(self.connect_timeout)
             .timeout(self.timeout)
             .pool_idle_timeout(IDLE)
-            .pool_max_idle_per_host(1)
+            .pool_max_idle_per_host(8)
             .http2_max_header_list_size(65536);
         let builder = if upgrade {
             builder.http1_only()
@@ -220,15 +231,14 @@ impl Builder {
 struct Pool {
     config: Config,
     requests: reqwest::Client,
+    // H2 connections cannot carry HTTP/1.1 WebSocket upgrades. All origins
+    // share this lazy HTTP/1.1 pool, separate from the normal H1/H2 pool.
+    upgrades: OnceCell<reqwest::Client>,
     origins: Mutex<HashMap<String, (Arc<Origin>, Instant)>>,
     active: Arc<Semaphore>,
     telemetry: Option<ReifyTelemetry>,
 }
 struct Origin {
-    tcp: reqwest::Client,
-    // Bounded by this origin's lifetime, including any unsuccessful upgrades.
-    // A live H2 connection cannot carry an HTTP/1.1 WebSocket upgrade.
-    upgrades: OnceCell<reqwest::Client>,
     state: tokio::sync::Mutex<State>,
     streams: Arc<Semaphore>,
     tickets: Arc<settings::Vault>,
@@ -261,6 +271,7 @@ impl Client {
         Ok(Self(Arc::new(Pool {
             config,
             requests,
+            upgrades: OnceCell::new(),
             origins: Mutex::new(HashMap::new()),
             active: Arc::new(Semaphore::new(MAX_ACTIVE)),
             telemetry,
@@ -310,8 +321,6 @@ impl Client {
             }
         }
         let origin = Arc::new(Origin {
-            tcp: self.0.config.tcp()?,
-            upgrades: OnceCell::new(),
             state: tokio::sync::Mutex::new(State::default()),
             streams: Arc::new(Semaphore::new(MAX_STREAMS)),
             tickets: Arc::new(settings::Vault::default()),
@@ -428,12 +437,12 @@ impl Client {
             *request.timeout_mut() = Some(deadline.saturating_duration_since(Instant::now()));
             let tcp = if upgrade {
                 *request.version_mut() = Version::HTTP_11;
-                origin
+                self.0
                     .upgrades
                     .get_or_try_init(|| async { self.0.config.tcp_config(tcp::layer(), true) })
                     .await?
             } else {
-                &origin.tcp
+                &self.0.requests
             };
             let response = tcp.execute(request).await.map_err(|error| {
                 local_capacity(&error).unwrap_or_else(|| failure("HTTP request failed"))
@@ -685,7 +694,10 @@ fn with_url<B>(
     response: http::Response<B>,
     url: url::Url,
 ) -> Result<http::Response<B>, ReifyError> {
-    let (parts, body) = response.into_parts();
+    let (mut parts, body) = response.into_parts();
+    if let Some(target) = redirect_target(parts.status, &parts.headers, &url) {
+        parts.extensions.insert(target);
+    }
     let mut builder = http::Response::builder()
         .status(parts.status)
         .version(parts.version);
@@ -701,5 +713,42 @@ fn with_url<B>(
         .map_err(|_| failure("invalid HTTP response"))
 }
 
+fn redirect_target(
+    status: http::StatusCode,
+    headers: &http::HeaderMap,
+    source: &url::Url,
+) -> Option<RedirectTarget> {
+    if !matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let mut locations = headers.get_all(header::LOCATION).iter();
+    let location = locations.next()?.to_str().ok()?;
+    if locations.next().is_some()
+        || location.is_empty()
+        || location.len() > 2048
+        || location
+            .bytes()
+            .any(|byte| byte <= b' ' || byte == 0x7f || byte == b'\\')
+    {
+        return None;
+    }
+    let mut url = source.join(location).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let same_origin = url.origin() == source.origin();
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(RedirectTarget { url, same_origin })
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/pool.rs"]
+mod pool_tests;

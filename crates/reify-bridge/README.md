@@ -84,6 +84,11 @@ trailing DNS dots/case are normalized. Exact host matching deliberately excludes
 implicit subdomain or sibling-domain credential sharing. Ports are not part of a
 domain key. `get` hides expired entries; `remove` deletes a configuration.
 
+Native `/session/auth` lookups use the same tenant-scoped resolution as forwarding.
+An exact origin takes precedence, followed by an exact bare-host key. This makes
+CLI `--session-file` bundles available to `BridgeClient::auth_for` as well as
+`/forward`. A named tenant never falls back to the default tenant's file entries.
+
 Stored cookies, Authorization, API-key custom headers, and CSRF tokens are encoded
 using core's shared `AuthContext::to_headers`. Header values are marked sensitive
 on real requests; reserved credential transport/body headers and invalid Cookie
@@ -106,11 +111,26 @@ existing bridge bearer token; session headers stay in bridge memory.
   `AuthContext` for native clients. Browser and extension origins are rejected.
 
 All session endpoints require the bridge bearer token. Only HTTP(S) origins
-without paths or credentials are accepted. Sessions expire after 1–3600 seconds,
-match scheme/host/port exactly, and never implicitly authorize another host.
-`SessionStore::insert_origin`, `auth_for_origin`, `origins`, and `remove_origin`
-expose the same storage operations for embedders. The older bare-host API remains
-available for developer-configured forwarding bundles.
+without paths or credentials are accepted. Sessions expire after 1-3600 seconds.
+Cookie-less Authorization, CSRF and custom auth headers are accepted. The shared
+core credential encoder rejects reserved transport headers, duplicate names,
+header injection and excessive bundles. A User-Agent alone is not authentication.
+
+Sessions match scheme/host/port exactly. Optional `allowed_origins` contains at
+most 32 additional exact origins that the user explicitly authorizes. For example,
+sharing `https://app.example.com` with `allowed_origins: ["https://api.example.com"]`
+allows that API origin only. It does not infer trust from subdomains, registrable
+domains, DNS suffixes or shared public suffixes. Each authorized origin receives
+the whole bundle, including cookies. Use this only for origins that should receive
+those credentials. Lists expose scope metadata without header values.
+
+`SessionStore::insert_origin_scoped` exposes this opt-in scope for native callers.
+`insert_origin`, `auth_for_origin`, `origins`, and `remove_origin` retain their
+existing roles. Replacing a source session replaces its scope; expiry and source
+revocation remove its scoped credentials. Multiple overlapping source scopes fail
+closed unless an exact origin or bare-host entry takes precedence. Every operation
+uses the selected tenant only. The older bare-host API remains available for
+developer-configured bundles, including CLI session files.
 
 With `REIFY_BRIDGE_TOKEN` set to the same token as the bridge, probing seeds the
 shared cookies into isolated Chromium before navigating. The MCP proxy reads

@@ -36,15 +36,11 @@ fn with_slots(template: &Client, url: &url::Url, slots: Arc<Semaphore>) -> Clien
         agent: template.0.config.agent.clone(),
     })
     .unwrap();
-    // Exercise the production factory for both independent Reqwest pools. No
-    // production quota reset or parallel accounting is needed for these tests.
+    // Exercise the shared production Reqwest pool with isolated test admission.
     client.origin(url).unwrap();
     let pool = Arc::get_mut(&mut client.0).unwrap();
     let layer = ConnectLayer { slots };
-    pool.requests = pool.config.tcp_with_layer(layer.clone()).unwrap();
-    let tcp = pool.config.tcp_with_layer(layer).unwrap();
-    let entry = pool.origins.get_mut().unwrap().values_mut().next().unwrap();
-    Arc::get_mut(&mut entry.0).unwrap().tcp = tcp;
+    pool.requests = pool.config.tcp_with_layer(layer).unwrap();
     client
 }
 async fn available(slots: &Arc<Semaphore>, count: u32) {
@@ -308,11 +304,11 @@ async fn saturated_gate_keeps_warm_h1_and_raw_send_usable_and_rejects_cold_clien
             Some(ReifyError::CapacityExceeded(CAPACITY))
         ));
     }
-    assert_eq!(peer.signals.connections.load(Ordering::SeqCst), 2);
+    assert_eq!(peer.signals.connections.load(Ordering::SeqCst), 1);
     assert_eq!(peer.signals.calls.load(Ordering::SeqCst), 4);
     drop(occupied);
     call(&cold, peer.url.clone(), http::Version::HTTP_11).await;
-    assert_eq!(peer.signals.connections.load(Ordering::SeqCst), 3);
+    assert_eq!(peer.signals.connections.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
