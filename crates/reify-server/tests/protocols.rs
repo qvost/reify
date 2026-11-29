@@ -721,3 +721,51 @@ async fn graphql_sse_notifies_before_the_upstream_completes() {
     );
     job.abort();
 }
+
+#[tokio::test]
+async fn graphql_sse_rejects_json_messages_with_html_or_json_mime() {
+    for mime in ["text/html", "application/json"] {
+        let router = Router::new().route(
+            "/graphql",
+            post(move || async move {
+                (
+                    [("content-type", mime)],
+                    r#"{"data":{"bookChanged":{"id":"7"}}}"#,
+                )
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let job = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let tool = synth(
+            &base,
+            frame(
+                &base,
+                json!({"query":"subscription Changed { bookChanged { id } }"}),
+                json!({"data":{"bookChanged":{"id":"7"}}}),
+            ),
+        );
+        let (server, token, name) = mounted(&base, tool).await;
+        for stream in [false, true] {
+            let response = server
+                .router()
+                .oneshot(invocation(&token, &name, json!({"variables":{}}), stream))
+                .await
+                .unwrap();
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            let result = if stream {
+                let messages = events(&bytes);
+                assert!(
+                    !messages
+                        .iter()
+                        .any(|message| message["method"] == "notifications/message")
+                );
+                messages.last().unwrap()["result"].clone()
+            } else {
+                serde_json::from_slice::<Value>(&bytes).unwrap()["result"].clone()
+            };
+            assert_eq!(result["isError"], true, "{mime}: {result}");
+        }
+        job.abort();
+    }
+}
