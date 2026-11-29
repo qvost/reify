@@ -368,9 +368,7 @@ impl State {
         document_key: CacheKey,
         domain_key: CacheKey,
     ) -> Result<MountedGeneration, ReifyError> {
-        if fresh {
-            self.store.invalidate_local(&target);
-        } else if let Some(entry) = self.store.restore_local(&target).await? {
+        if !fresh && let Some(entry) = self.store.restore_local(&target).await? {
             let key = entry.app().key();
             return Ok(MountedGeneration {
                 key,

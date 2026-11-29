@@ -593,52 +593,82 @@ async fn fresh_and_corrupt_disk_entries_reach_the_real_probe_engine() {
             .await
             .is_err()
     );
-    assert!(!path.exists());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(
+        browser(&directory, true)
+            .mount(target())
+            .await
+            .unwrap()
+            .cache_hit
+    );
     for bytes in [b"broken json".to_vec(), vec![b'x'; 1024 * 1024 + 1]] {
         fs::write(&path, bytes).unwrap();
         assert!(browser(&directory, true).mount(target()).await.is_err());
         assert!(!path.exists());
     }
-    // Failed drift recovery removes a previously verified endpoint as well.
-    fs::write(&path, original).unwrap();
+    // Failed live recovery preserves the last verified generation on disk.
+    fs::write(&path, &original).unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     }
     let server = browser(&directory, true);
     let mounted = server.mount(target()).await.unwrap();
-    let recovery = Arc::new(
-        BrowserAppBuilder::new(
+    struct ObservedRecovery {
+        builder: BrowserAppBuilder,
+        completed: tokio::sync::mpsc::Sender<bool>,
+    }
+    impl AppBuilder for ObservedRecovery {
+        fn build(
+            &self,
+            target: Target,
+        ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
+            Box::pin(async move {
+                let result = self.builder.build_live(target).await;
+                self.completed.send(result.is_err()).await.unwrap();
+                result
+            })
+        }
+    }
+    let (completed, mut completion) = tokio::sync::mpsc::channel(1);
+    let recovery = Arc::new(ObservedRecovery {
+        builder: BrowserAppBuilder::new(
             Arc::new(ProbeEngine::with_chromium(directory.0.join("chromium"))),
             Arc::new(SynthEngine::new()),
         )
         .with_local_profile_cache(Some(cache)),
-    );
+        completed,
+    });
     let coordinator = SelfHealingCoordinator::new(server.store(), recovery, Duration::ZERO);
     assert!(coordinator.submit(DriftEvent::SchemaDrift {
         key: mounted.key,
         status: 404,
         reason: "endpoint removed".into()
     }));
-    tokio::time::timeout(Duration::from_secs(3), async {
-        loop {
-            let calls = fs::read_to_string(directory.0.join("probe-calls")).unwrap_or_default();
-            if calls.lines().count() == 4 {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
-    assert!(!path.exists());
-    assert!(browser(&directory, true).mount(target()).await.is_err());
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(3), completion.recv())
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(Arc::ptr_eq(
+        &server.store().current(&mounted.key).await.unwrap(),
+        &mounted.app
+    ));
+    assert!(
+        browser(&directory, true)
+            .mount(target())
+            .await
+            .unwrap()
+            .cache_hit
+    );
     assert_eq!(
         fs::read_to_string(directory.0.join("probe-calls"))
             .unwrap()
             .lines()
             .count(),
-        5
+        4
     );
 }
 
