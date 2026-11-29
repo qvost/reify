@@ -121,8 +121,8 @@ required, and a failed sample stops the run. The [benchmark guide](BENCHMARKS.md
 defines the timing boundaries, baseline, tokenizer, held-out schema cases, and
 evidence format.
 
-The following release verification comes from that guide (November 28, 2026,
-audited code `d55916f`, Linux x86-64, 16 logical CPUs,
+The following release verification comes from that guide (November 29, 2026,
+audited code `ee6472e`, Linux x86-64, 16 logical CPUs,
 `HeadlessChrome/156.0.8078.4`). All three suites used 100 ms pacing outside
 timing and ran cleanly with zero errors:
 
@@ -130,29 +130,29 @@ timing and ran cleanly with zero errors:
 
 | Metric | Reify HTTP MCP | Scripted Chromium and DOM constraints |
 | --- | ---: | ---: |
-| Cold readiness p50 / p95 | 455.153 ms / 499.237 ms | 88.647 ms / 91.174 ms |
-| Warm dispatch p50 / p95 | 0.674 ms / 0.762 ms | 2.355 ms / 2.836 ms |
+| Cold readiness p50 / p95 | 462.657 ms / 515.279 ms | 82.994 ms / 86.418 ms |
+| Warm dispatch p50 / p95 | 0.763 ms / 0.966 ms | 2.842 ms / 3.486 ms |
 | Discovery context, `cl100k_base` tokens | 224 | 536 |
 | Input classification | 100.0% (100/100) | 100.0% (100/100) |
 | Errors | 0 | 0 |
 
-**2. `multi-app-v1` (`--suite multi-app`, 3 alternating trials × 10 warm tasks per app):**
+**2. `multi-app-v1` (`--suite multi-app`, 5 alternating trials × 20 warm tasks per app):**
 
 | Fixture | Output match | Complete (Reify / DOM) | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
 | --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
-| `shop-v1` (REST + array compaction + mutation) | true | true / true | 3 / 3 | 1797 | 79177 | 3.135 / 4.359 | 12.275 / 15.193 |
-| `tracker-v1` (GraphQL introspection + query + mutation) | true | true / true | 2 / 2 | 684 | 170 | 0.968 / 1.143 | 2.530 / 3.559 |
-| `booking-v1` (Multi-step flight booking workflow) | true | true / true | 1 / 3 | 973 | 342 | 0.889 / 1.128 | 3.510 / 4.560 |
-| `docs-v1` (Static HTML + Cloudflare XOR email) | true | true / true | 1 / 3 | 586 | 686 | 0.671 / 0.832 | 0.850 / 1.103 |
+| `shop-v1` (REST + array compaction + mutation) | true | true / true | 3 / 3 | 1797 | 79177 | 3.803 / 5.022 | 12.828 / 15.784 |
+| `tracker-v1` (GraphQL introspection + query + mutation) | true | true / true | 2 / 2 | 684 | 170 | 1.200 / 1.652 | 3.042 / 4.188 |
+| `booking-v1` (Multi-step flight booking workflow) | true | true / true | 1 / 3 | 973 | 342 | 1.116 / 1.456 | 4.212 / 5.534 |
+| `docs-v1` (Static HTML + Cloudflare XOR email) | true | true / true | 1 / 3 | 603 | 686 | 1.036 / 1.330 | 1.268 / 1.697 |
 
-**3. `corpus-v1` (`--suite corpus`, 3 alternating trials × 10 warm calls per fixture):**
+**3. `corpus-v1` (`--suite corpus`, 5 alternating trials × 20 warm calls per fixture):**
 
 | Fixture | Output match | Complete (Reify / DOM) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) | Discovery tokens (Reify / DOM) |
 | --- | :---: | :---: | ---: | ---: | ---: |
-| `ssr-hydration-v1` (`__NEXT_DATA__` + cursor API) | true | true / true | 1.053 / 1.221 | 2.619 / 3.008 | 217 / 187 |
-| `auth-csrf-v1` (Cookie + CSRF workflow, zero leak) | true | true / true | 0.862 / 1.116 | 2.768 / 3.493 | 347 / 68 |
-| `drift-heal-v1` (`404` -> passive healing -> retry) | true | true / true | 0.547 / 0.710 | 2.701 / 3.260 | 207 / 39 |
-| `stream-sse-v1` (`text/event-stream` 3 events) | true | true / true | 0.575 / 0.744 | 1.804 / 2.177 | 216 / 56 |
+| `ssr-hydration-v1` (`__NEXT_DATA__` + cursor API) | true | true / true | 1.242 / 1.534 | 3.559 / 4.339 | 217 / 187 |
+| `auth-csrf-v1` (Cookie + CSRF workflow, zero leak) | true | true / true | 1.186 / 1.499 | 3.373 / 4.366 | 347 / 68 |
+| `drift-heal-v1` (`404` -> passive healing -> retry) | true | true / true | 0.700 / 0.871 | 3.509 / 4.234 | 223 / 39 |
+| `stream-sse-v1` (`text/event-stream` 3 events) | true | true / true | 0.837 / 1.102 | 2.451 / 3.001 | 216 / 56 |
 
 Round trips count Reify tool calls versus scripted Chromium task steps. The
 booking macro executes three upstream requests in one tool call; `inspect_page`
@@ -244,7 +244,7 @@ packages. With Python 3.10+, Node 24.12+, npm, and Rust available, run:
 scripts/verify-bindings.sh
 ```
 
-On November 28, 2026, this verifier passed 15 shared Rust binding tests, all 12
+On November 29, 2026, this verifier passed 15 shared Rust binding tests, all 12
 Python tests against both the installed wheel and an offline source-archive
 rebuild, and all 11 Node tests against the packed and installed native addon on
 Node 24.12.0 and CPython 3.14. Generated TypeScript declarations matched and

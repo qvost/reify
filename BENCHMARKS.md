@@ -459,3 +459,49 @@ all three Chromium release suites passed on Linux x86-64 (16 logical CPUs,
 - All three suites used the audited release binary built on `d25d7c4` (`d55916f` code + tests) with `REIFY_BRIDGE_TOKEN`, `RUST_LOG`, and `OTEL_EXPORTER_OTLP_ENDPOINT` unset; raw JSON/Markdown evidence is in `/tmp/reify-audit-{catalog,multiapp,corpus}/`.
 - Both `catalog-v1` and `multi-app-v1` reuse the serialized warm browser pool across Reify discovery trials (`warm_browser_pool_reuse: true`, fresh incognito context per probe, pool launch included in Trial 1); cold operations still perform different work than scripted Chromium readiness and do not imply a cold speed ratio.
 - `corpus-v1` verifies equal outputs across Next.js-style `__NEXT_DATA__` + cursor pagination, cookie/CSRF session handling without discovery leaks, real `404` -> passive `SelfHealingCoordinator` recovery to `/api/current` + retry parity, and `text/event-stream` delivery.
+
+## Hardened release run (extraction, discovery & OpenAPI/Next.js/path fixes), 2026-11-29
+
+After landing open-shadow HTML extraction, safe custom search controls, operational metadata pruning, required OpenAPI array non-emptiness (`minItems: 1`), root numeric version prefix preservation (`/3/search.html`), Next.js `/_next/data/` + `__N_SSG`/`__N_SSP` prefetch filtering, and `docs-v1` untrusted-content delimiter unwrapping (`ee6472e`), the Fat-LTO release binary (`target/release/reify`, SHA-256 `9dcd4c21b2c2db68bf4ac56d4205671c018c0a07a5831bc877c5da586b6cea6f`) completed all three Chromium suites on Linux x86-64 (16 logical CPUs, `HeadlessChrome/156.0.8078.4`, 5 alternating trials × 20 warm calls per trial, 100 ms pacing outside timing, 0 errors):
+
+```sh
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --suite catalog --format json --output-dir /tmp/reify-final-catalog
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --suite multi-app --format json --output-dir /tmp/reify-final-multiapp
+env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+  ./target/release/reify bench --suite corpus --format json --output-dir /tmp/reify-final-corpus
+```
+
+### `catalog-v1` (`2026-11-29T06:36:45Z`, 5 trials × 20 calls = 100 timed calls per side)
+
+| Metric | Reify HTTP MCP | Chromium form / DOM constraints |
+| --- | ---: | ---: |
+| Cold p50 / p95 (ms) | 462.657 / 515.279 | 82.994 / 86.418 |
+| Cold min–max (ms) | 458.903–515.279 | 78.126–86.418 |
+| Warm p50 / p95 (ms) | 0.763 / 0.966 | 2.842 / 3.486 |
+| Warm min–max (ms) | 0.511–1.060 | 2.214–3.640 |
+| Discovery context tokens (`cl100k_base`) | 224 | 536 |
+| Input classification | 100.0% (100/100) | 100.0% (100/100) |
+| Errors | 0 | 0 |
+
+### `multi-app-v1` (`2026-11-29T06:37:09Z`, 5 alternating trials × 20 warm tasks per fixture = 400 tasks per side)
+
+| Fixture | Output match | Complete (Reify / DOM) | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |
+| --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
+| `shop-v1` | true | true / true | 3 / 3 | 1797 (709 disc + 1088 post) | 79177 (39632 disc + 39545 post) | 3.803 / 5.022 | 12.828 / 15.784 |
+| `tracker-v1` | true | true / true | 2 / 2 | 684 (633 disc + 51 post) | 170 (115 disc + 55 post) | 1.200 / 1.652 | 3.042 / 4.188 |
+| `booking-v1` | true | true / true | 1 / 3 | 973 (920 disc + 53 post) | 342 (234 disc + 108 post) | 1.116 / 1.456 | 4.212 / 5.534 |
+| `docs-v1` | true | true / true | 1 / 3 | 603 (276 disc + 327 post) | 686 (376 disc + 310 post) | 1.036 / 1.330 | 1.268 / 1.697 |
+
+### `corpus-v1` (`2026-11-29T06:41:02Z`, 5 alternating trials × 20 warm calls per fixture = 400 calls per side)
+
+| Fixture | Complete (Reify / DOM) | Output parity | Reify warm p50 / p95 (ms) | Chromium warm p50 / p95 (ms) | Discovery tokens (Reify / DOM) |
+| --- | :---: | :---: | ---: | ---: | ---: |
+| `ssr-hydration-v1` | true / true | true | 1.242 / 1.534 | 3.559 / 4.339 | 217 / 187 |
+| `auth-csrf-v1` | true / true | true | 1.186 / 1.499 | 3.373 / 4.366 | 347 / 68 |
+| `drift-heal-v1` | true / true | true | 0.700 / 0.871 | 3.509 / 4.234 | 223 / 39 |
+| `stream-sse-v1` | true / true | true | 0.837 / 1.102 | 2.451 / 3.001 | 216 / 56 |
+
+- Digests (`ee6472e`): `cargo_lock_blake3` `64c3360f736716e0e54d85ae04f828198ae5769bfb22fc5df92ec2aad25e3390`; `catalog-v1` fixture `8893bcc490c84271c09013efb6cb35b1a3473e78eee0b3f9e38f9c00120d6924` / harness `e7f02eed6c7d5ea93a352f3c1a05a3bac92359917bd5f04e7695369405fc3398`; `multi-app-v1` fixture `d009204e425d1351d67450bea95d06eb8ac23c901e18cd6562df33e1bbc9f016` / harness `9fcbf196d9aa9cb0651fae65b9f2923d4ed8ce111499e3ddfc6725db21ec30fc`; `corpus-v1` fixture `9a9612f2b69e6085faa5da534714cff94944bbc09d80d71f055f6b67b2bf0ecd` / harness `0b8b73fe2c8e545878b4f2613ce48459476a744541e0a54f77a32bc2223813f6`.
+- Live 25-site smoke gauntlet against `target/release/reify` (`reify serve --warm-browser`): `24/25` mounted (`graphql_countries` blocked upstream by Stellate HTTP 400 rate limit during discovery), `22/25` returned `isError: false` under synthetic harness inputs (`pypi` received its upstream bot-challenge HTML unchanged without bypass), and `24/25` succeeded when calling `pokeapi` (`pokemon_id="pikachu"`) and `httpbin` (`status=200`) with domain-valid arguments (`python_docs` cleanly generated `search_3_html`, `react_dev` fell back cleanly to `read_document` with `8213` chars, `crates_io` omitted operational telemetry noise, and `arxiv`, `open_library`, `pkg_go_dev`, `rubygems`, `swagger_petstore` synthesized working typed search/API tools).
