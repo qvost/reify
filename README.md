@@ -1,13 +1,15 @@
 # Reify
 
-Reify discovers website APIs and exposes them as typed MCP tools. It captures
-HTTP, SSE, and WebSocket traffic, infers JSON schemas, and executes compiled
-request plans through a local Rust gateway.
+**Compile live websites into typed MCP tools — no brittle CSS selectors, no DOM bloat.**
 
-An embedded catalog supplies 25 profiles with 39 read operations. Matching
-profiles mount without browser or network discovery. Other targets use live
-discovery, which can require Chromium. API execution still needs network access
-and the credentials required by the upstream service.
+Most web agents burn tens of thousands of tokens clicking through rendered HTML. Reify inspects network traffic, hydration state, OpenAPI specs, and GraphQL schemas to synthesize strict JSON-Schema MCP tools, then executes them directly over bounded HTTP/2 and HTTP/3 from a local Rust gateway.
+
+**How discovery works (3 tiers):**
+1. **Instant embedded profiles:** 25 curated profiles (39 read operations) mount with zero browser or network overhead.
+2. **Zero-browser SSR & schema synthesis:** Extracts Next.js, Nuxt, and Remix hydration payloads plus same-origin OpenAPI 3.x / Swagger 2.0 specs without launching a browser.
+3. **Managed Chromium CDP capture:** Falls back to headless Chromium for debounced SPA inputs, GraphQL, SSE, WebSockets, shadow DOM, and multi-step `workflow_*` macro synthesis.
+
+Extracted outputs are framed in `<untrusted-upstream-content>`, credentials stay isolated from tool schemas and caches, and upstream `404` / schema drift triggers passive background self-healing. Live API execution still requires network access and any credentials expected by the upstream service.
 
 ## Start a local gateway
 
@@ -133,11 +135,11 @@ All three benchmark suites used five alternating trials, twenty warm tasks per
 trial, and 100 ms pacing outside timing. They exited 0 with zero errors and
 matching outputs for all 900 checked pairs.
 
-| Suite | Checked pairs | Output parity | Errors | Report SHA-256 |
-| --- | ---: | ---: | ---: | --- |
-| `catalog-v1` | 100 | 100% | 0 | `f3718e184fc8a97102a6bd5851833fb0b8488d05c541e26243eb4af7ec5bde7a` |
-| `multi-app-v1` | 400 | 100% | 0 | `12eae49e404e9c1cb2ffbca187cff72c9af94449485baf89ead499d2519a372b` |
-| `corpus-v1` | 400 | 100% | 0 | `a6ebec526fd6a75949e4236ebe6d480b3cc0157ae7d772b2f59fdd3ea7b531f8` |
+| Suite | Checked pairs | Warm p50 / p95 (Reify vs DOM) | Output parity | Errors | Report SHA-256 |
+| --- | ---: | --- | ---: | ---: | --- |
+| `catalog-v1` | 100 | `0.532 / 0.785 ms` vs `2.559 / 3.146 ms` (`224` vs `536` tokens) | 100% | 0 | `f3718e184fc8a97102a6bd5851833fb0b8488d05c541e26243eb4af7ec5bde7a` |
+| `multi-app-v1` | 400 | `0.797–2.554 ms` vs `1.329–7.739 ms` (`shop-v1`: `1,807` vs `79,177` tokens) | 100% | 0 | `12eae49e404e9c1cb2ffbca187cff72c9af94449485baf89ead499d2519a372b` |
+| `corpus-v1` | 400 | `0.516–0.844 ms` vs `2.164–2.903 ms` | 100% | 0 | `a6ebec526fd6a75949e4236ebe6d480b3cc0157ae7d772b2f59fdd3ea7b531f8` |
 
 The [benchmark guide](BENCHMARKS.md#final-hardening-release) records the audited
 latencies, fixture and harness digests, live checks, and output locations. These
