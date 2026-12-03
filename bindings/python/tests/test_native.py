@@ -221,6 +221,48 @@ class NativeTests(unittest.TestCase):
         for name in ("execute_workflow_json", "probe_url_json", "probe_and_synthesize_json"):
             self.assertIn(name, reify.__all__)
 
+    def test_async_deadlines_expire_while_executor_is_occupied_without_dispatch(self):
+        frames = CAPTURES.read_text().replace("http://127.0.0.1:1", self.url)
+        catalog = json.loads(reify.synthesize_json(self.url, frames))
+        recipe = {"name": "queued_read", "description": "Read once.",
+                  "inputSchema": {"type": "object", "properties": {}},
+                  "steps": [{"id": step, "tool": catalog["primary_tool_name"],
+                             "arguments": {"q": "must-not-dispatch"}}
+                            for step in ("first", "second")],
+                  "output": {"from": "step", "step": "second", "path": "$.items"}}
+        workflow = reify.compile_workflow(recipe, catalog["tools"])
+        before = len(Handler.events)
+
+        async def exercise():
+            loop = asyncio.get_running_loop()
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            loop.set_default_executor(pool)
+            entered, release = threading.Event(), threading.Event()
+
+            def occupy():
+                entered.set()
+                release.wait(timeout=2)
+
+            held = pool.submit(occupy)
+            self.assertTrue(entered.wait(timeout=1))
+            try:
+                for operation, args in (
+                    (reify.execute_workflow_async, (workflow, {})),
+                    (reify.probe_async, (self.url,)),
+                    (reify.probe_and_synthesize_async, (self.url,)),
+                ):
+                    with self.subTest(operation=operation.__name__):
+                        with self.assertRaises(reify.ReifyError) as caught:
+                            await asyncio.wait_for(operation(*args, timeout_ms=20), 0.5)
+                        self.assertEqual(caught.exception.code, "REIFY_EXECUTION")
+            finally:
+                release.set()
+                held.result(timeout=1)
+            await loop.run_in_executor(pool, lambda: None)
+
+        asyncio.run(exercise())
+        self.assertEqual(len(Handler.events), before)
+
     def test_binary_duplicates_exact_path_pool_reuse_and_no_retries(self):
         start = len(Handler.events)
         with reify.HttpClient() as client:

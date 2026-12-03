@@ -1,7 +1,8 @@
 """Native compilation and pooled HTTP, with optional Python and asyncio helpers."""
 import asyncio
 import json as _json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from time import monotonic as _monotonic
 from types import TracebackType
 
 from . import _native
@@ -87,20 +88,45 @@ async def compile_workflow_async(recipe: Mapping, tools: list) -> dict:
     return await asyncio.to_thread(compile_workflow, recipe, tools)
 
 
+def _binding_error(code: str, message: str) -> ReifyError:
+    error = ReifyError(message)
+    error.code = code
+    return error
+
+
+async def _with_deadline(operation: Callable[..., dict], *args: object, timeout_ms: int) -> dict:
+    if not isinstance(timeout_ms, int):
+        raise TypeError("timeout_ms must be an integer")
+    if not 1 <= timeout_ms <= 20_000:
+        raise _binding_error("REIFY_PROTOCOL", "invalid binding input or operation")
+    deadline = _monotonic() + timeout_ms / 1000
+
+    def run() -> dict:
+        remaining_ms = int((deadline - _monotonic()) * 1000)
+        if remaining_ms <= 0:
+            raise _binding_error("REIFY_EXECUTION", "operation deadline exceeded")
+        return operation(*args, timeout_ms=remaining_ms)
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(run), timeout_ms / 1000)
+    except asyncio.TimeoutError:
+        raise _binding_error("REIFY_EXECUTION", "operation deadline exceeded") from None
+
+
 async def execute_workflow_async(workflow: Mapping | str, arguments: Mapping | str,
                                 credentials: Mapping | str | None = None,
                                 *, timeout_ms: int = 20_000) -> dict:
-    return await asyncio.to_thread(execute_workflow, workflow, arguments, credentials,
-                                   timeout_ms=timeout_ms)
+    return await _with_deadline(execute_workflow, workflow, arguments, credentials,
+                                timeout_ms=timeout_ms)
 
 
 async def probe_async(url: str, goal: str | None = None, *, timeout_ms: int = 5_000) -> dict:
-    return await asyncio.to_thread(probe, url, goal, timeout_ms=timeout_ms)
+    return await _with_deadline(probe, url, goal, timeout_ms=timeout_ms)
 
 
 async def probe_and_synthesize_async(url: str, goal: str | None = None,
                                      *, timeout_ms: int = 5_000) -> dict:
-    return await asyncio.to_thread(probe_and_synthesize, url, goal, timeout_ms=timeout_ms)
+    return await _with_deadline(probe_and_synthesize, url, goal, timeout_ms=timeout_ms)
 
 
 async def render_request_async(tool: Mapping, arguments: Mapping) -> dict:

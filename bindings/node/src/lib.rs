@@ -260,10 +260,15 @@ pub fn probe_url_json_async(
 ) -> napi::Result<PromiseRaw<'_, String>> {
     let timeout_ms = option(timeout_ms, api::default_probe_timeout_ms())
         .map_err(|error| node_error(env, error))?;
+    let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
     offload(
         env,
         &[url.len(), goal.as_ref().map_or(0, String::len)],
-        move || runtime()?.block_on(api::probe_url_json(&url, goal, timeout_ms)),
+        move || {
+            let runtime = runtime()?;
+            let remaining_ms = remaining_probe_timeout(deadline, timeout_ms)?;
+            runtime.block_on(api::probe_url_json(&url, goal, remaining_ms))
+        },
     )
 }
 
@@ -277,11 +282,31 @@ pub fn probe_and_synthesize_json_async(
 ) -> napi::Result<PromiseRaw<'_, String>> {
     let timeout_ms = option(timeout_ms, api::default_probe_timeout_ms())
         .map_err(|error| node_error(env, error))?;
+    let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
     offload(
         env,
         &[url.len(), goal.as_ref().map_or(0, String::len)],
-        move || runtime()?.block_on(api::probe_and_synthesize_json(&url, goal, timeout_ms)),
+        move || {
+            let runtime = runtime()?;
+            let remaining_ms = remaining_probe_timeout(deadline, timeout_ms)?;
+            runtime.block_on(api::probe_and_synthesize_json(&url, goal, remaining_ms))
+        },
     )
+}
+
+fn remaining_probe_timeout(deadline: Instant, timeout_ms: u32) -> Result<u32, ReifyError> {
+    if !(1..=20_000).contains(&timeout_ms) {
+        return Err(ReifyError::ProtocolViolation(
+            "invalid probe timeout".into(),
+        ));
+    }
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis() as u32;
+    if remaining == 0 {
+        return Err(ReifyError::ExecutionError("probe deadline exceeded".into()));
+    }
+    Ok(remaining)
 }
 
 /// Prepare, validate and render on a native worker.
