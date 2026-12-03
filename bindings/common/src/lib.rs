@@ -12,14 +12,18 @@
 #![warn(missing_docs)]
 
 mod extraction;
+mod probe;
 mod response_cache;
 mod transport;
+mod workflow;
 pub use extraction::{
     list_profiles, lookup_profile, parse_document_contacts, parse_document_links,
     parse_document_markdown,
 };
+pub use probe::{default_probe_timeout_ms, probe_and_synthesize_json, probe_url_json};
 pub use response_cache::{PendingCall, ResponseCache};
 pub use transport::{HttpResponse, PendingRequest, Transport, TransportOptions};
+pub use workflow::execute_workflow_json;
 
 use reify_core::{
     ReifyError,

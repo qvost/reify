@@ -1,4 +1,4 @@
-import { HttpClient, PreparedSession, ReifyError, type HttpResponse, cacheKey, compileWorkflowJson, induceSchemaJson, induceSchemaJsonAsync, normalizeTargetJson, renderRequestJson, synthesizeJson } from '..'
+import { HttpClient, PreparedSession, ReifyError, type HttpResponse, cacheKey, compileWorkflowJson, executeWorkflowJsonAsync, induceSchemaJson, induceSchemaJsonAsync, normalizeTargetJson, probeAndSynthesizeJsonAsync, probeUrlJsonAsync, renderRequestJson, synthesizeJson } from '..'
 
 const client = new HttpClient({ timeoutMs: 20_000, connectTimeoutMs: 5_000, maxResponseBytes: 1024 })
 const pending: Promise<HttpResponse> = client.request('POST', 'http://127.0.0.1:8080', '[]', Buffer.from('payload'))
@@ -13,8 +13,11 @@ void [pending, closed, key, target, schema, output, workflow, rendered]
 client.close()
 client[Symbol.dispose]()
 const asyncSchema: Promise<string> = induceSchemaJsonAsync('[1,2]')
+const executed: Promise<string> = executeWorkflowJsonAsync(workflow, '{}', null, 2_000)
+const probed: Promise<string> = probeUrlJsonAsync('https://example.com', null, 2_000)
+const discovered: Promise<string> = probeAndSynthesizeJsonAsync('https://example.com')
 const typedError: Error = new ReifyError('test', 'REIFY_SCHEMA')
-void [asyncSchema, typedError]
+void [asyncSchema, executed, probed, discovered, typedError]
 async function decode(response: HttpResponse) {
   const value: unknown = response.json()
   const text: string = response.text('utf8')

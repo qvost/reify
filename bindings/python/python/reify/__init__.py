@@ -7,7 +7,8 @@ from types import TracebackType
 from . import _native
 from ._native import (
     HttpResponse, ReifyError, __version__, cache_key, compile_workflow_json,
-    induce_schema_json, normalize_target_json, parse_document_markdown,
+    execute_workflow_json, induce_schema_json, normalize_target_json,
+    parse_document_markdown, probe_and_synthesize_json, probe_url_json,
     render_request_json, synthesize_json,
 )
 
@@ -35,6 +36,23 @@ def synthesize(url: str, frames: list, goal: str | None = None, auth: Mapping | 
 
 def compile_workflow(recipe: Mapping, tools: list) -> dict:
     return _json.loads(compile_workflow_json(_encoded(recipe), _encoded(tools)))
+
+
+def execute_workflow(workflow: Mapping | str, arguments: Mapping | str,
+                     credentials: Mapping | str | None = None,
+                     *, timeout_ms: int = 20_000) -> dict:
+    return _json.loads(execute_workflow_json(
+        _encoded(workflow), _encoded(arguments),
+        "{}" if credentials is None else _encoded(credentials), timeout_ms,
+    ))
+
+
+def probe(url: str, goal: str | None = None, *, timeout_ms: int = 5_000) -> dict:
+    return _json.loads(probe_url_json(url, goal, timeout_ms))
+
+
+def probe_and_synthesize(url: str, goal: str | None = None, *, timeout_ms: int = 5_000) -> dict:
+    return _json.loads(probe_and_synthesize_json(url, goal, timeout_ms))
 
 
 def render_request(tool: Mapping, arguments: Mapping) -> dict:
@@ -67,6 +85,22 @@ async def induce_schema_async(samples: list) -> dict:
 
 async def compile_workflow_async(recipe: Mapping, tools: list) -> dict:
     return await asyncio.to_thread(compile_workflow, recipe, tools)
+
+
+async def execute_workflow_async(workflow: Mapping | str, arguments: Mapping | str,
+                                credentials: Mapping | str | None = None,
+                                *, timeout_ms: int = 20_000) -> dict:
+    return await asyncio.to_thread(execute_workflow, workflow, arguments, credentials,
+                                   timeout_ms=timeout_ms)
+
+
+async def probe_async(url: str, goal: str | None = None, *, timeout_ms: int = 5_000) -> dict:
+    return await asyncio.to_thread(probe, url, goal, timeout_ms=timeout_ms)
+
+
+async def probe_and_synthesize_async(url: str, goal: str | None = None,
+                                     *, timeout_ms: int = 5_000) -> dict:
+    return await asyncio.to_thread(probe_and_synthesize, url, goal, timeout_ms=timeout_ms)
 
 
 async def render_request_async(tool: Mapping, arguments: Mapping) -> dict:
@@ -163,9 +197,12 @@ class HttpClient:
 
 __all__ = [
     "HttpClient", "HttpResponse", "PreparedPlan", "PreparedSession", "ReifyError", "__version__",
-    "cache_key", "compile_workflow_json", "induce_schema_json", "normalize_target_json",
+    "cache_key", "compile_workflow_json", "execute_workflow_json", "induce_schema_json",
+    "normalize_target_json", "probe_url_json", "probe_and_synthesize_json",
     "render_request_json", "synthesize_json", "normalize_target", "induce_schema", "synthesize",
-    "compile_workflow", "render_request", "parse_document_markdown", "parse_document_links",
+    "compile_workflow", "execute_workflow", "render_request", "probe", "probe_and_synthesize",
+    "parse_document_markdown", "parse_document_links",
     "parse_document_contacts", "lookup_profile", "list_profiles", "synthesize_async",
-    "induce_schema_async", "compile_workflow_async", "render_request_async",
+    "induce_schema_async", "compile_workflow_async", "execute_workflow_async", "probe_async",
+    "probe_and_synthesize_async", "render_request_async",
 ]

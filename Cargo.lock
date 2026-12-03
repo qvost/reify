@@ -2440,9 +2440,11 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 name = "reify-bindings"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "http",
  "jsonschema",
  "reify-core",
+ "reify-probe",
  "reify-synth",
  "reify-transport",
  "reqwest 0.12.28",
@@ -2450,6 +2452,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -2535,6 +2538,7 @@ dependencies = [
  "napi-derive",
  "reify-bindings",
  "reify-core",
+ "tokio",
 ]
 
 [[package]]

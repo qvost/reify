@@ -17,6 +17,7 @@ reify-bindings = { path = "../common" }
 reify-core = { path = "../../crates/reify-core" }
 napi = { version = "3.16.3", default-features = false, features = ["napi8", "tokio_rt", "dyn-symbols"] }
 napi-derive = "3.7.2"
+tokio.workspace = true
 
 [build-dependencies]
 napi-build = "2.7.0"

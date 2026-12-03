@@ -35,6 +35,9 @@ export declare function compileWorkflowJson(recipeJson: string, toolsJson: strin
 /** Compile an explicit workflow on a native worker. */
 export declare function compileWorkflowJsonAsync(recipeJson: string, toolsJson: string): Promise<string>
 
+/** Execute a compiled workflow sequentially under one bounded deadline. */
+export declare function executeWorkflowJsonAsync(workflowJson: string, argumentsJson: string, credentialsJson?: string | undefined | null, timeoutMs?: number | undefined | null): Promise<string>
+
 export interface HttpClientOptions {
   timeoutMs?: number
   connectTimeoutMs?: number
@@ -71,6 +74,12 @@ export declare function parseDocumentContacts(html: string, url: string): string
 export declare function parseDocumentLinks(html: string, url: string): string
 
 export declare function parseDocumentMarkdown(html: string, url: string, section?: string | undefined | null): string
+
+/** Probe a public target and synthesize its bounded tool catalog asynchronously. */
+export declare function probeAndSynthesizeJsonAsync(url: string, goal?: string | undefined | null, timeoutMs?: number | undefined | null): Promise<string>
+
+/** Probe a public HTTP(S) target on a native worker and return bounded metadata. */
+export declare function probeUrlJsonAsync(url: string, goal?: string | undefined | null, timeoutMs?: number | undefined | null): Promise<string>
 
 export declare function renderRequestJson(toolJson: string, argumentsJson: string): string
 
