@@ -754,3 +754,175 @@ call. The final renderer has a bounded twelve-second total cap; its origin,
 GET-only, credential stripping, and no-redirect checks are unchanged.
 
 The initial full 40-URL pass on source commit `be7451b45b1725a2e424b3927d28403a36357b23`, binary SHA-256 `ec18322ed5543c008fefb9256d068a8a0d3b462765756abc814a77090f0d4b60`, recorded PyPI challenge guidance. No challenge or anti-bot gate was bypassed.
+
+## v0.2 integration
+
+These runs verified matching outputs and completed work on nine local fixtures.
+A general or causal speedup claim remains inconclusive because the separate CPU
+sample did not isolate the warm latency limiter. The tables report observed
+latencies, without extrapolating to arbitrary websites or comparing with earlier
+releases.
+
+Measured December 4, 2026, in Asia/Kathmandu. The suite run started at
+`2026-12-03T21:45:37Z`. The host was Arch Linux x86-64, kernel 7.3.4-arch1-1,
+Intel Core i7-13620H, 16 logical CPUs, Rust/Cargo 1.99.1, and
+HeadlessChrome/156.0.8078.4. Starting load averages were 1.60, 1.87, and 2.02.
+Existing desktop processes remained running. Both sides alternated trial order;
+no build, package verifier, or profiler ran during the final measurements.
+
+### Artifact and commands
+
+The offline Fat-LTO build used optimization level 3, one codegen unit,
+abort-on-panic, and stripping. Package metadata still reports version 0.1.0.
+
+| Artifact | Observed value |
+| --- | --- |
+| Code commit | `17465cffd8068e7a72bf6060ce63dc37e65b785d` |
+| Release binary size | `24,365,296` bytes |
+| Release and installed SHA-256 | `fe3ca04b291c2b3533e656c375221682da1f8baaead3e6645f305f6a67cb4294` |
+| Cargo.lock SHA-256 | `072990cb4cacd901af84b0d209ce45b8867b02131c01f38676b38f536f7644c2` |
+| Cargo.lock BLAKE3 | `f86aa609863007617d69d00d2d77d4797e462dcdb6fb1a56dead2c0fa6bc981a` |
+
+The executable was installed at `/home/qvost/.cargo/bin/reify` and its SHA-256
+matched `target/release/reify`. Its `doctor --json` exited 0.
+Warnings identified optional community-profile storage that does not exist yet
+and the unset bridge token. Chromium, private cache permissions, and the local
+gateway port checks passed.
+
+```sh
+cargo build --release -p reify-cli --offline
+for suite in catalog multi-app corpus; do
+  env -u REIFY_BRIDGE_TOKEN -u RUST_LOG -u OTEL_EXPORTER_OTLP_ENDPOINT \
+    /home/qvost/.cargo/bin/reify bench --suite "$suite" \
+    --iterations 5 --warm-calls 20 --pace-ms 100 --format json \
+    --output-dir "/home/qvost/.cache/reify-targets/v02-bench-$suite-final"
+done
+```
+
+Use new output directories when repeating these commands. All three exited 0,
+with five trials and twenty warm tasks per fixture on each side. The catalog,
+multi-app, and corpus suites checked 100, 400, and 400 output pairs respectively.
+All 900 pairs matched; benchmark errors were zero.
+
+The independent auditor recomputed nearest-rank percentiles from raw samples,
+compared stdout with retained reports, verified fixture/harness/lockfile digests,
+checked full catalog result hashes and byte counts, retokenized catalog contexts,
+and evaluated all held-out schema cases independently. It also checked output
+hash parity, task steps, and corpus request counts. All checks passed.
+
+### Warm timings
+
+Each pooled column contains 100 completed tasks. Trial columns show the median
+of five per-trial p50s, followed by their minimum and maximum. All values are ms.
+
+| Fixture | Reify pooled p50 / p95 | Chromium pooled p50 / p95 | Reify trial p50 median [min, max] | Chromium trial p50 median [min, max] |
+| --- | ---: | ---: | ---: | ---: |
+| `catalog-v1` | 0.588 / 0.801 | 2.194 / 2.798 | 0.594 [0.522, 0.632] | 2.176 [2.087, 2.252] |
+| `shop-v1` | 2.450 / 3.160 | 7.804 / 10.283 | 2.433 [2.046, 2.669] | 7.738 [7.659, 7.998] |
+| `tracker-v1` | 0.926 / 1.497 | 2.210 / 3.093 | 0.915 [0.797, 0.971] | 2.207 [1.791, 2.473] |
+| `booking-v1` | 0.852 / 1.151 | 3.153 / 4.084 | 0.841 [0.740, 0.971] | 3.135 [2.807, 3.599] |
+| `docs-v1` | 0.791 / 1.099 | 1.176 / 1.895 | 0.748 [0.666, 0.866] | 1.184 [0.968, 1.291] |
+| `ssr-hydration-v1` | 0.789 / 1.134 | 2.673 / 3.381 | 0.759 [0.734, 0.825] | 2.583 [2.314, 2.781] |
+| `auth-csrf-v1` | 0.867 / 1.226 | 2.722 / 3.556 | 0.856 [0.719, 1.020] | 2.731 [2.607, 2.821] |
+| `drift-heal-v1` | 0.428 / 0.622 | 1.414 / 2.089 | 0.405 [0.361, 0.480] | 1.375 [1.270, 1.784] |
+| `stream-sse-v1` | 0.388 / 0.664 | 1.343 / 1.880 | 0.417 [0.318, 0.474] | 1.370 [1.219, 1.408] |
+
+Catalog cold readiness p50 / p95 was 436.094 / 462.046 ms for Reify
+and 49.413 / 52.486 ms for Chromium. These operations do different
+work, so no cold ratio is inferred. OS caches were not cleared.
+
+Catalog discovery contexts contained 256 Reify tokens and 536 Chromium tokens
+in every trial. Catalog schema classification was 100/100 correct on each side,
+using the same twenty held-out cases five times. These are twenty distinct cases.
+The shop task's discovery plus post-call contexts were 1,839 Reify tokens and
+79,177 Chromium tokens. Tracker and booking contexts were larger for Reify,
+716 versus 170 and 1,028 versus 342. Token counts describe the retained contexts,
+not complete agent bills.
+
+### Work, errors, and interpretation
+
+The catalog verified one successful upstream call for each timed task, with all
+twelve records and the unique query retained. Multi-app checked exact endpoint
+deltas and complete outputs. The docs browser task reads an already rendered
+page while Reify fetches it; the booking task uses one Reify workflow tool for
+three upstream operations. Their boundaries remain those defined above.
+
+Corpus now checks exact endpoint deltas and non-success HTTP responses for every
+timed task. SSR and auth each require two requests per side; drift and SSE each
+require one. The final corpus verified 1,200 timed upstream requests with zero
+HTTP errors. Its intentional initial drift 404 and recovery are outside warm
+timing. Discovery leaked no fixture credentials; the stream result included all
+three events and a completed result.
+
+The first integration corpus attempt failed the new request-count check. The
+browser fixture repeatedly requested the retired endpoint, received a 404, then
+fetched the current endpoint on each warm task. The fix retains the recovered
+endpoint after a successful fallback. A real Chromium regression and Sol round 3
+passed before the final rebuild. All three suites were repeated on that build;
+first-attempt timings are excluded from these tables. Historical corpus numbers
+above use the earlier fixture and are not a comparable baseline.
+
+A separate instrumented catalog run sampled the owned process tree. It observed
+0.05 CPU seconds for Reify and 0.29 for Chromium over 5.167 seconds, including cold
+setup and pacing outside timing. The sample did not show sustained CPU saturation
+or identify the warm latency hot spot. The release configuration,
+connection reuse, fresh isolated browser contexts, no-store fixture responses,
+sequential execution, and pacing match the declared experiment. These observations
+support the local measurements and output checks, without establishing a cause
+for the latency difference or a product ranking.
+
+### Live checks and review
+
+The final installed build ran `--fresh --render-search` against
+`https://docs.python.org/3/`, then called `search_3_html` with `q=rust`. It returned
+seven result links, the completed search summary, and 2,030 characters in 7.756
+seconds including discovery. A broader `q=asyncio` call exited 0 but returned only
+the original Search page. An ordinary browser found 404 matching pages and
+fetched a 7,571,063-byte changelog resource, larger than the renderer's 4 MiB
+single-resource cap. That broad query remains unverified within the existing
+rendering limits.
+
+With `--allow-api-host hn.algolia.com`, the Hacker News profile executed the
+live Algolia GET search for `rust` and returned hits in 0.762 seconds including
+mounting. Fresh discovery on `hn.algolia.com` and `vite.dev` with explicit
+`*.algolia.net` and `*.algolia.io` allowances returned only document tools.
+Those live attempts do not verify fresh cross-origin API capture. Real Chromium
+fixtures separately passed cross-origin preflight and cookie, Authorization,
+CSRF, and API-key isolation checks, plus mounted-tool execution without those
+page credentials. No CAPTCHA or anti-bot gate was bypassed.
+
+The unpacked extension loaded in Chrome/156.0.8078.4 with its actual manifest CSP.
+Both extension-page requests and the production background worker reached
+`127.0.0.1`, `localhost`, and `[::1]` against a disposable loopback protocol fixture.
+Remote endpoints and tab senders were rejected. The manifest's `connect-src http:`
+allows Chromium's IPv6 handling; the background enforces the exact loopback hosts
+and rejects redirects. Interactive action-popup behavior remains unverified in
+headless Chrome; the Node suites cover its state and message contracts.
+
+Standards review reported zero confirmed findings. Spec review found two binding
+deadline bugs, fixed by accounting for Python executor and Node worker queue time.
+The native `gpt-6.1-sol` review approved all three rounds, ending with no open
+blocker or should findings. Provider, effort, and usage were not exposed. The
+review also covered binding redaction and the extension CSP/IPv6 policy.
+
+The workspace gates passed 1,142 tests, with zero failures and 26 ignored tests.
+Focused Chromium checks were run separately. The installed-package verifier
+passed 29 shared Rust tests, 16 Python tests against both the wheel and the source
+archive rebuild, and 15 Node tests against the packed native package. Generated
+declarations and strict TypeScript checks passed with Node 24.12.0 and CPython
+3.14.10. Formatting, workspace Clippy with warnings denied, 26 distribution tests,
+11 panic-guard tests, and 28 extension tests passed.
+
+### Evidence
+
+| Suite | Checked pairs | Report SHA-256 | Fixture BLAKE3 | Harness BLAKE3 |
+| --- | ---: | --- | --- | --- |
+| `catalog-v1` | 100 | `ead066454ee9598728b45e601f6d87a993c255a106c5afdc90922967ba14ae63` | `8893bcc490c84271c09013efb6cb35b1a3473e78eee0b3f9e38f9c00120d6924` | `c813b609b012e44c894984239efbaaf08f40ef00b0eea26f8c0273848297426d` |
+| `multi-app-v1` | 400 | `894e036c20d5027301f8f3bd8781bc30f6f607d08893eed116f68dc97271628c` | `5022b118abeb7aca2246256ddb201197cad6eb963f7117699fc8fa17fe748baf` | `763d50288427a863dc60c41ecb5b1aee7886dff50ac5e4c3bdf918e2dd3dc8f7` |
+| `corpus-v1` | 400 | `6db54cda7747ce947bdc22972a36f5800dcd21c3374d005d1dc95bbcb9898a76` | `53a23471c2679f7ea569a90f0488371dbfb56f5d91b5031eb905ef185ba722da` | `eae3e854751ead01db5c41498c2558be31400ebb4347f8597522979e9422d451` |
+
+Each suite's `report.json` and `report.md` are retained under
+`/home/qvost/.cache/reify-targets/v02-bench-<suite>-final/`. The independent
+auditor, audit result, build metadata, doctor output, run metadata, process sample,
+live results, Chromium follow-ups, extension runtime observations, review ledger,
+and gate logs are in `/home/qvost/.cache/reify-targets/v02-audit/`.

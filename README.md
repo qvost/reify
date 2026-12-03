@@ -43,6 +43,10 @@ macOS, and Windows, checksum verification, the generated Homebrew formula,
 and containers. The workflows build these assets when a matching version tag
 is released. Until a release is published, use the source installation above.
 Native Python and TypeScript packages have [separate build instructions](bindings/README.md).
+The release workflow also builds Python `abi3` wheels and native Node packages
+for five targets, records them in `bindings.json`, and checks their SHA-256
+digests before attaching them to a GitHub release. It does not publish to PyPI
+or npm.
 
 ## Mount and call a profile
 
@@ -82,6 +86,24 @@ documents, observe API exchanges, or infer tools from browser interactions.
 Sites with unsupported protocols, anti-automation measures, or unobserved
 operations may not produce a usable tool.
 
+The v0.2 discovery controls are opt-in:
+
+- `--deep` follows up to three high-signal same-origin pages at depth one.
+- `--allow-api-host HOST` permits read-only discovery on an exact public API host
+  or an explicit `*.domain` suffix. Repeat the flag for additional hosts.
+  Cross-origin requests use a separate HTTP client without page cookies,
+  Authorization, CSRF, or API-key headers. The flag does not permit mutations.
+- `--render-search` renders a public HTML search response when its results need
+  client-side JavaScript. Rendering has a twelve-second cap; large searches can
+  return the original search page.
+
+For example, discover and run the Python documentation search:
+
+```sh
+reify --fresh --render-search call https://docs.python.org/3/ \
+	search_3_html '{"q":"rust"}' --goal 'search Python documentation'
+```
+
 GraphQL discovery keeps observed operations and skips introspection-generated
 duplicates for the same endpoint, operation kind, and root field. Same-origin
 OpenAPI 3.x and Swagger 2.0 responses are synthesized into deduplicated typed
@@ -104,6 +126,9 @@ Diagnostic captures can contain sensitive headers and bodies. Use the
 [Chrome companion](extension/README.md) and [local bridge](crates/reify-bridge/README.md)
 to share a browser session explicitly. A website cookie does not become an API
 token for a different origin.
+The companion popup accepts a loopback host and port, including `[::1]`, and
+explicit origin-scoped Authorization and CSRF headers. Bridge tokens use session
+storage by default; device persistence requires opting in.
 
 ## Reproduce the benchmark
 
@@ -123,27 +148,30 @@ required, and a failed sample stops the run. The [benchmark guide](BENCHMARKS.md
 defines the timing boundaries, baseline, tokenizer, held-out schema cases, and
 evidence format.
 
-The final Fat-LTO release verification was measured on November 30, 2026, from
-code commit `e243e52d0cacbf14945febed34a02b401b8360e3` on Linux x86-64 with 16
-logical CPUs and Chrome/156.0.8078.4. The `24,216,304`-byte release binary and
-installed executable have SHA-256
-`08444f1d739ce4570f58a1e447d5cef940c58edc240534c98f2c198a7836396f`. The raw
-Cargo.lock SHA-256 is
-`cc824f9881426e430e0f500a4a67fcec5684ef0cf6e682df05e61aa234e921f9`.
+The v0.2 integration was measured on December 4, 2026, from code commit
+`17465cffd8068e7a72bf6060ce63dc37e65b785d` on Linux x86-64 with 16 logical CPUs and
+Chrome/156.0.8078.4. The `24,365,296`-byte Fat-LTO binary and
+installed executable have matching SHA-256
+`fe3ca04b291c2b3533e656c375221682da1f8baaead3e6645f305f6a67cb4294`.
 
-All three benchmark suites used five alternating trials, twenty warm tasks per
-trial, and 100 ms pacing outside timing. They exited 0 with zero errors and
-matching outputs for all 900 checked pairs.
+All three suites used five alternating trials, twenty warm tasks per trial, and
+100 ms pacing outside timing. An independent audit checked raw samples, output
+hashes, request counts, schema cases, and source digests. All 900 output pairs
+matched, with zero benchmark errors.
 
-| Suite | Checked pairs | Warm p50 / p95 (Reify vs DOM) | Output parity | Errors | Report SHA-256 |
-| --- | ---: | --- | ---: | ---: | --- |
-| `catalog-v1` | 100 | `0.532 / 0.785 ms` vs `2.559 / 3.146 ms` (`224` vs `536` tokens) | 100% | 0 | `f3718e184fc8a97102a6bd5851833fb0b8488d05c541e26243eb4af7ec5bde7a` |
-| `multi-app-v1` | 400 | `0.797–2.554 ms` vs `1.329–7.739 ms` (`shop-v1`: `1,807` vs `79,177` tokens) | 100% | 0 | `12eae49e404e9c1cb2ffbca187cff72c9af94449485baf89ead499d2519a372b` |
-| `corpus-v1` | 400 | `0.516–0.844 ms` vs `2.164–2.903 ms` | 100% | 0 | `a6ebec526fd6a75949e4236ebe6d480b3cc0157ae7d772b2f59fdd3ea7b531f8` |
+| Suite | Checked pairs | Reify warm p50 (ms) | Chromium warm p50 (ms) |
+| --- | ---: | ---: | ---: |
+| `catalog-v1` | 100 | 0.588 | 2.194 |
+| `multi-app-v1` | 400 | 0.791 to 2.450 | 1.176 to 7.804 |
+| `corpus-v1` | 400 | 0.388 to 0.867 | 1.343 to 2.722 |
 
-The [benchmark guide](BENCHMARKS.md#final-hardening-release) records the audited
-latencies, fixture and harness digests, live checks, and output locations. These
-controlled local fixtures do not establish performance on arbitrary websites.
+Ranges span fixtures within each suite. Catalog warm p95 was 0.801 ms for Reify
+and 2.798 ms for Chromium; discovery context was 256 and 536 tokens respectively.
+The [v0.2 benchmark record](BENCHMARKS.md#v02-integration) includes all fixture
+p95s, five-trial medians and ranges, digests, live checks, and evidence paths.
+These local observations do not establish a general speedup. The separate process
+sample did not isolate the warm latency limiter, so a causal performance claim
+remains inconclusive.
 
 ## Use streaming, workflows, and community profiles
 
@@ -153,13 +181,19 @@ The implemented capabilities have separate contracts and executable examples:
 | --- | --- |
 | SSE and WebSocket subscriptions | [Streaming](STREAMING.md): bounded subscriptions, message schemas, cancellation, and supported protocols |
 | Multi-step JSON API workflows | [Workflows](WORKFLOWS.md): typed JSONPath extraction, sequential calls, one deadline, and partial-progress results |
-| Native Python and TypeScript APIs | [Bindings](bindings/README.md): in-process core, synthesis, workflow, and transport functions |
-| Signed community profiles | [Community profiles](COMMUNITY_PROFILES.md): `reify pull`, scoped Ed25519 trust, expiry, revisions, and offline loading |
+| Native Python and TypeScript APIs | [Bindings](bindings/README.md): in-process synthesis, direct public-URL probes, workflow execution, and transport functions |
+| Signed community profiles | [Community profiles](COMMUNITY_PROFILES.md): `reify pull`, scoped Ed25519 trust, expiry, revisions, offline loading, and a [local registry example](examples/community-profiles/) |
 
 Discovery automatically synthesizes multi-step workflow macros when adjacent
 successful REST exchanges reuse response values in later request fields with
 related names. These `workflow_*` tools bind intermediate results and expose the
 remaining inputs in one typed tool call.
+
+Python and Node probes make one public HTTP(S) HTML GET without Chromium. They
+reject private addresses, redirects, and URL credentials, disable ambient proxies,
+and have a maximum 20-second deadline. Binding workflows share one deadline across
+preparation, worker queue time, and every step. Public binding errors redact URLs,
+credentials, and response bodies.
 
 Workflow execution is sequential and fail-fast. Earlier upstream writes cannot
 be rolled back. Registries and trusted signing keys require explicit local
@@ -208,10 +242,11 @@ API will remain compatible with a previously generated tool.
 Run the required workspace gates from the repository root:
 
 ```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --offline
+cargo clippy --workspace --all-targets --offline -- -D warnings
 cargo fmt --all -- --check
-python scripts/test_dist.py
+python3 scripts/test_panic_guards.py
+python3 scripts/test_dist.py
 ```
 
 Tests include local HTTP, TLS, QUIC, and malformed-input fixtures. Some browser
@@ -223,12 +258,12 @@ Rust workspace tests do not build and exercise the installed Python and Node
 packages. With Python 3.10+, Node 24.12+, npm, and Rust available, run:
 
 ```sh
-scripts/verify-bindings.sh
+CARGO_NET_OFFLINE=true bash scripts/verify-bindings.sh
 ```
 
-On November 29, 2026, this verifier passed 22 shared Rust binding tests, all 14
+On December 4, 2026, this verifier passed 29 shared Rust binding tests, all 16
 Python tests against both the installed wheel and an offline source-archive
-rebuild, and all 14 Node tests against the packed and installed native addon on
+rebuild, and all 15 Node tests against the packed and installed native addon on
 Node 24.12.0 and CPython 3.14.10. Generated TypeScript declarations matched and
 strict TypeScript checks passed. These package checks used development builds on
 Linux x86-64. See the [binding contract](bindings/README.md) for supported APIs
