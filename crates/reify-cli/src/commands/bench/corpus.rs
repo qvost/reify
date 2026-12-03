@@ -320,7 +320,7 @@ window.runTask=runTask;window.appReady=runTask().then(()=>true);
 </script></body></html>"#;
 
 const DRIFT_HTML: &str = r#"<!doctype html><html><head><title>Moving Feed</title></head><body><main><h1>Moving Feed</h1><pre id="result"></pre></main><script>
-async function fetchFeed(){const primary=window.__DRIFT__?'/api/current':'/api/legacy?mode=call';const response=await fetch(primary);if(response.ok)return response.json();await response.text();const fallback=await fetch('/api/current');return fallback.json()}
+async function fetchFeed(){const primary=window.__DRIFT__?'/api/current':'/api/legacy?mode=call';const response=await fetch(primary);if(response.ok)return response.json();await response.text();const fallback=await fetch('/api/current');if(!fallback.ok)throw new Error('Current feed unavailable');window.__DRIFT__=true;return fallback.json()}
 window.runTask=async()=>{const value=await fetchFeed();document.querySelector('#result').textContent=JSON.stringify(value);return value};window.appReady=(()=>{window.__DRIFT__=false;return window.runTask().then(()=>true)})();
 </script></body></html>"#;
 
