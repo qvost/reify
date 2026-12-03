@@ -77,6 +77,7 @@ impl FixtureKind {
 #[derive(Clone, Default)]
 struct FixtureState {
     counts: Arc<Mutex<BTreeMap<String, u64>>>,
+    http_errors: Arc<AtomicUsize>,
     drifted: Arc<AtomicBool>,
     legacy_calls: Arc<AtomicUsize>,
 }
@@ -91,6 +92,12 @@ impl FixtureState {
     }
     fn is_drifted(&self) -> bool {
         self.drifted.load(Ordering::SeqCst)
+    }
+    fn snapshot(&self) -> Result<BTreeMap<String, u64>, CliError> {
+        self.counts
+            .lock()
+            .map(|counts| counts.clone())
+            .map_err(|_| failure("corpus work counters unavailable"))
     }
 }
 
@@ -112,10 +119,38 @@ impl Fixture {
     fn url(&self) -> &Url {
         &self.server.url
     }
+    fn verify_task(&self, before: &BTreeMap<String, u64>) -> Result<u64, CliError> {
+        let expected = match self.kind {
+            FixtureKind::SsrHydrationV1 => BTreeMap::from([("/api/feed".to_owned(), 2)]),
+            FixtureKind::AuthCsrfV1 => BTreeMap::from([
+                ("/api/dashboard".to_owned(), 1),
+                ("/api/dashboard/notes".to_owned(), 1),
+            ]),
+            FixtureKind::DriftHealV1 => BTreeMap::from([("/api/current".to_owned(), 1)]),
+            FixtureKind::StreamSseV1 => BTreeMap::from([("/api/progress".to_owned(), 1)]),
+        };
+        let delta: BTreeMap<_, _> = self
+            .state
+            .snapshot()?
+            .into_iter()
+            .filter_map(|(path, count)| {
+                let delta = count.saturating_sub(before.get(&path).copied().unwrap_or_default());
+                (delta > 0).then_some((path, delta))
+            })
+            .collect();
+        if delta != expected {
+            return Err(failure(format!(
+                "{} timed upstream work mismatch: expected {expected:?}, observed {delta:?}",
+                self.kind.id()
+            )));
+        }
+        Ok(delta.values().sum())
+    }
 }
 
 fn router(kind: FixtureKind, state: FixtureState) -> Router {
     let root = state.clone();
+    let http_errors = state.http_errors.clone();
     let router = Router::new().route(
         "/",
         get(move |State(state): State<FixtureState>| async move {
@@ -145,13 +180,19 @@ fn router(kind: FixtureKind, state: FixtureState) -> Router {
         FixtureKind::StreamSseV1 => router.route("/api/progress", get(sse_progress)),
     };
     router.with_state(root).layer(middleware::from_fn(
-        |request: Request<Body>, next: middleware::Next| async move {
-            let mut response = next.run(request).await;
-            response.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-store, no-cache"),
-            );
-            response
+        move |request: Request<Body>, next: middleware::Next| {
+            let http_errors = http_errors.clone();
+            async move {
+                let mut response = next.run(request).await;
+                if !response.status().is_success() {
+                    http_errors.fetch_add(1, Ordering::SeqCst);
+                }
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-store, no-cache"),
+                );
+                response
+            }
         },
     ))
 }
@@ -756,14 +797,23 @@ async fn browser_task(
 
 async fn measure_task<T>(
     config: &Configuration,
+    fixture: &Fixture,
     task: impl Future<Output = Result<T, CliError>>,
-) -> Result<(T, u64), CliError> {
+) -> Result<(T, u64, u64), CliError> {
     config.pace().await;
+    let before = fixture.state.snapshot()?;
+    let errors_before = fixture.state.http_errors.load(Ordering::SeqCst);
     let started = Instant::now();
     let value = task.await?;
     let elapsed = u64::try_from(started.elapsed().as_nanos())
         .map_err(|_| failure("corpus duration exceeds report range"))?;
-    Ok((value, elapsed))
+    let calls = fixture.verify_task(&before)?;
+    if fixture.state.http_errors.load(Ordering::SeqCst) != errors_before {
+        return Err(failure(
+            "corpus timed task returned a non-success HTTP status",
+        ));
+    }
+    Ok((value, elapsed, calls))
 }
 
 #[derive(Serialize)]
@@ -795,6 +845,7 @@ struct CorpusFixtureReport {
     patterns: Vec<&'static str>,
     task_completion: Pair<bool>,
     output_parity: bool,
+    timed_http_errors: u64,
     contexts: Pair<ContextPair>,
     warm_latency_ns: Pair<super::report::Statistics>,
     credentials_leaked_in_discovery: bool,
@@ -832,6 +883,7 @@ struct CorpusTrial {
     reify_warm_ns: Vec<u64>,
     scripted_chromium_warm_ns: Vec<u64>,
     output_hashes: Pair<Vec<String>>,
+    verified_upstream_calls: Pair<Vec<u64>>,
     discovery_tokens: Pair<usize>,
     post_call_tokens: Pair<usize>,
 }
@@ -933,6 +985,8 @@ async fn run_fixture(
         let mut reify_id = 3;
         let mut browser_hashes = Vec::new();
         let mut reify_hashes = Vec::new();
+        let mut reify_upstream_calls = Vec::new();
+        let mut browser_upstream_calls = Vec::new();
         let _ = run_reify_task(&reify, config, &mut reify_id).await?;
         let _ = browser_task(&browser, config, kind).await?;
         if kind == FixtureKind::DriftHealV1 {
@@ -960,10 +1014,20 @@ async fn run_fixture(
                 .ok_or_else(|| failure("corpus healed listing returned no tools"))?;
         }
         for call in 0..config.warm_calls {
-            let reify_task = measure_task(config, run_reify_task(&reify, config, &mut reify_id));
-            let browser_task = measure_task(config, browser_task(&browser, config, kind));
-            let ((reify_value, elapsed), (browser_value, browser_elapsed)) = if order[0] == "reify"
-            {
+            let reify_task = measure_task(
+                config,
+                &reify.fixture,
+                run_reify_task(&reify, config, &mut reify_id),
+            );
+            let browser_task = measure_task(
+                config,
+                &browser_fixture,
+                browser_task(&browser, config, kind),
+            );
+            let (
+                (reify_value, elapsed, reify_calls),
+                (browser_value, browser_elapsed, browser_calls),
+            ) = if order[0] == "reify" {
                 let reify_value = reify_task.await?;
                 let browser_value = browser_task.await?;
                 (reify_value, browser_value)
@@ -980,6 +1044,8 @@ async fn run_fixture(
             }
             reify_hashes.push(reify_value.2);
             browser_hashes.push(browser_value.2);
+            reify_upstream_calls.push(reify_calls);
+            browser_upstream_calls.push(browser_calls);
             reify_ns.push(elapsed);
             browser_ns.push(browser_elapsed);
             reify_post = tokenizer.encode_ordinary(&reify_value.1).len();
@@ -1002,6 +1068,10 @@ async fn run_fixture(
             output_hashes: Pair {
                 reify: reify_hashes,
                 scripted_chromium: browser_hashes,
+            },
+            verified_upstream_calls: Pair {
+                reify: reify_upstream_calls,
+                scripted_chromium: browser_upstream_calls,
             },
             discovery_tokens: Pair {
                 reify: reify_discovery,
@@ -1034,6 +1104,7 @@ async fn run_fixture(
             patterns,
             task_completion,
             output_parity,
+            timed_http_errors: 0,
             contexts: Pair {
                 reify: ContextPair {
                     discovery: reify_discovery,
@@ -1098,7 +1169,7 @@ pub(super) async fn run(
                 "Four isolated loopback applications exercise the production Chromium probe, synthesis, MCP execution and browser baseline. No external services or LLM calls are used.",
                 "The SSR fixture includes a Next.js-style __NEXT_DATA__ script and a cursor follow-up API. The auth fixture uses captured cookies and CSRF headers through AuthContext::to_headers and checks that tool discovery excludes credential values.",
                 "The drift fixture changes from /api/legacy to /api/current after a 404. The failed request is allowed to enqueue passive SelfHealingCoordinator recovery before a new tools/list and retry. The SSE fixture requires text/event-stream and verifies all three streamed data events.",
-                "Context counts use tiktoken-rs cl100k_base ordinary tokens. Warm samples require complete output and parity checks. Chromium processes are reaped through benchmark_probe and cleanup_browsers even when a fixture fails.",
+                "Context counts use tiktoken-rs cl100k_base ordinary tokens. Every timed task requires complete output, parity, exact upstream request counts and no non-success HTTP status. The deliberate drift 404 precedes timing. Chromium processes are reaped through benchmark_probe and cleanup_browsers even when a fixture fails.",
             ],
             fixtures: reports,
         };
@@ -1153,6 +1224,72 @@ mod tests {
         let body = STREAM_HTML;
         assert!(body.contains("window.runTask"));
         assert!(body.contains("events"));
+    }
+
+    #[tokio::test]
+    async fn timed_tasks_reject_skipped_work_and_non_success_responses() {
+        let config = Configuration {
+            iterations: 1,
+            warm_calls: 1,
+            pace_ms: 0,
+            operation_timeout_ms: 1000,
+            warm_browser_pool_reuse: true,
+        };
+        let fixture = Fixture::start(FixtureKind::SsrHydrationV1).await.unwrap();
+        let skipped = measure_task(&config, &fixture, async { Ok(()) }).await;
+        assert!(
+            skipped
+                .unwrap_err()
+                .to_string()
+                .contains("upstream work mismatch")
+        );
+        let client = reqwest::Client::new();
+        let (_, _, calls) = measure_task(&config, &fixture, async {
+            for cursor in ["initial", "cursor-2"] {
+                client
+                    .get(fixture.url().join("api/feed").unwrap())
+                    .query(&[("cursor", cursor)])
+                    .send()
+                    .await
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap();
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, 2);
+
+        let fixture = Fixture::start(FixtureKind::AuthCsrfV1).await.unwrap();
+        let unauthorized = measure_task(&config, &fixture, async {
+            client
+                .get(fixture.url().join("api/dashboard").unwrap())
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap();
+            client
+                .post(fixture.url().join("api/dashboard/notes").unwrap())
+                .json(&json!({"note":"unauthorized"}))
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .await;
+        assert!(
+            unauthorized
+                .unwrap_err()
+                .to_string()
+                .contains("non-success HTTP status")
+        );
     }
 
     #[tokio::test]
