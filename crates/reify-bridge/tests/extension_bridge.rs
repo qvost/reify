@@ -119,6 +119,50 @@ async fn extension_payload_is_stored_and_applied_to_subsequent_tool_requests() {
 }
 
 #[tokio::test]
+async fn custom_auth_and_csrf_headers_forward_without_leaking_in_session_metadata() {
+    const AUTH: &str = "Bearer target-auth-secret";
+    const CSRF: &str = "target-csrf-secret";
+    let (bridge, upstream) = fixture();
+    let payload = json!({
+        "origin":"https://github.com",
+        "headers":{"authorization":AUTH,"x-csrf-token":CSRF},
+        "ttl_seconds":600
+    });
+    let (status, _, created) = call(
+        &bridge,
+        "POST",
+        "/session",
+        Some(payload),
+        Some(ORIGIN),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!created.to_string().contains(AUTH));
+    assert!(!created.to_string().contains(CSRF));
+
+    let (status, _, listed) = call(&bridge, "GET", "/sessions", None, Some(ORIGIN), true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!listed.to_string().contains(AUTH));
+    assert!(!listed.to_string().contains(CSRF));
+
+    let (status, _, _) = call(
+        &bridge,
+        "POST",
+        "/forward",
+        Some(json!({"target_url":"https://github.com/api","method":"GET","headers":{}})),
+        None,
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let records = upstream.0.lock().unwrap();
+    assert_eq!(records[0].headers["authorization"], AUTH);
+    assert_eq!(records[0].headers["x-csrf-token"], CSRF);
+    assert!(!records[0].headers.values().any(|value| value == TOKEN));
+}
+
+#[tokio::test]
 async fn origin_scope_explicit_headers_revocation_and_expiry_are_enforced() {
     let (bridge, upstream) = fixture();
     call(

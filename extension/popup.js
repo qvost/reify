@@ -1,6 +1,7 @@
 const byId = id => document.getElementById(id);
 let snapshot;
 let busy = false;
+let connectionFieldsInitialized = false;
 
 async function send(message) {
   const response = await chrome.runtime.sendMessage(message);
@@ -13,8 +14,21 @@ function feedback(message = "", error = false) {
   byId("feedback").classList.toggle("error", error);
 }
 
+function connectionEndpoint() {
+  const host = byId("bridge-host").value.trim();
+  const formattedHost = host === "::1" ? "[::1]" : host;
+  return `http://${formattedHost}:${byId("bridge-port").value.trim()}`;
+}
+
 function render(state) {
   snapshot = state;
+  if (!connectionFieldsInitialized) {
+    const endpoint = new URL(state.endpoint);
+    byId("bridge-host").value = endpoint.hostname;
+    byId("bridge-port").value = endpoint.port || "80";
+    byId("remember-token").checked = state.rememberToken === true;
+    connectionFieldsInitialized = true;
+  }
   byId("bridge-status").classList.toggle("online", state.online);
   byId("status-label").textContent = state.online
     ? `Bridge online (${new URL(state.endpoint).host})` : `Bridge offline (${new URL(state.endpoint).host})`;
@@ -22,6 +36,10 @@ function render(state) {
   byId("bridge-tab").disabled = busy || !state.online || !state.paired || !state.tab;
   byId("connect").disabled = busy;
   if (!state.paired) byId("connection").open = true;
+  byId("saved-headers").hidden = !state.hasHeaders;
+  byId("saved-headers").textContent = state.headerStorage === "local"
+    ? "Custom headers saved on this device."
+    : "Custom headers saved for this browser session.";
   byId("session-count").textContent = String(state.sessions.length);
   byId("empty-state").hidden = state.sessions.length > 0;
   byId("sessions-note").hidden = !state.sessions.length || (state.online && state.paired);
@@ -58,7 +76,7 @@ async function refresh() {
   try {
     const state = await send({ type: "STATUS" });
     render(state);
-    if (state.message) feedback(state.message, true);
+    feedback(state.message || "", Boolean(state.message));
   } catch (error) { feedback(error.message, true); }
 }
 
@@ -71,8 +89,13 @@ async function perform(message, success) {
   try {
     const state = await send(message);
     busy = false;
+    if (message.type === "PAIR") connectionFieldsInitialized = false;
     render(state);
     if (message.type === "PAIR") { byId("token").value = ""; byId("connection").open = false; }
+    if (message.type === "BRIDGE") {
+      byId("authorization").value = "";
+      byId("csrf-token").value = "";
+    }
     feedback(success);
   } catch (error) {
     busy = false;
@@ -84,10 +107,21 @@ async function perform(message, success) {
   }
 }
 
-byId("bridge-tab").addEventListener("click", () => perform({ type: "BRIDGE", origin: snapshot?.tab?.origin }, "Session shared with your local gateway."));
+byId("bridge-tab").addEventListener("click", () => {
+  const headers = {};
+  if (byId("authorization").value.trim()) headers.Authorization = byId("authorization").value.trim();
+  if (byId("csrf-token").value.trim()) headers["X-CSRF-Token"] = byId("csrf-token").value.trim();
+  perform({
+    type: "BRIDGE",
+    origin: snapshot?.tab?.origin,
+    ...(Object.keys(headers).length ? { headers: JSON.stringify(headers), headerStorage: "session" } : {}),
+  }, "Session shared with your local gateway.");
+});
 byId("pair-form").addEventListener("submit", event => {
   event.preventDefault();
-  perform({ type: "PAIR", token: byId("token").value, rememberToken: false }, "Connected to your local bridge.");
+  const rememberToken = byId("remember-token").checked;
+  perform({ type: "PAIR", token: byId("token").value, endpoint: connectionEndpoint(), rememberToken },
+    rememberToken ? "Connected. Token saved on this device." : "Connected for this browser session.");
 });
 refresh();
 setInterval(refresh, 10000);

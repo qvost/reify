@@ -29,77 +29,41 @@ reify serve
 
 The bridge listens on `127.0.0.1:9099`; the MCP gateway listens on
 `127.0.0.1:8080/mcp`. Both processes are needed. `reify serve` does not start the
-bridge automatically. The companion defaults to bridge port 9099. Alternate
-loopback bridge ports and `localhost` are configurable as described below.
+bridge automatically. The popup defaults to `127.0.0.1:9099`. You can set another
+port and use `localhost` or `[::1]` for the loopback host.
 
-Open the extension popup, enter your bridge token under **Bridge connection**,
-and select **Connect**. The token stays in `chrome.storage.session` until Chrome
-exits or the extension reloads. The popup never displays it again.
-Connecting through this form always selects session storage, including after an
-earlier opt-in to persistent storage through the advanced configuration below.
+Open the extension popup, enter the loopback host, port, and bridge token under
+**Bridge connection**, then select **Connect**. The token stays in
+`chrome.storage.session` until Chrome exits or the extension reloads. Select
+**Keep token on this device** to save it in `chrome.storage.local` instead. The
+popup never displays the token again after connecting. Profile storage is not
+encrypted, so use that option only on a trusted Chrome profile.
 
-## Advanced connection and auth configuration
+## Custom auth headers
 
-The popup's DevTools console can configure the background worker through the same
-restricted message API used by its controls. Right-click the popup and choose
-**Inspect**, then run the following with your bridge's actual port. `prompt` keeps
-the token value out of the console command history. Do not paste real credentials
-into example source files.
+Expand **Custom auth headers** in the popup to enter `Authorization` or
+`X-CSRF-Token`. These values are sent only when you click **Bridge Current Tab**.
+They can replace cookies or accompany them. New values are saved for the current
+browser session and are scoped to the active tab's origin. Leave both fields blank
+to reuse saved values. The fields clear after a successful share, and status
+messages show whether headers are saved without exposing their values.
 
-```js
-await chrome.runtime.sendMessage({
-  type: "PAIR",
-  endpoint: "http://127.0.0.1:9123",
-  token: prompt("Bridge token"),
-  rememberToken: false
-});
-```
+Headers are validated and are never read from page storage or captured
+automatically. Reserved browser and transport headers are rejected. Cookies are
+still extracted only when sharing and are never persisted. **Revoke** removes the
+bridge session and its saved custom headers after the server confirms success.
+Changing the endpoint or bridge token clears saved custom headers.
 
-Only HTTP loopback origins at `127.0.0.1` or `localhost` are allowed, with ports
-1-65535. Paths, URL credentials, queries, fragments and alternate numeric IP
-spellings are rejected before the token is sent. Chrome's CSP host grammar does
-not accept IPv6 literals, so `[::1]` produces an explicit error. Configure
-`http://localhost:<port>` for an IPv6 loopback listener. The extension does not
-silently rewrite a literal destination to a different listener or expand CSP to
-all HTTP hosts. See Chromium's `ParseHost` implementation in
-`services/network/public/cpp/content_security_policy/content_security_policy.cc`.
+## Loopback connection policy
 
-Set `rememberToken: true` only on a device whose Chrome profile you trust. This
-opts into `chrome.storage.local`; device storage is not encrypted. Both local and
-session storage are restricted to trusted extension contexts before credentials
-are used. Pair again with `rememberToken: false` to remove the saved local token
-and return to session storage. Changing the endpoint or token clears saved auth
-bundles, so a new pairing cannot inherit another pairing's headers.
-
-To share user-configured CSRF or custom auth headers, keep the intended tab active
-and run this from the popup console. Replace the example API origin with one you
-explicitly authorize, or omit `allowedOrigins` to share only with the current
-tab's exact origin. The normal **Bridge Current Tab** button reuses headers that
-you explicitly saved for that tab's origin.
-
-```js
-const { data: state } = await chrome.runtime.sendMessage({ type: "STATUS" });
-await chrome.runtime.sendMessage({
-  type: "BRIDGE",
-  origin: state.tab.origin,
-  headers: JSON.stringify({ "x-csrf-token": prompt("CSRF header value") }),
-  allowedOrigins: ["https://api.example.com"],
-  headerStorage: "none"
-});
-```
-
-Authorization and API-key headers work through the same JSON string. This also
-works without cookies. Headers are validated and are never read from page storage
-or captured automatically. Reserved browser/transport headers and Cookie overrides
-are rejected. Cookies are still extracted only when sharing, and never persisted.
-
-`headerStorage` is `none` for one share, `session` until Chrome closes, or `local`
-for this device. Local header storage requires an explicitly remembered bridge
-token. Saving a bundle never automatically reshares it after a restart; sharing
-still requires a click or explicit popup message. Send `FORGET_HEADERS` with an
-`origin` to delete its saved bundle. This does not revoke the bridge's existing
-session. **Revoke** removes both the bridge session and saved headers after the
-server confirms success. Status messages expose metadata, never credential values.
+Only HTTP loopback origins at `127.0.0.1`, `localhost`, or `[::1]` are accepted,
+with ports 1-65535. Paths, URL credentials, queries, fragments and alternate
+numeric IP spellings are rejected before the token is sent. Chromium's CSP host
+source parser rejects IPv6 literal syntax, so `connect-src` permits HTTP
+connections. The background validates each endpoint against the three loopback
+hosts before sending a request. The policy still restricts scripts to extension
+files and blocks objects. The extension does not rewrite an IPv6 literal to
+another host.
 
 Sign in to a website, open the popup, check the displayed domain, and click
 **Bridge Current Tab**. Cookie extraction happens only on that click. Use the
