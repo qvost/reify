@@ -8,6 +8,10 @@ key. A registry can be an ordinary static HTTPS directory.
 For a complete local publisher/consumer demonstration, including independent
 OpenSSL verification, run `scripts/verify-profiles.sh`. It creates temporary keys
 and a loopback registry, checks a real pull, and removes its temporary files.
+For a smaller runnable example with the profile payload and setup documented
+under [`examples/community-profiles`](examples/community-profiles/README.md), run
+`examples/community-profiles/run.sh`. It creates its seed and trust file in a
+temporary directory and commits no key material.
 
 ## Install and use
 

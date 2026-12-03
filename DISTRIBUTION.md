@@ -1,8 +1,8 @@
 # Reify distribution
 
 This document describes the CLI release contract. Python wheels and Node addons
-use the [native binding build process](bindings/README.md) and are not included
-in these CLI archives.
+use the [native binding build process](bindings/README.md) and are separate
+release assets, not files inside the CLI archives.
 
 ## Release targets and runtime dependencies
 
@@ -90,6 +90,21 @@ To publish a tap, review the generated formula and place it in that tap's
 does not name an existing tap. The formula requires a separate Chromium
 installation for live discovery. It checks `--version` and the embedded catalog
 with `brew test reify`.
+
+## Install a native binding package
+
+Each release also includes five platform-specific Python `abi3` wheels and five
+Node package tarballs. Each wheel supports CPython 3.10 and later. Node tarballs
+contain the native addon, loader, declarations, and package README. The release
+does not publish either package to PyPI or npm.
+
+For example, install a Linux x86-64 Python wheel with
+`python -m pip install ./shaligram_reify-0.1.0-cp310-abi3-manylinux_2_35_x86_64.whl`.
+Install the Node package with
+`npm install ./reify-node-0.1.0-x86_64-unknown-linux-gnu.tgz`. Select the package
+for the current operating system and CPU architecture. `bindings.json` lists
+the target, filename, size, and SHA-256 for each binding artifact; `SHA256SUMS`
+covers the binding manifest and every release asset.
 
 ## Run the scratch container
 
@@ -181,15 +196,21 @@ dispatch, and reusable workflow calls. It checks formatting, the full workspace
 test suite, warning-denied Clippy, and distribution tests on Linux x86-64,
 macOS ARM64, and Windows x86-64. A separate Linux job builds a static release,
 checks the extracted package, builds the Dockerfile, and checks the container.
-Opt-in browser benchmarks and native binding package publication are outside
-this workflow.
+It also builds and exercises the Python and Node binding packages. Opt-in browser
+benchmarks and package registry publication are outside this workflow.
 
 [`release.yml`](.github/workflows/release.yml) accepts version tag pushes and
 manual dispatch. A tag must equal `v<workspace.package.version>`. It first runs
 the complete CI workflow, then builds and checks all five native targets.
 Assembly rejects missing targets, mixed source commits, dirty checkouts,
-lockfile/compiler mismatches, malformed archives, and stale extra files. It
-emits five archives, five manifests, `reify.rb`, and `SHA256SUMS`.
+lockfile/compiler mismatches, malformed archives, and stale extra files. It also
+builds and installs platform-specific Python wheels and Node tarballs for Linux
+x86-64/ARM64, macOS Intel/Apple silicon, and Windows x86-64. Assembly validates
+each package's version and target, checks its per-target build manifest against
+the source commit and lockfile, and rejects missing, changed, or unexpected
+assets. It emits five CLI archives, five CLI manifests, ten binding packages,
+`bindings.json`, `reify.rb`, and `SHA256SUMS`. The checksum file has an entry for
+every other release asset and is verified before upload.
 
 Manual dispatch stores the complete `release-bundle` as a workflow artifact
 without publishing a release. A matching version tag creates a draft release,

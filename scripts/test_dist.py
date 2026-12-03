@@ -110,7 +110,38 @@ class DistributionTests(unittest.TestCase):
     def all_packages(self):
         for config in dist.TARGETS:
             self.package(config["target"])
+        for target in dist.BINDING_TARGETS:
+            self.binding_package(target)
         return self.directory / "dist"
+
+    def binding_package(self, target, output=None):
+        output = output or self.directory / "dist"
+        platforms = {
+            "x86_64-unknown-linux-gnu": "manylinux_2_35_x86_64",
+            "aarch64-unknown-linux-gnu": "manylinux_2_35_aarch64",
+            "x86_64-apple-darwin": "macosx_10_12_x86_64",
+            "aarch64-apple-darwin": "macosx_11_0_arm64",
+            "x86_64-pc-windows-msvc": "win_amd64",
+        }
+        platform = platforms[target]
+        wheel_name = f"shaligram_reify-{dist.version()}-cp310-abi3-{platform}.whl"
+        with zipfile.ZipFile(output / wheel_name, "w") as wheel:
+            wheel.writestr(
+                "shaligram_reify-0.1.0.dist-info/METADATA",
+                "Metadata-Version: 2.1\nName: shaligram-reify\nVersion: 0.1.0\n",
+            )
+            wheel.writestr(
+                "shaligram_reify-0.1.0.dist-info/WHEEL",
+                f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp310-abi3-{platform}\n",
+            )
+        node_name = f"reify-node-{dist.version()}-{target}.tgz"
+        with tarfile.open(output / node_name, "w:gz") as archive:
+            package = json.dumps({"name": "@shaligram/reify", "version": dist.version()}).encode()
+            for name, data in (("package/package.json", package), ("package/reify.node", b"fixture-addon")):
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+        return dist.record_binding_manifest(target, output)
 
     def mutate_manifest(self, target, output, mutation):
         path = output / f"{dist.stem(target)}.json"
@@ -393,13 +424,54 @@ class DistributionTests(unittest.TestCase):
         output = self.all_packages()
         result = dist.assemble(output)
         self.assertEqual(result["targets"], 5)
-        self.assertEqual(result["assets"], 12)
+        self.assertEqual(result["binding_targets"], 5)
+        self.assertEqual(result["assets"], 23)
         formula = (output / "reify.rb").read_text(encoding="utf-8")
         self.assertNotRegex(formula, r"@[A-Z0-9_]+@")
         self.assertIn(f'version "{dist.version()}"', formula)
-        for line in (output / "SHA256SUMS").read_text().splitlines():
+        bindings = json.loads((output / "bindings.json").read_bytes())
+        self.assertEqual(
+            {item["target"] for item in bindings["targets"]},
+            set(dist.BINDING_TARGETS),
+        )
+        checksum_lines = (output / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(len(checksum_lines), 22)
+        self.assertEqual(dist.verify_checksums(output), 22)
+        for line in checksum_lines:
             digest, name = line.split("  ", 1)
             self.assertEqual(dist.sha256((output / name).read_bytes()), digest)
+
+    def test_binding_manifest_rejects_artifact_checksum_changes(self):
+        output = self.all_packages()
+        wheel = next(output.glob("shaligram_reify-*-manylinux_2_35_x86_64.whl"))
+        wheel.write_bytes(wheel.read_bytes() + b"trailing-data")
+        with self.assertRaisesRegex(ValueError, "checksum or size"):
+            dist.verify_binding_manifest(dist.BINDING_TARGETS[0], output)
+
+    def test_python_wheel_filename_identity_must_match_metadata(self):
+        output = self.all_packages()
+        wheel = next(output.glob("shaligram_reify-*-manylinux_2_35_x86_64.whl"))
+        renamed = output / wheel.name.replace("shaligram_reify", "wrong_package", 1)
+        wheel.rename(renamed)
+        with self.assertRaisesRegex(ValueError, "filename package identity"):
+            dist.verify_wheel(renamed, dist.BINDING_TARGETS[0])
+
+    def test_checksum_manifest_requires_exact_coverage_and_valid_digests(self):
+        output = self.all_packages()
+        dist.assemble(output)
+        checksum_path = output / dist.CHECKSUM_NAME
+        original = checksum_path.read_text(encoding="ascii")
+        checksum_path.write_text("\n".join(original.splitlines()[:-1]) + "\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            dist.verify_checksums(output)
+        checksum_path.write_text(original + original.splitlines()[0] + "\n", encoding="ascii")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            dist.verify_checksums(output)
+        checksum_path.write_text(original, encoding="ascii")
+        first_asset = output / original.splitlines()[0].split("  ", 1)[1]
+        first_asset.write_bytes(first_asset.read_bytes() + b"tamper")
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            dist.verify_checksums(output)
 
     def test_incomplete_and_unexpected_release_assets_are_rejected(self):
         output = self.all_packages()

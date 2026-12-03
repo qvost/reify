@@ -2,6 +2,7 @@
 """Build and verify release archives. Requires Python 3.11+ and Git."""
 
 import argparse
+from email.parser import BytesParser
 import gzip
 import hashlib
 import io
@@ -19,9 +20,20 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = json.loads((ROOT / "packaging/targets.json").read_text(encoding="utf-8"))
+BINDING_TARGETS = (
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+)
 MAX_BINARY = 256 * 1024 * 1024
 MAX_ARCHIVE = 256 * 1024 * 1024
 DOCS = ("README.md", "LICENSE-MIT", "LICENSE-APACHE")
+CHECKSUM_NAME = "SHA256SUMS"
+MAX_BINDING_METADATA = 64 * 1024
+MAX_BINDING_UNPACKED = 256 * 1024 * 1024
+MAX_BINDING_MEMBERS = 10_000
 SEMVER = re.compile(
     r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:[0-9A-Za-z-]+\.)*[0-9A-Za-z-]+)?\Z"
 )
@@ -377,6 +389,246 @@ def verify_package(target, output_dir):
     return manifest, files
 
 
+def wheel_target(platform_tag):
+    if platform_tag.endswith("_x86_64"):
+        if platform_tag.startswith(("manylinux", "musllinux", "linux_")):
+            return "x86_64-unknown-linux-gnu"
+        if platform_tag.startswith("macosx_"):
+            return "x86_64-apple-darwin"
+    if platform_tag.endswith("_aarch64") and platform_tag.startswith(
+        ("manylinux", "musllinux", "linux_")
+    ):
+        return "aarch64-unknown-linux-gnu"
+    if platform_tag.endswith("_arm64") and platform_tag.startswith("macosx_"):
+        return "aarch64-apple-darwin"
+    if platform_tag == "win_amd64":
+        return "x86_64-pc-windows-msvc"
+    raise ValueError(f"unsupported Python wheel platform tag: {platform_tag}")
+
+
+def wheel_metadata(data):
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = archive.infolist()
+            require(len(members) <= MAX_BINDING_MEMBERS, "Python wheel has too many members")
+            names = [member.filename for member in members]
+            require(len(names) == len(set(names)), "duplicate Python wheel member")
+            metadata_members = [member for member in members if member.filename.endswith(".dist-info/METADATA")]
+            wheel_members = [member for member in members if member.filename.endswith(".dist-info/WHEEL")]
+            require(len(metadata_members) == len(wheel_members) == 1, "invalid Python wheel metadata")
+
+            def read_metadata(member):
+                require(member.file_size <= MAX_BINDING_METADATA, "Python wheel metadata exceeds size limit")
+                with archive.open(member) as source:
+                    contents = source.read(MAX_BINDING_METADATA + 1)
+                require(len(contents) == member.file_size, "truncated Python wheel metadata")
+                return contents
+
+            metadata = BytesParser().parsebytes(read_metadata(metadata_members[0]))
+            wheel_text = read_metadata(wheel_members[0]).decode("utf-8")
+    except (OSError, zipfile.BadZipFile, UnicodeDecodeError) as error:
+        raise ValueError("invalid Python wheel archive") from error
+    tags = {
+        line.partition(":")[2].strip()
+        for line in wheel_text.splitlines()
+        if line.startswith("Tag:")
+    }
+    require(tags, "Python wheel has no compatibility tags")
+    return metadata, tags
+
+
+def verify_wheel_identity(filename, target, metadata, tags):
+    distribution = re.sub(r"[-_.]+", "_", metadata.get("Name", "")).lower()
+    require(
+        distribution == "shaligram_reify" and metadata.get("Version") == version(),
+        "Python wheel package identity mismatch",
+    )
+    filename_parts = filename[:-4].split("-")
+    require(filename.endswith(".whl") and len(filename_parts) >= 5, "invalid Python wheel filename")
+    filename_distribution = re.sub(r"[-_.]+", "_", filename_parts[0]).lower()
+    require(
+        filename_distribution == distribution and filename_parts[1] == version(),
+        "Python wheel filename package identity mismatch",
+    )
+    python_tags, abi_tags, platform_tags = (part.split(".") for part in filename_parts[-3:])
+    filename_tags = {
+        f"{python_tag}-{abi_tag}-{platform_tag}"
+        for python_tag in python_tags
+        for abi_tag in abi_tags
+        for platform_tag in platform_tags
+    }
+    require(
+        filename_tags == tags
+        and all(python_tag == "cp310" for python_tag in python_tags)
+        and set(abi_tags) == {"abi3"},
+        "Python wheel filename tags do not match its metadata",
+    )
+    filename_targets = {wheel_target(platform) for platform in platform_tags}
+    require(filename_targets == {target}, "Python wheel target mismatch")
+
+
+def verify_wheel(path, target):
+    data = bounded_file(path)
+    metadata, tags = wheel_metadata(data)
+    verify_wheel_identity(path.name, target, metadata, tags)
+    return data
+
+
+def verify_node_package(path, target):
+    data = bounded_file(path)
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(data), mode="rb") as compressed:
+            unpacked = compressed.read(MAX_BINDING_UNPACKED + 1)
+        require(len(unpacked) <= MAX_BINDING_UNPACKED, "Node package exceeds unpacked size limit")
+        with tarfile.open(fileobj=io.BytesIO(unpacked), mode="r:") as archive:
+            members = []
+            names = set()
+            for member in archive:
+                require(len(members) < MAX_BINDING_MEMBERS, "Node package has too many members")
+                require(
+                    member.name not in ("", ".")
+                    and member.name not in names
+                    and not member.name.startswith("/")
+                    and ".." not in Path(member.name).parts
+                    and (member.isfile() or member.isdir()),
+                    "Node package contains an unsafe member",
+                )
+                members.append(member)
+                names.add(member.name)
+            package_files = [member for member in members if member.name == "package/package.json"]
+            addons = [member for member in members if member.name == "package/reify.node"]
+            require(
+                len(package_files) == len(addons) == 1
+                and package_files[0].isfile()
+                and addons[0].isfile()
+                and 0 < addons[0].size <= MAX_BINARY
+                and package_files[0].size <= MAX_BINDING_METADATA,
+                "Node tarball is incomplete or has duplicate package files",
+            )
+            with archive.extractfile(package_files[0]) as package_stream:
+                package = json.loads(package_stream.read(MAX_BINDING_METADATA + 1))
+    except (OSError, tarfile.TarError, json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError("invalid Node package tarball") from error
+    require(
+        isinstance(package, dict)
+        and package.get("name") == "@shaligram/reify"
+        and package.get("version") == version(),
+        "Node package identity mismatch",
+    )
+    expected = f"reify-node-{version()}-{target}.tgz"
+    require(path.name == expected, "Node package target or filename mismatch")
+    return data
+
+
+def binding_artifacts(target, output_dir):
+    wheels = [path for path in output_dir.glob("*.whl") if path.is_file()]
+    matching = []
+    for path in wheels:
+        data = bounded_file(path)
+        metadata, tags = wheel_metadata(data)
+        if all(wheel_target(tag.rsplit("-", 1)[-1]) == target for tag in tags):
+            verify_wheel_identity(path.name, target, metadata, tags)
+            matching.append(path)
+    require(len(matching) == 1, f"expected one Python wheel for {target}")
+    wheel = matching[0]
+    verify_wheel(wheel, target)
+    node = output_dir / f"reify-node-{version()}-{target}.tgz"
+    verify_node_package(node, target)
+    return (
+        {"kind": "python-wheel", "name": wheel.name},
+        {"kind": "node-package", "name": node.name},
+    )
+
+
+def binding_manifest_path(target, output_dir):
+    require(target in BINDING_TARGETS, f"unsupported binding target: {target}")
+    return output_dir / f"binding-build-{target}.json"
+
+
+def record_binding_manifest(target, output_dir):
+    artifacts = binding_artifacts(target, output_dir)
+    records = []
+    for artifact in artifacts:
+        path = output_dir / artifact["name"]
+        data = bounded_file(path)
+        records.append({**artifact, "size": len(data), "sha256": sha256(data)})
+    record = {
+        "schema_version": 1,
+        "version": version(),
+        "target": target,
+        "source_commit": run("git", "rev-parse", "HEAD"),
+        "source_dirty": bool(run("git", "status", "--porcelain")),
+        "cargo_lock_sha256": sha256((ROOT / "Cargo.lock").read_bytes()),
+        "rustc": run("rustc", "--version"),
+        "artifacts": records,
+    }
+    write_new(binding_manifest_path(target, output_dir), json_bytes(record))
+    return record
+
+
+def verify_binding_manifest(target, output_dir):
+    manifest = json.loads(bounded_file(binding_manifest_path(target, output_dir), 64 * 1024))
+    require(
+        manifest.get("schema_version") == 1
+        and manifest.get("version") == version()
+        and manifest.get("target") == target,
+        "binding manifest identity mismatch",
+    )
+    require(manifest.get("source_commit") == run("git", "rev-parse", "HEAD"), "binding source commit mismatch")
+    require(manifest.get("source_dirty") is False, "binding was built from a dirty checkout")
+    require(
+        manifest.get("cargo_lock_sha256") == sha256((ROOT / "Cargo.lock").read_bytes()),
+        "binding lockfile mismatch",
+    )
+    with (ROOT / "rust-toolchain.toml").open("rb") as source:
+        toolchain = tomllib.load(source)["toolchain"]["channel"]
+    require(
+        isinstance(manifest.get("rustc"), str)
+        and manifest["rustc"].startswith(f"rustc {toolchain} "),
+        "binding Rust toolchain mismatch",
+    )
+    expected = binding_artifacts(target, output_dir)
+    records = manifest.get("artifacts")
+    require(isinstance(records, list) and len(records) == len(expected), "binding manifest artifacts mismatch")
+    for item, expected_item in zip(records, expected, strict=True):
+        require(
+            isinstance(item, dict)
+            and item.get("kind") == expected_item["kind"]
+            and item.get("name") == expected_item["name"],
+            "binding manifest artifact identity mismatch",
+        )
+        data = bounded_file(output_dir / expected_item["name"])
+        require(
+            item.get("size") == len(data) and item.get("sha256") == sha256(data),
+            "binding artifact checksum or size mismatch",
+        )
+    return manifest
+
+
+def verify_checksums(output_dir):
+    checksum_path = output_dir / CHECKSUM_NAME
+    contents = bounded_file(checksum_path, 1024 * 1024).decode("ascii")
+    require(contents.endswith("\n"), "checksum manifest must end with a newline")
+    checksums = {}
+    for line in contents.splitlines():
+        match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9._+-]+)", line)
+        require(match is not None, "invalid checksum manifest line")
+        digest, name = match.groups()
+        require(name != CHECKSUM_NAME and name not in checksums, "duplicate or recursive checksum entry")
+        checksums[name] = digest
+    actual = {
+        path.name
+        for path in output_dir.iterdir()
+        if path.name != CHECKSUM_NAME
+    }
+    require(actual == set(checksums), "checksum manifest is incomplete or has unexpected entries")
+    for name, digest in checksums.items():
+        path = output_dir / name
+        require(path.is_file() and not path.is_symlink(), f"invalid release asset: {name}")
+        require(sha256(bounded_file(path)) == digest, f"checksum mismatch: {name}")
+    return len(checksums)
+
+
 def smoke(target, output_dir):
     from smoke_release import smoke as smoke_binary
 
@@ -391,6 +643,9 @@ def smoke(target, output_dir):
 
 def assemble(output_dir):
     manifests = [verify_package(config["target"], output_dir)[0] for config in TARGETS]
+    binding_manifests = [
+        verify_binding_manifest(target, output_dir) for target in BINDING_TARGETS
+    ]
     commit = run("git", "rev-parse", "HEAD")
     lock = sha256((ROOT / "Cargo.lock").read_bytes())
     with (ROOT / "rust-toolchain.toml").open("rb") as source:
@@ -423,23 +678,49 @@ def assemble(output_dir):
     require(
         not re.search(r"@[A-Z0-9_]+@", formula), "unresolved Homebrew template token"
     )
-    names = set()
+    names = {"bindings.json"}
+    input_names = set()
     for manifest in manifests:
-        names.update((manifest["archive"]["name"], f"{stem(manifest['target'])}.json"))
+        input_names.update((manifest["archive"]["name"], f"{stem(manifest['target'])}.json"))
+    for manifest in binding_manifests:
+        input_names.update(item["name"] for item in manifest["artifacts"])
+    build_manifests = {binding_manifest_path(target, output_dir).name for target in BINDING_TARGETS}
     require(
-        {path.name for path in output_dir.iterdir()} == names,
+        {path.name for path in output_dir.iterdir()}
+        == input_names | build_manifests,
         "release directory contains unexpected or stale files",
     )
-    write_new(output_dir / "reify.rb", formula.encode())
+    names.update(input_names)
     names.add("reify.rb")
+    binding_release = {
+        "schema_version": 1,
+        "version": version(),
+        "source_commit": commit,
+        "cargo_lock_sha256": lock,
+        "rustc": f"rustc {toolchain}",
+        "targets": [
+            {"target": manifest["target"], "artifacts": manifest["artifacts"]}
+            for manifest in binding_manifests
+        ],
+    }
+    require(
+        {item["target"] for item in binding_release["targets"]} == set(BINDING_TARGETS),
+        "binding release target set is incomplete",
+    )
+    write_new(output_dir / "reify.rb", formula.encode())
+    write_new(output_dir / "bindings.json", json_bytes(binding_release))
+    for target in BINDING_TARGETS:
+        binding_manifest_path(target, output_dir).unlink()
     checksums = "".join(
         f"{sha256(bounded_file(output_dir / name))}  {name}\n" for name in sorted(names)
     )
-    write_new(output_dir / "SHA256SUMS", checksums.encode())
+    write_new(output_dir / CHECKSUM_NAME, checksums.encode())
+    verify_checksums(output_dir)
     return {
         "version": version(),
         "source_commit": commit,
         "targets": len(manifests),
+        "binding_targets": len(binding_manifests),
         "assets": len(names) + 1,
     }
 
@@ -448,14 +729,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("plan")
-    for name in ("package", "smoke", "assemble"):
+    for name in ("package", "smoke", "assemble", "verify", "binding-manifest"):
         subparser = subparsers.add_parser(name)
         subparser.add_argument("--output-dir", type=Path, required=True)
-        if name != "assemble":
+        if name in ("package", "smoke", "binding-manifest"):
             subparser.add_argument(
                 "--target",
                 required=True,
-                choices=[target["target"] for target in TARGETS],
+                choices=(
+                    [target["target"] for target in TARGETS]
+                    if name in ("package", "smoke")
+                    else BINDING_TARGETS
+                ),
             )
         if name == "package":
             subparser.add_argument("--binary", type=Path)
@@ -471,6 +756,10 @@ def main():
             result = package(args.target, args.output_dir, args.binary)
         elif args.command == "smoke":
             result = smoke(args.target, args.output_dir)
+        elif args.command == "binding-manifest":
+            result = record_binding_manifest(args.target, args.output_dir)
+        elif args.command == "verify":
+            result = {"assets": verify_checksums(args.output_dir)}
         else:
             result = assemble(args.output_dir)
         print(json.dumps(result, sort_keys=True))
@@ -483,6 +772,7 @@ def main():
         subprocess.SubprocessError,
         tarfile.TarError,
         zipfile.BadZipFile,
+        UnicodeDecodeError,
     ) as error:
         print(f"reify distribution: {error}", file=sys.stderr)
         raise SystemExit(1) from error
