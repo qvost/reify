@@ -96,8 +96,102 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  bindings:
+    name: Native bindings (${{ matrix.target }})
+    needs: [plan, quality]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            manylinux: manylinux_2_35
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            manylinux: manylinux_2_35
+          - runner: macos-15-large
+            target: x86_64-apple-darwin
+            manylinux: ''
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            manylinux: ''
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            manylinux: ''
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.12.0'
+      - name: Install the pinned Rust toolchain and target
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup show active-toolchain
+          rustup target add "$TARGET"
+      - name: Build and test Python wheel
+        env:
+          MANYLINUX: ${{ matrix.manylinux }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check maturin==1.16.0
+          mkdir -p dist
+          if [[ -n "$MANYLINUX" ]]; then
+            maturin build --locked --release --manylinux "$MANYLINUX" \
+              --target "$TARGET" --manifest-path bindings/python/Cargo.toml --out dist
+          else
+            maturin build --locked --release \
+              --target "$TARGET" --manifest-path bindings/python/Cargo.toml --out dist
+          fi
+          python -m pip install --disable-pip-version-check --no-deps dist/*.whl
+          python -m unittest discover -s bindings/python/tests -v
+      - name: Build and test Node package
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        working-directory: bindings/node
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npm run build:release
+          npm run typecheck
+          npm test
+          package_file="$(npm pack --pack-destination ../../dist)"
+          package_path="../../dist/$package_file"
+          release_name="reify-node-$VERSION-$TARGET.tgz"
+          mv "$package_path" "../../dist/$release_name"
+          npm install --prefix "$RUNNER_TEMP/reify-node-install" \
+            --ignore-scripts --no-audit --no-fund "../../dist/$release_name"
+          REIFY_NODE_PACKAGE="$RUNNER_TEMP/reify-node-install/node_modules/@shaligram/reify" npm test
+      - name: Record binding artifact manifest
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          git diff --exit-code -- bindings/node/native.d.ts bindings/node/index.d.ts
+          python scripts/dist.py binding-manifest --target "$TARGET" --output-dir dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bindings-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   assemble:
-    needs: [plan, build]
+    needs: [plan, build, bindings]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -112,8 +206,15 @@ jobs:
           pattern: release-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bindings-*
+          path: dist
+          merge-multiple: true
       - name: Verify the complete release and render Homebrew formula
-        run: python scripts/dist.py assemble --output-dir dist
+        run: |
+          python scripts/dist.py assemble --output-dir dist
+          python scripts/dist.py verify --output-dir dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-bundle

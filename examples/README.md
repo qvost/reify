@@ -7,6 +7,10 @@ typed search, detail, and save operations. Follow the
 Run `scripts/verify-workflows.sh` from the repository root to exercise that JSON
 against the compiler, gateway, and loopback upstream fixture.
 
+Run [`community-profiles`](community-profiles/README.md) for a local signed
+profile publisher, loopback registry, and CLI pull. The script uses temporary
+keys and local state only.
+
 ## Add an example directory
 
 Use these paths for new contributions. The framework and profile directories
