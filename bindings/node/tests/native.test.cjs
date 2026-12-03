@@ -71,6 +71,9 @@ test('Node ESM imports expose the same named native functions', async () => {
   assert.equal(esm.induceSchemaJson('[1,2]'), reify.induceSchemaJson('[1,2]'))
   assert.equal(esm.ReifyError, reify.ReifyError)
   assert.equal(esm.synthesizeJsonAsync, reify.synthesizeJsonAsync)
+  assert.equal(esm.executeWorkflowJsonAsync, reify.executeWorkflowJsonAsync)
+  assert.equal(esm.probeUrlJsonAsync, reify.probeUrlJsonAsync)
+  assert.equal(esm.probeAndSynthesizeJsonAsync, reify.probeAndSynthesizeJsonAsync)
 })
 
 test('document and embedded catalog helpers use the native core', () => {
@@ -151,8 +154,9 @@ test('prepared session reuses its compiled validator and pooled connection', asy
   assert.throws(() => session.call('{"q":"closed"}'), errorCode('REIFY_EXECUTION'))
 })
 
-test('workflow compilation returns a native plan and refuses single-call rendering', () => {
-  const output = JSON.parse(reify.synthesizeJson('http://127.0.0.1:1', captures))
+test('compiled workflows execute typed sequential steps and refuse single-call rendering', async t => {
+  const { url, calls } = await fixture(t)
+  const output = JSON.parse(reify.synthesizeJson(url, captures.replaceAll('http://127.0.0.1:1', url)))
   const tool = output.primary_tool_name
   const recipe = { name: 'search_twice', description: 'Search and refine.', inputSchema: { type: 'object', properties: {} },
     steps: [{ id: 'first', tool, arguments: { q: 'rust' } },
@@ -161,6 +165,26 @@ test('workflow compilation returns a native plan and refuses single-call renderi
   const compiled = reify.compileWorkflowJson(JSON.stringify(recipe), JSON.stringify(output.tools))
   assert.equal(JSON.parse(compiled).execution_mode, 'workflow')
   assert.throws(() => reify.renderRequestJson(compiled, '{}'), errorCode('REIFY_PROTOCOL'))
+  const pending = reify.executeWorkflowJsonAsync(compiled, '{}')
+  assert.ok(pending instanceof Promise)
+  assert.deepEqual(JSON.parse(await pending), { result: [{ id: 1, title: 'rust' }], completedSteps: ['first', 'second'] })
+  assert.deepEqual(calls.map(call => call.path), ['/items?q=rust', '/items?q=rust'])
+  await assert.rejects(reify.executeWorkflowJsonAsync('{}', '{}'), errorCode('REIFY_JSON'))
+  for (const timeout of [0, 20_001, -1, 1.5, NaN, Infinity]) {
+    assert.throws(() => reify.executeWorkflowJsonAsync(compiled, '{}', null, timeout), errorCode('REIFY_PROTOCOL'))
+  }
+  assert.equal(calls.length, 2)
+})
+
+test('probe APIs reject private targets and oversized goals before dispatch', async t => {
+  const { url, calls } = await fixture(t)
+  for (const probe of [reify.probeUrlJsonAsync, reify.probeAndSynthesizeJsonAsync]) {
+    await assert.rejects(probe(url), error => error instanceof reify.ReifyError
+      && error.code === 'REIFY_INVALID_TARGET' && !error.message.includes(url))
+    assert.throws(() => probe(url, 'x'.repeat(4_194_305)), errorCode('REIFY_CAPACITY'))
+    await assert.rejects(probe(url, null, 0), errorCode('REIFY_PROTOCOL'))
+  }
+  assert.equal(calls.length, 0)
 })
 
 test('preserves binary, duplicate fields and exact paths, reuses connections and never follows redirects or retries statuses', async t => {

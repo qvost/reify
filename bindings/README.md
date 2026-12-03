@@ -4,7 +4,7 @@ Roadmap milestone 4 provides working PyO3/maturin and NAPI-RS scaffolds for
 `reify-core`, `reify-synth`, and `reify-transport`. These packages call the same Rust
 implementations used by the CLI and gateway. Compilation performs no browser
 discovery, server mounting, RPC, or upstream request. Network activity starts only
-when the caller explicitly invokes an HTTP client.
+when the caller explicitly invokes an HTTP client, probe, or workflow executor.
 
 | Component | Responsibility |
 | --- | --- |
@@ -28,6 +28,9 @@ therefore apply to both languages.
 | `induce_schema_json` / `induceSchemaJson` | JSON array of observed samples | Inferred Draft 2020-12-compatible JSON Schema |
 | `synthesize_json` / `synthesizeJson` | Target URL, JSON array of captures, optional goal, optional full `AuthContext` JSON | `{tools, primary_tool_name, synthesis_duration_ms}` JSON |
 | `compile_workflow_json` / `compileWorkflowJson` | Recipe JSON, JSON array of compiled tools | Pinned compiled workflow JSON; no steps executed |
+| `execute_workflow_json` / `executeWorkflowJsonAsync` | Compiled workflow JSON, arguments JSON, optional origin credentials JSON and timeout | Selected result and completed steps JSON, or a redacted execution failure report |
+| `probe_url_json` / `probeUrlJsonAsync` | Public HTTP(S) URL, optional goal and timeout | `{status, responseBytes, durationMs, extractedFrames}` JSON |
+| `probe_and_synthesize_json` / `probeAndSynthesizeJsonAsync` | Public HTTP(S) URL, optional goal and timeout | Standard synthesized tool catalog and a `probe` summary |
 | `render_request_json` / `renderRequestJson` | One compiled HTTP tool JSON, arguments JSON | `{url, method, body, content_type}` JSON |
 | `parse_document_markdown` / `parseDocumentMarkdown` | HTML, base URL, optional section | Extracted Markdown text |
 | `parse_document_links` / `parseDocumentLinks` | HTML, base URL | Absolute links, Python list or Node JSON string |
@@ -38,10 +41,29 @@ therefore apply to both languages.
 
 Python defaults `frames_json` to `"[]"`; Node requires the string explicitly.
 Absent captures produce the engine's document tools. Rendering only accepts
-ordinary `wire_rpc` HTTP tools. Live document discovery, SSE/WebSocket execution,
-workflow execution, browser probing, mounting, auth discovery, retries, healing,
-and MCP lifecycle remain in their existing crates. Workflow plans can be
-compiled here but cannot be passed to the single-request renderer.
+ordinary `wire_rpc` HTTP tools. SSE/WebSocket execution, browser probing,
+mounting, auth discovery, retries, healing, and MCP lifecycle remain in their
+existing crates. Workflow plans use the explicit executor and cannot be passed
+to the single-request renderer.
+
+Probes perform one direct HTML GET with a network deadline of 1 to 20,000 ms,
+defaulting to 5,000 ms, and an 8 MiB response cap. Every resolved address must be
+public. Redirects, ambient proxies, and credential-bearing targets are rejected.
+Raw HTML, response headers, cookies, and extracted state stay inside Rust.
+Extracted SSR state is not treated as observed API traffic; synthesis returns
+the engine's standard document tools.
+
+Workflow execution follows the sequential validation and failure rules in
+[WORKFLOWS.md](../WORKFLOWS.md). One deadline includes preparation and all steps,
+with a maximum and default of 20,000 ms. Caller credentials are a JSON object
+mapping exact pinned origins to header pairs, for example
+`{"https://example.com":[["authorization","Bearer VALUE"]]}`. Required headers
+are checked before any request. Intermediate responses stay inside the call;
+the selected output cannot contain known credential values. Failures report
+completed steps, the failed step, possible side effects, and a reason code.
+Steps are never replayed automatically. Python asyncio cancellation and
+discarding a Node Promise do not cancel accepted native work, which can continue
+through later steps within its original deadline.
 
 `body` in a rendered request is null or an already encoded **string**, not a JSON
 value to serialize again. `content_type` is null, `application/json`, or

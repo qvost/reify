@@ -14,7 +14,10 @@ use napi::{
 use napi_derive::napi;
 use reify_bindings::{self as api, Transport, TransportOptions};
 use reify_core::ReifyError;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+use tokio::runtime::Runtime;
 
 static COMPILER_JOBS: AtomicUsize = AtomicUsize::new(0);
 
@@ -36,6 +39,21 @@ fn node_error(env: &Env, error: ReifyError) -> napi::Error {
         Ok(error) => error,
         Err(error) => error,
     }
+}
+
+fn runtime() -> Result<&'static Runtime, ReifyError> {
+    static RUNTIME: OnceLock<Result<Runtime, std::io::Error>> = OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .max_blocking_threads(8)
+                .thread_name("reify-node")
+                .enable_all()
+                .build()
+        })
+        .as_ref()
+        .map_err(|_| ReifyError::ExecutionError("cannot initialize Node binding runtime".into()))
 }
 
 #[napi]
@@ -186,6 +204,84 @@ pub fn compile_workflow_json_async(
     offload(env, &[recipe_json.len(), tools_json.len()], move || {
         api::compile_workflow_json(&recipe_json, &tools_json)
     })
+}
+
+/// Execute a compiled workflow sequentially under one bounded deadline.
+#[napi]
+pub fn execute_workflow_json_async(
+    env: &Env,
+    workflow_json: String,
+    arguments_json: String,
+    credentials_json: Option<String>,
+    timeout_ms: Option<f64>,
+) -> napi::Result<PromiseRaw<'_, String>> {
+    let timeout_ms = option(timeout_ms, 20_000).map_err(|error| node_error(env, error))?;
+    if !(1..=20_000).contains(&timeout_ms) {
+        return Err(node_error(
+            env,
+            ReifyError::ProtocolViolation("invalid workflow timeout".into()),
+        ));
+    }
+    let deadline = Instant::now() + Duration::from_millis(u64::from(timeout_ms));
+    offload(
+        env,
+        &[
+            workflow_json.len(),
+            arguments_json.len(),
+            credentials_json.as_ref().map_or(0, String::len),
+        ],
+        move || {
+            let runtime = runtime()?;
+            let remaining_ms = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u32;
+            if remaining_ms == 0 {
+                return Err(ReifyError::ExecutionError(
+                    "workflow deadline exceeded".into(),
+                ));
+            }
+            runtime.block_on(api::execute_workflow_json(
+                &workflow_json,
+                &arguments_json,
+                credentials_json.as_deref().unwrap_or("{}"),
+                remaining_ms,
+            ))
+        },
+    )
+}
+
+/// Probe a public HTTP(S) target on a native worker and return bounded metadata.
+#[napi]
+pub fn probe_url_json_async(
+    env: &Env,
+    url: String,
+    goal: Option<String>,
+    timeout_ms: Option<f64>,
+) -> napi::Result<PromiseRaw<'_, String>> {
+    let timeout_ms = option(timeout_ms, api::default_probe_timeout_ms())
+        .map_err(|error| node_error(env, error))?;
+    offload(
+        env,
+        &[url.len(), goal.as_ref().map_or(0, String::len)],
+        move || runtime()?.block_on(api::probe_url_json(&url, goal, timeout_ms)),
+    )
+}
+
+/// Probe a public target and synthesize its bounded tool catalog asynchronously.
+#[napi]
+pub fn probe_and_synthesize_json_async(
+    env: &Env,
+    url: String,
+    goal: Option<String>,
+    timeout_ms: Option<f64>,
+) -> napi::Result<PromiseRaw<'_, String>> {
+    let timeout_ms = option(timeout_ms, api::default_probe_timeout_ms())
+        .map_err(|error| node_error(env, error))?;
+    offload(
+        env,
+        &[url.len(), goal.as_ref().map_or(0, String::len)],
+        move || runtime()?.block_on(api::probe_and_synthesize_json(&url, goal, timeout_ms)),
+    )
 }
 
 /// Prepare, validate and render on a native worker.

@@ -50,6 +50,16 @@ execution errors reject the Promise. Both carry the same `REIFY_*` `error.code`.
 The exported `ReifyError` class recognizes native failures with `instanceof`
 while preserving those codes and throw timings.
 
+`executeWorkflowJsonAsync` executes a compiled workflow with argument JSON,
+optional origin-scoped credential JSON, and a timeout of at most 20,000 ms,
+defaulting to 20,000 ms. Its deadline includes worker scheduling, preparation,
+and all steps. `probeUrlJsonAsync` returns metadata from one public HTML request;
+`probeAndSynthesizeJsonAsync` also returns standard document tools. Both probes
+default to 5,000 ms with a maximum of 20,000 ms. These calls return JSON-string
+Promises, share the eight-job admission limit, and run on native workers with a
+process-lifetime Tokio runtime. Discarding the workflow Promise can leave later
+steps running until completion or the original deadline.
+
 Responses retain their `body` Buffer and provide `json(): unknown` and
 `text(encoding?: BufferEncoding): string`. `HttpClient` and `PreparedSession`
 implement `Symbol.dispose` through idempotent `close()`. Prepared sessions check

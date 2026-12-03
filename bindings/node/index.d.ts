@@ -3,6 +3,7 @@ import { HttpClient as NativeHttpClient, PreparedSession as NativePreparedSessio
 export {
   PreparedPlan, cacheKey, compileWorkflowJson, induceSchemaJson, normalizeTargetJson,
   renderRequestJson, synthesizeJson, compileWorkflowJsonAsync, induceSchemaJsonAsync,
+  executeWorkflowJsonAsync, probeUrlJsonAsync, probeAndSynthesizeJsonAsync,
   renderRequestJsonAsync, synthesizeJsonAsync, parseDocumentMarkdown, parseDocumentLinks,
   parseDocumentContacts, lookupProfile, listProfiles,
   type HttpClientOptions, type HttpHeader,

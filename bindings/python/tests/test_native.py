@@ -179,7 +179,8 @@ class NativeTests(unittest.TestCase):
             session.call(json.dumps({"q": "closed"}))
 
     def test_compile_workflow_and_reject_single_request_render(self):
-        output = json.loads(reify.synthesize_json("http://127.0.0.1:1", CAPTURES.read_text()))
+        frames = CAPTURES.read_text().replace("http://127.0.0.1:1", self.url)
+        output = json.loads(reify.synthesize_json(self.url, frames))
         name = output["primary_tool_name"]
         recipe = {"name": "search_twice", "description": "Search and refine.",
                   "inputSchema": {"type": "object", "properties": {}},
@@ -192,6 +193,33 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(reify.ReifyError) as caught:
             reify.render_request_json(tool, "{}")
         self.assertEqual(caught.exception.code, "REIFY_PROTOCOL")
+        expected = {"result": [{"id": 1, "title": "rust"}], "completedSteps": ["first", "second"]}
+        before = len(Handler.events)
+        self.assertEqual(json.loads(reify.execute_workflow_json(tool, "{}")), expected)
+        self.assertEqual(reify.execute_workflow(json.loads(tool), {}), expected)
+        self.assertEqual(asyncio.run(reify.execute_workflow_async(tool, {})), expected)
+        self.assertEqual([path for path, _ in Handler.events[before:]], ["/items?q=rust"] * 6)
+
+    def test_probe_apis_reject_private_targets_without_dispatch(self):
+        before = len(Handler.events)
+        for operation in (reify.probe_url_json, reify.probe_and_synthesize_json,
+                          reify.probe, reify.probe_and_synthesize):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaises(reify.ReifyError) as caught:
+                    operation(self.url)
+                self.assertEqual(caught.exception.code, "REIFY_INVALID_TARGET")
+                self.assertNotIn(self.url, str(caught.exception))
+
+        async def exercise():
+            for operation in (reify.probe_async, reify.probe_and_synthesize_async):
+                with self.assertRaises(reify.ReifyError) as caught:
+                    await operation(self.url)
+                self.assertEqual(caught.exception.code, "REIFY_INVALID_TARGET")
+
+        asyncio.run(exercise())
+        self.assertEqual(len(Handler.events), before)
+        for name in ("execute_workflow_json", "probe_url_json", "probe_and_synthesize_json"):
+            self.assertIn(name, reify.__all__)
 
     def test_binary_duplicates_exact_path_pool_reuse_and_no_retries(self):
         start = len(Handler.events)

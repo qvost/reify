@@ -102,6 +102,66 @@ fn compile_workflow_json(py: Python<'_>, recipe_json: &str, tools_json: &str) ->
 }
 
 #[pyfunction]
+#[pyo3(signature = (workflow_json, arguments_json, credentials_json="{}", timeout_ms=20_000))]
+fn execute_workflow_json(
+    py: Python<'_>,
+    workflow_json: &str,
+    arguments_json: &str,
+    credentials_json: &str,
+    timeout_ms: u32,
+) -> PyResult<String> {
+    detached(py, || {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return Err(CoreError::ExecutionError(
+                "cannot block a foreign Tokio runtime".into(),
+            ));
+        }
+        runtime()?.block_on(api::execute_workflow_json(
+            workflow_json,
+            arguments_json,
+            credentials_json,
+            timeout_ms,
+        ))
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (url, goal=None, timeout_ms=5_000))]
+fn probe_url_json(
+    py: Python<'_>,
+    url: &str,
+    goal: Option<String>,
+    timeout_ms: u32,
+) -> PyResult<String> {
+    detached(py, || {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return Err(CoreError::ExecutionError(
+                "cannot block a foreign Tokio runtime".into(),
+            ));
+        }
+        runtime()?.block_on(api::probe_url_json(url, goal, timeout_ms))
+    })
+}
+
+#[pyfunction]
+#[pyo3(signature = (url, goal=None, timeout_ms=5_000))]
+fn probe_and_synthesize_json(
+    py: Python<'_>,
+    url: &str,
+    goal: Option<String>,
+    timeout_ms: u32,
+) -> PyResult<String> {
+    detached(py, || {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return Err(CoreError::ExecutionError(
+                "cannot block a foreign Tokio runtime".into(),
+            ));
+        }
+        runtime()?.block_on(api::probe_and_synthesize_json(url, goal, timeout_ms))
+    })
+}
+
+#[pyfunction]
 fn render_request_json(py: Python<'_>, tool_json: &str, arguments_json: &str) -> PyResult<String> {
     detached(py, || api::render_request_json(tool_json, arguments_json))
 }
@@ -359,6 +419,9 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(induce_schema_json, m)?)?;
     m.add_function(wrap_pyfunction!(synthesize_json, m)?)?;
     m.add_function(wrap_pyfunction!(compile_workflow_json, m)?)?;
+    m.add_function(wrap_pyfunction!(execute_workflow_json, m)?)?;
+    m.add_function(wrap_pyfunction!(probe_url_json, m)?)?;
+    m.add_function(wrap_pyfunction!(probe_and_synthesize_json, m)?)?;
     m.add_function(wrap_pyfunction!(render_request_json, m)?)?;
     m.add_function(wrap_pyfunction!(parse_document_markdown, m)?)?;
     m.add_function(wrap_pyfunction!(parse_document_links, m)?)?;
