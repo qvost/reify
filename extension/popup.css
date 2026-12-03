@@ -12,7 +12,7 @@
   font-synthesis: none;
 }
 * { box-sizing: border-box; }
-body { width: 376px; margin: 0; font-size: 13px; line-height: 1.5; }
+body { width: min(376px, 100%); margin: 0; font-size: 13px; line-height: 1.5; }
 .masthead { display: flex; align-items: center; gap: 10px; padding: 23px 24px 19px; border-bottom: 1px solid var(--line); }
 .wordmark { font-size: 12px; letter-spacing: .13em; font-weight: 600; }
 .edition { margin-left: auto; font-size: 11px; color: var(--muted); }
@@ -39,9 +39,19 @@ summary { padding: 12px 0; cursor: pointer; font-size: 12px; color: var(--muted)
 .connection[open] summary { color: var(--carbon); }
 #pair-form { padding: 4px 0 15px; }
 label { display: block; font-size: 12px; margin-bottom: 7px; }
+.endpoint-fields { display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 10px; }
+.endpoint-fields > div { min-width: 0; }
+.endpoint-fields input, .auth-fields input { width: 100%; }
+.endpoint-note { margin: -2px 0 13px; }
 .token-row { display: flex; gap: 8px; margin-bottom: 9px; }
 input { width: 0; min-width: 0; flex: 1; padding: 9px 11px; background: transparent; border: 1px solid var(--line); border-radius: 5px; color: var(--carbon); font-size: 12px; }
 input::placeholder { color: #78756f; font-size: 11px; }
+.check-row { display: flex; align-items: center; gap: 8px; margin: 11px 0 5px; }
+.check-row input { flex: 0 0 16px; width: 16px; min-width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--green); }
+.auth-headers { margin-top: 12px; }
+.auth-fields { padding: 3px 0 12px; }
+.auth-fields label:not(:first-child) { margin-top: 12px; }
+.auth-fields .fineprint { margin-top: 8px; }
 .secondary { padding: 8px 14px; border: 1px solid var(--carbon); border-radius: 30px; color: var(--carbon); background: transparent; font-size: 12px; }
 .secondary:hover { background: #e5e2da; }
 code { font-size: 10px; }

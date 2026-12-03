@@ -19,15 +19,38 @@
       <p class="caption">Current tab</p>
       <h1 id="domain">Connecting…</h1>
       <p class="intro">Share this tab’s sign-in with your local Reify gateway.</p>
+      <details class="auth-headers">
+        <summary>Custom auth headers</summary>
+        <div class="auth-fields">
+          <label for="authorization">Authorization</label>
+          <input id="authorization" type="password" autocomplete="off" spellcheck="false" placeholder="Optional">
+          <label for="csrf-token">X-CSRF-Token</label>
+          <input id="csrf-token" type="password" autocomplete="off" spellcheck="false" placeholder="Optional">
+          <p id="saved-headers" class="fineprint" hidden></p>
+          <p class="fineprint">Sent only when you share. Leave both blank to reuse saved values. New values stay for this browser session.</p>
+        </div>
+      </details>
       <button id="bridge-tab" class="primary" type="button" disabled>Bridge Current Tab</button>
       <p class="fineprint">Shared for up to 1 hour. Revoke any time.</p>
     </section>
     <details id="connection" class="connection">
       <summary>Bridge connection</summary>
       <form id="pair-form">
+        <div class="endpoint-fields">
+          <div>
+            <label for="bridge-host">Loopback host</label>
+            <input id="bridge-host" type="text" autocomplete="off" spellcheck="false" value="127.0.0.1" required>
+          </div>
+          <div>
+            <label for="bridge-port">Port</label>
+            <input id="bridge-port" type="number" inputmode="numeric" min="1" max="65535" step="1" value="9099" required>
+          </div>
+        </div>
+        <p class="fineprint endpoint-note">Use 127.0.0.1, localhost, or [::1].</p>
         <label for="token">Bridge token</label>
-        <div class="token-row"><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Your REIFY_BRIDGE_TOKEN" required minlength="16"><button id="connect" class="secondary" type="submit">Connect</button></div>
-        <p class="fineprint">Use the token you set when starting <code>reify bridge</code>. Kept for this browser session.</p>
+        <div class="token-row"><input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Leave blank to use the current token" minlength="16"><button id="connect" class="secondary" type="submit">Connect</button></div>
+        <label class="check-row" for="remember-token"><input id="remember-token" type="checkbox"> Keep token on this device</label>
+        <p class="fineprint">Unchecked keeps it for this browser session. Checked saves it in this Chrome profile, which is not encrypted.</p>
       </form>
     </details>
     <p id="feedback" class="feedback" aria-live="polite"></p>

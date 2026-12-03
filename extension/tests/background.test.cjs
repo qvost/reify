@@ -149,6 +149,20 @@ test("only the extension popup can send session messages", () => {
   assert.equal(h.requests.length, 0);
 });
 
+test("trusted popup messages receive background status responses", async () => {
+  const h = harness();
+  const response = new Promise(resolve => {
+    assert.equal(h.listener({ type: "STATUS" }, {
+      id: "abcdefghijklmnopabcdefghijklmnop",
+      url: "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+    }, resolve), true);
+  });
+  const result = await response;
+  assert.equal(result.ok, true);
+  assert.equal(result.data.endpoint, "http://127.0.0.1:9099");
+  assert.equal(result.data.online, true);
+});
+
 test("manifest assets exist and Chrome icons have the declared raster dimensions", () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
@@ -156,7 +170,8 @@ test("manifest assets exist and Chrome icons have the declared raster dimensions
   const csp = manifest.content_security_policy.extension_pages;
   assert.ok(csp.includes("script-src 'self'"));
   assert.ok(csp.includes("object-src 'none'"));
-  assert.equal(csp.split("connect-src ")[1], "http://127.0.0.1:* http://localhost:*");
+  assert.equal(csp.split("connect-src ")[1], "http:");
+  assert.ok(manifest.host_permissions.includes("http://[::1]/*"));
   for (const [size, file] of Object.entries(manifest.icons)) {
     const png = fs.readFileSync(path.join(ROOT, file));
     assert.equal(png.readUInt32BE(16), Number(size));
@@ -179,10 +194,13 @@ test("custom ports and loopback names work without exposing tokens in status", a
   }
 });
 
-test("IPv6 literals explain Chromium's CSP limitation before sending credentials", async () => {
+test("IPv6 loopback endpoints retain their literal host and custom port", async () => {
   const h = harness();
-  await assert.rejects(h.send({ type: "PAIR", token: TOKEN, endpoint: "http://[::1]:5678" }), /Use http:\/\/localhost/);
-  assert.equal(h.requests.length, 0);
+  const state = await h.send({ type: "PAIR", token: TOKEN, endpoint: "http://[::1]:5678" });
+  assert.equal(state.endpoint, "http://[::1]:5678");
+  assert.equal(new URL(h.requests[0].url).hostname, "[::1]");
+  assert.ok(h.requests.every(request => new URL(request.url).origin === state.endpoint));
+  assert.ok(!JSON.stringify(state).includes(TOKEN));
 });
 
 test("invalid endpoints and tokens fail before sending any credentials", async () => {

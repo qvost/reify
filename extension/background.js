@@ -13,9 +13,6 @@ function bridgeEndpoint(value = DEFAULT_BRIDGE) {
   let url;
   try { url = new URL(value); } catch { throw new BridgeError("Enter a valid bridge port (1-65535)."); }
   if (url.port === "0") throw new BridgeError("Enter a valid bridge port (1-65535).");
-  // Chromium's CSP host grammar cannot allow an IPv6 literal. Do not silently
-  // send the bridge token to a different listener by rewriting its hostname.
-  if (url.hostname === "[::1]") throw new BridgeError("Chrome cannot allow an IPv6 literal in this extension's connection policy. Use http://localhost:<port> for an IPv6 loopback bridge.");
   return url.origin;
 }
 
