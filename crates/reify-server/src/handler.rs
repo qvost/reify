@@ -32,7 +32,7 @@ pub fn meta_tool() -> ToolDefinition {
         name: "reify".into(),
         description: "Compile URL into task API tools. Schema: reify://schemas/workflow-recipe."
             .into(),
-        input_schema: json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false},"workflow":{"type":"object","description":"Optional recipe."}},"required":["url"],"additionalProperties":false}),
+        input_schema: json!({"type":"object","properties":{"url":{"type":"string","format":"uri"},"goal":{"type":["string","null"]},"fresh":{"type":"boolean","default":false},"allowedApiHosts":{"type":"array","items":{"type":"string"},"description":"Exact DNS hosts or explicit *.domain suffixes for read-only API discovery."},"workflow":{"type":"object","description":"Optional recipe."}},"required":["url"],"additionalProperties":false}),
         output_schema: None,
         metadata: None,
     }
@@ -266,6 +266,8 @@ struct ReifyArguments {
     goal: Option<String>,
     #[serde(default)]
     fresh: bool,
+    #[serde(default, rename = "allowedApiHosts")]
+    allowed_api_hosts: Vec<String>,
     workflow: Option<reify_core::domain::workflow::WorkflowRecipe>,
 }
 pub(crate) fn mount_key(
@@ -517,7 +519,11 @@ pub(crate) async fn handle(
                         );
                     }
                 };
-                let target = match Target::new(&arguments.url, arguments.goal) {
+                let target = match Target::new_with_allowed_api_hosts(
+                    &arguments.url,
+                    arguments.goal,
+                    arguments.allowed_api_hosts,
+                ) {
                     Ok(t) => t,
                     Err(_) => {
                         return error(
@@ -993,12 +999,22 @@ fn safe_reify_arguments_message(arguments: &Value) -> &'static str {
         .is_some_and(|fresh| !fresh.is_boolean())
     {
         "Invalid field 'fresh'; expected a boolean."
-    } else if arguments.as_object().is_some_and(|fields| {
-        fields
-            .keys()
-            .any(|field| !matches!(field.as_str(), "url" | "goal" | "fresh" | "workflow"))
+    } else if arguments.get("allowedApiHosts").is_some_and(|hosts| {
+        !hosts.is_array()
+            || hosts
+                .as_array()
+                .is_some_and(|hosts| hosts.iter().any(|host| !host.is_string()))
     }) {
-        "Unknown reify argument; allowed fields are url, goal, fresh, workflow."
+        "Invalid field 'allowedApiHosts'; expected an array of host strings."
+    } else if arguments.as_object().is_some_and(|fields| {
+        fields.keys().any(|field| {
+            !matches!(
+                field.as_str(),
+                "url" | "goal" | "fresh" | "allowedApiHosts" | "workflow"
+            )
+        })
+    }) {
+        "Unknown reify argument; allowed fields are url, goal, fresh, allowedApiHosts, workflow."
     } else {
         "Invalid field 'workflow'; expected a workflow recipe matching reify://schemas/workflow-recipe."
     }

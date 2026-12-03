@@ -7,6 +7,7 @@ use crate::{
     process::{BrowserLease, BrowserPool, ChromiumProcess},
     ssr::SsrProbe,
 };
+use base64::Engine as _;
 use chrono::Utc;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use reify_core::{
@@ -122,6 +123,8 @@ const RENDERED_DOM_SNAPSHOT: &str = r#"(()=>{
 type PendingBody = ((u64, String), CapturedFrame);
 
 #[cfg(test)]
+mod discovery_controls_tests;
+#[cfg(test)]
 mod metadata_tests;
 #[cfg(test)]
 mod search_tests;
@@ -174,6 +177,7 @@ pub struct ProbeEngine {
     ssr: SsrProbe,
     initial_auth: Option<AuthContext>,
     tenant: reify_core::tenant::TenantContext,
+    deep: bool,
 }
 impl ProbeEngine {
     /// Use automatic Chromium discovery.
@@ -188,6 +192,7 @@ impl ProbeEngine {
             ssr: SsrProbe::default(),
             initial_auth: None,
             tenant: Default::default(),
+            deep: false,
         }
     }
     /// Reuse one serialized Chromium process, recycling it after the given
@@ -200,6 +205,11 @@ impl ProbeEngine {
             max_probes_per_browser,
             idle_ttl,
         ));
+        self
+    }
+    /// Enable bounded depth-one discovery of high-signal same-origin subpages.
+    pub fn with_deep(mut self, enabled: bool) -> Self {
+        self.deep = enabled;
         self
     }
     /// Bind companion lookup to this execution identity. Each navigation still
@@ -250,7 +260,11 @@ impl ProbeEngine {
         if timeout.is_zero() {
             return Err(failure("probe", "deadline exceeded"));
         }
-        Target::new(target.url.as_str(), target.goal.clone())?;
+        Target::from_url_with_allowed_api_hosts(
+            target.url.clone(),
+            target.goal.clone(),
+            target.allowed_api_hosts.clone(),
+        )?;
         let started = Instant::now();
         tokio::time::timeout(timeout, async {
             let budget = (timeout / 4).min(Duration::from_millis(500));
@@ -270,7 +284,23 @@ impl ProbeEngine {
                     .checked_sub(started.elapsed())
                     .and_then(|remaining| remaining.checked_sub(Duration::from_millis(10)))
             {
-                output.documents = crate::crawl::discover(self.ssr.clone(), &output, budget).await;
+                output.documents = if self.deep {
+                    crate::crawl::discover_deep_with_hosts(
+                        self.ssr.clone(),
+                        &output,
+                        budget,
+                        &target.allowed_api_hosts,
+                    )
+                    .await
+                } else {
+                    crate::crawl::discover_with_hosts(
+                        self.ssr.clone(),
+                        &output,
+                        budget,
+                        &target.allowed_api_hosts,
+                    )
+                    .await
+                };
             }
             output.duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
             Ok(output)
@@ -408,13 +438,30 @@ impl ProbeEngine {
             Some(&session),
         )
         .await?;
-        cdp.command(
-            "Fetch.enable",
-            json!({"patterns":[
+        let fetch_patterns = if target.allowed_api_hosts.is_empty() {
+            json!([
                 {"urlPattern":"*","resourceType":"Image","requestStage":"Request"},
                 {"urlPattern":"*","resourceType":"Media","requestStage":"Request"},
                 {"urlPattern":"*","resourceType":"Font","requestStage":"Request"}
-            ]}),
+            ])
+        } else {
+            cdp.command(
+                "Network.setBypassServiceWorker",
+                json!({"bypass":true}),
+                Some(&session),
+            )
+            .await?;
+            cdp.command(
+                "Network.setCacheDisabled",
+                json!({"cacheDisabled":true}),
+                Some(&session),
+            )
+            .await?;
+            json!([{"urlPattern":"*","requestStage":"Request"}])
+        };
+        cdp.command(
+            "Fetch.enable",
+            json!({"patterns":fetch_patterns}),
             Some(&session),
         )
         .await?;
@@ -457,7 +504,7 @@ impl ProbeEngine {
                 .await?;
             }
         }
-        let mut capture = Capture::default();
+        let mut capture = Capture::for_target(target)?;
         let navigation_deadline = tokio::time::Instant::now() + NAVIGATION_CAP;
         let navigate = async {
             let navigation = cdp
@@ -516,9 +563,10 @@ impl ProbeEngine {
                 .as_str()
                 .and_then(|s| Url::parse(s).ok())
                 .ok_or_else(|| failure("discovery", "missing page URL"))?;
-            capture.discovery = Some(crate::discovery::Discovery::new(
+            capture.discovery = Some(crate::discovery::Discovery::new_with_allowed_api_hosts(
                 page,
                 action::probe_term(target.goal.as_deref()),
+                target.allowed_api_hosts.clone(),
             ));
             // Event handlers are untrusted too. Pause their requests before any
             // bytes leave the browser, not merely before retaining a capture.
@@ -676,7 +724,7 @@ impl ProbeEngine {
             .as_str()
             .and_then(|u| Url::parse(u).ok())
             .ok_or_else(|| failure("page inspection", "missing final URL"))?;
-        let document_links = crate::crawl::candidates(
+        let document_links = crate::crawl::landing_candidates(
             &final_url,
             value["links"]
                 .as_array()
@@ -796,10 +844,136 @@ struct Capture {
     auth: AuthExtractor,
     next: u64,
     discovery: Option<crate::discovery::Discovery>,
+    api_policy: Option<crate::discovery::Discovery>,
+    anonymous_client: Option<reqwest::Client>,
     document_requests: u64,
     awaiting_search: bool,
 }
 impl Capture {
+    fn for_target(target: &Target) -> Result<Self, ReifyError> {
+        if target.allowed_api_hosts.is_empty() {
+            return Ok(Self::default());
+        }
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_millis(500))
+            .build()
+            .map_err(|error| failure("anonymous API client", error))?;
+        Ok(Self {
+            api_policy: Some(crate::discovery::Discovery::new_with_allowed_api_hosts(
+                target.url.clone(),
+                String::new(),
+                target.allowed_api_hosts.clone(),
+            )),
+            anonymous_client: Some(client),
+            ..Self::default()
+        })
+    }
+
+    fn api_policy_for(&self, url: &Url) -> Option<&crate::discovery::Discovery> {
+        self.discovery
+            .as_ref()
+            .filter(|policy| policy.allows_api_origin(url))
+            .or_else(|| {
+                self.api_policy
+                    .as_ref()
+                    .filter(|policy| policy.allows_api_origin(url))
+            })
+    }
+
+    // Chromium can ignore Cookie overrides in Fetch.continueRequest. Fulfill
+    // allowlisted API traffic through an HTTP client with no browser state.
+    async fn anonymous_response(&self, url: &Url, request: &Value) -> Option<Value> {
+        let policy = self.api_policy_for(url)?;
+        let method = request["method"].as_str()?;
+        if method == "OPTIONS" {
+            if !policy.allows(url, "GET", None, None) {
+                return None;
+            }
+            let header = |name: &str| {
+                request["headers"]
+                    .as_object()?
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(name))?
+                    .1
+                    .as_str()
+            };
+            if !matches!(header("access-control-request-method")?, "GET" | "POST") {
+                return None;
+            }
+            let headers = header("access-control-request-headers").unwrap_or("");
+            if headers.len() > 2048
+                || !headers.is_empty()
+                    && headers.split(',').any(|name| {
+                        reqwest::header::HeaderName::from_bytes(name.trim().as_bytes()).is_err()
+                    })
+            {
+                return None;
+            }
+            return Some(json!({"responseCode":204,"responseHeaders":[
+                {"name":"Access-Control-Allow-Origin","value":policy.page.origin().ascii_serialization()},
+                {"name":"Access-Control-Allow-Credentials","value":"true"},
+                {"name":"Access-Control-Allow-Methods","value":"GET, POST"},
+                {"name":"Access-Control-Allow-Headers","value":headers}
+            ]}));
+        }
+        let client = self.anonymous_client.as_ref()?;
+        let body = request
+            .as_object()
+            .and_then(crate::discovery::graphql_query_body);
+        if !policy.allows(url, method, None, body.as_ref()) {
+            return None;
+        }
+        let mut outgoing = match method {
+            "GET" => client.get(url.clone()),
+            "POST" => client.post(url.clone()).json(body.as_ref()?),
+            _ => return None,
+        };
+        outgoing = outgoing
+            .header("origin", policy.page.origin().ascii_serialization())
+            .header("accept-encoding", "identity");
+        let mut response = outgoing.send().await.ok()?;
+        if response.status().is_redirection()
+            || response
+                .content_length()
+                .is_some_and(|length| length > MAX_BODY as u64)
+        {
+            return None;
+        }
+        let status = response.status().as_u16();
+        let headers: Vec<_> = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                matches!(
+                    name.as_str(),
+                    "content-type"
+                        | "access-control-allow-origin"
+                        | "access-control-allow-credentials"
+                        | "access-control-expose-headers"
+                        | "vary"
+                )
+                .then(|| {
+                    value
+                        .to_str()
+                        .ok()
+                        .map(|value| json!({"name":name.as_str(),"value":value}))
+                })
+                .flatten()
+            })
+            .collect();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_BODY {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Some(json!({"responseCode":status,"responseHeaders":headers,
+            "body":base64::engine::general_purpose::STANDARD.encode(bytes)}))
+    }
+
     fn graphql_endpoints(&self) -> Vec<Url> {
         let mut endpoints = Vec::new();
         for (_, frame) in &self.completed {
@@ -990,8 +1164,16 @@ impl Capture {
                         let kind = event.params["resourceType"].as_str().unwrap_or("");
                         let body = request.as_object().and_then(crate::discovery::graphql_query_body);
                         let allowed = request["url"].as_str().and_then(|url| Url::parse(url).ok())
-                            .filter(|url| !filter::nonessential_type(kind) && !filter::is_tracker(url) && self.discovery.as_ref().is_none_or(|discovery| discovery.allows(url, request["method"].as_str().unwrap_or(""), event.params["networkId"].as_str(), body.as_ref())));
+                            .filter(|url| {
+                                let preflight = request["method"] == "OPTIONS" && self.api_policy_for(url).is_some();
+                                !filter::nonessential_type(kind) && !filter::is_tracker(url)
+                                    && (preflight || self.discovery.as_ref().is_none_or(|discovery| discovery.allows(url, request["method"].as_str().unwrap_or(""), event.params["networkId"].as_str(), body.as_ref())))
+                                    && (preflight || self.api_policy_for(url).is_none_or(|policy| policy.allows(url, request["method"].as_str().unwrap_or(""), None, body.as_ref())))
+                            });
                         let allowed_request = allowed.is_some();
+                        let strip_credentials = allowed
+                            .as_ref()
+                            .is_some_and(|url| self.api_policy_for(url).is_some());
                         if allowed_request && deadline.is_some()
                             && event.params["resourceType"] == "Document"
                             && let Some(id) = event.params["networkId"].as_str()
@@ -1005,8 +1187,17 @@ impl Capture {
                             }
                         }
                         let mut params = json!({"requestId":event.params["requestId"]});
-                        let method = if let Some(url) = allowed {
-                            if url.scheme() == "http" && self.discovery.as_ref().is_some_and(|discovery| discovery.page.scheme() == "https") {
+                        let method = if strip_credentials {
+                            if let Some(response) = self.anonymous_response(allowed.as_ref().ok_or_else(metadata::invalid)?, request).await {
+                                params.as_object_mut().ok_or_else(metadata::invalid)?.extend(response.as_object().ok_or_else(metadata::invalid)?.clone());
+                                "Fetch.fulfillRequest"
+                            } else {
+                                params["errorReason"] = json!("BlockedByClient");
+                                "Fetch.failRequest"
+                            }
+                        } else if let Some(url) = allowed {
+                            if url.scheme() == "http" && self.discovery.as_ref().is_some_and(|discovery| discovery.page.scheme() == "https")
+                            {
                                 // Never forward credentials through an HTTP
                                 // canonicalization hop, even on the same host.
                                 params["headers"] = json!([]);
@@ -1181,10 +1372,7 @@ impl Capture {
                     Some(Value::String(method)) => method,
                     _ => return Err(metadata::invalid()),
                 };
-                let discovery_body = self
-                    .discovery
-                    .as_ref()
-                    .and_then(|_| crate::discovery::graphql_query_body(r));
+                let discovery_body = crate::discovery::graphql_query_body(r);
                 if let Some(discovery) = &mut self.discovery {
                     // Invalidate provenance before scoping, including redirects
                     // that leave the origin and subsequently return to it.
@@ -1193,17 +1381,32 @@ impl Capture {
                         return Ok(None);
                     }
                 }
+                let api_policy = self.api_policy_for(&url);
+                let allowlisted_cross_origin = api_policy.is_some();
+                if api_policy.is_some_and(|policy| {
+                    !policy.allows(&url, &method, None, discovery_body.as_ref())
+                }) {
+                    return Ok(None);
+                }
                 if !(filter::is_first_party(target, &url)
                     || self
                         .discovery
                         .as_ref()
                         .is_some_and(|discovery| discovery.page.origin() == url.origin()))
+                    && !allowlisted_cross_origin
                     || filter::is_noise(&url, "")
                 {
                     return Ok(None);
                 }
-                let request_headers =
+                let mut request_headers =
                     metadata::headers(r.get_mut("headers").ok_or_else(metadata::invalid)?)?;
+                if allowlisted_cross_origin {
+                    request_headers.retain(|name, _| {
+                        ["accept", "content-type", "origin"]
+                            .iter()
+                            .any(|safe| name.eq_ignore_ascii_case(safe))
+                    });
+                }
                 let had_body = r.get("postData").is_some()
                     || r.get("postDataEntries").is_some()
                     || r.get("hasPostData").and_then(Value::as_bool) == Some(true);
@@ -1225,7 +1428,9 @@ impl Capture {
                             .ok()
                             .flatten()
                     };
-                self.auth.observe_headers(&request_headers, true);
+                if !allowlisted_cross_origin {
+                    self.auth.observe_headers(&request_headers, true);
+                }
                 if reify_core::domain::is_mutating_method(&method)
                     && had_body
                     && request_body.is_none()
@@ -1308,7 +1513,9 @@ impl Capture {
                         .response_headers
                         .insert("x-reify-stream".into(), "sse".into());
                 }
-                self.auth.observe_headers(&frame.response_headers, false);
+                if self.api_policy_for(&frame.url).is_none() {
+                    self.auth.observe_headers(&frame.response_headers, false);
+                }
                 if filter::is_api(&frame, mime) {
                     self.pending.insert(id, (sequence, frame));
                 }

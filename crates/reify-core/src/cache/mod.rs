@@ -32,6 +32,10 @@ impl CacheKey {
             hasher.update(&(part.len() as u64).to_le_bytes());
             hasher.update(part);
         }
+        for host in &target.allowed_api_hosts {
+            hasher.update(&(host.len() as u64).to_le_bytes());
+            hasher.update(host.as_bytes());
+        }
         Self(*hasher.finalize().as_bytes())
     }
     /// Key a document plan by its page URL and goal so another document on the

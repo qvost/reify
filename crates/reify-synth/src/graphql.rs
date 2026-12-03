@@ -585,11 +585,13 @@ fn root_fields(
 fn observed_fields(
     frames: &[CapturedFrame],
     scope: &url::Url,
+    allowed_api_hosts: &[String],
 ) -> Result<BTreeSet<(String, String, String, String)>, ReifyError> {
     let mut covered = BTreeSet::new();
-    let origin = scope.origin().ascii_serialization();
     for frame in frames {
-        if endpoint(frame).0 != origin
+        let in_scope = frame.url.origin() == scope.origin()
+            || reify_core::security::is_allowed_api_origin(scope, &frame.url, allowed_api_hosts);
+        if !in_scope
             || frame.is_ssr_projection()
             || !((200..300).contains(&frame.status_code) || frame.is_websocket())
         {
@@ -626,12 +628,17 @@ fn observed_fields(
 pub(crate) fn discover(
     frames: &[CapturedFrame],
     scope: &url::Url,
+    allowed_api_hosts: &[String],
 ) -> Result<Vec<CapturedFrame>, ReifyError> {
     let mut result = Vec::new();
     let mut sources: BTreeMap<_, &CapturedFrame> = BTreeMap::new();
     for frame in frames {
         if frame.url.origin() != scope.origin()
-            || !frame.is_graphql()
+            && !reify_core::security::is_allowed_api_origin(scope, &frame.url, allowed_api_hosts)
+        {
+            continue;
+        }
+        if !frame.is_graphql()
             || frame.is_ssr_projection()
             || frame.is_websocket()
             || !frame.url.username().is_empty()
@@ -660,7 +667,7 @@ pub(crate) fn discover(
             sources.insert(key, frame);
         }
     }
-    let covered = observed_fields(frames, scope)?;
+    let covered = observed_fields(frames, scope, allowed_api_hosts)?;
     // Ordered endpoints keep the candidate cap independent of capture ordering.
     for frame in sources.into_values() {
         let schema = frame

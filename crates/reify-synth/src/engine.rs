@@ -60,7 +60,11 @@ impl SynthEngine {
         documents: &[Url],
     ) -> Result<SynthOutput, ReifyError> {
         let start = Instant::now();
-        Target::new(target.url.as_str(), target.goal.clone())?;
+        Target::from_url_with_allowed_api_hosts(
+            target.url.clone(),
+            target.goal.clone(),
+            target.allowed_api_hosts.clone(),
+        )?;
         // Only HTTPS www/apex aliases with the same effective port may change
         // origin. Unrelated navigation targets must not receive page credentials.
         let www_canonical = target.url.scheme() == "https"
@@ -80,9 +84,18 @@ impl SynthEngine {
         } else {
             &target.url
         };
-        let scope = Target::from_url(page_url.clone(), target.goal.clone())?;
-        let discovered = crate::graphql::discover(frames, &scope.url)?;
-        let openapi = crate::openapi::discover(frames, &scope.url, scope.goal.as_deref())?;
+        let scope = Target::from_url_with_allowed_api_hosts(
+            page_url.clone(),
+            target.goal.clone(),
+            target.allowed_api_hosts.clone(),
+        )?;
+        let discovered = crate::graphql::discover(frames, &scope.url, &scope.allowed_api_hosts)?;
+        let openapi = crate::openapi::discover(
+            frames,
+            &scope.url,
+            &scope.allowed_api_hosts,
+            scope.goal.as_deref(),
+        )?;
         let scoped: Vec<_> = frames
             .iter()
             .chain(discovered.iter())
@@ -113,7 +126,12 @@ impl SynthEngine {
                 let (Some(host), Some(candidate)) = (scope.url.host_str(), f.url.host_str()) else {
                     return false;
                 };
-                reify_core::security::is_first_party_host(host, candidate)
+                (reify_core::security::is_first_party_host(host, candidate)
+                    || reify_core::security::is_allowed_api_origin(
+                        &scope.url,
+                        &f.url,
+                        &scope.allowed_api_hosts,
+                    ))
                     && (f.is_websocket()
                         || f.is_json_response()
                         || f.is_graphql()
@@ -142,6 +160,14 @@ impl SynthEngine {
                 .frames
                 .first()
                 .and_then(|frame| crate::graphql::schema_for(frames, frame));
+            let anonymous_api = cluster.frames.first().is_some_and(|frame| {
+                frame.url.origin() != scope.url.origin()
+                    && reify_core::security::is_allowed_api_origin(
+                        &scope.url,
+                        &frame.url,
+                        &scope.allowed_api_hosts,
+                    )
+            });
             let mut tool = compiler::compile_with_graphql_schema(
                 cluster,
                 auth,
@@ -150,6 +176,14 @@ impl SynthEngine {
                 scope.goal.as_deref(),
             )?;
             crate::openapi::enrich(&mut tool, cluster, &openapi, auth)?;
+            if anonymous_api {
+                if tool.is_mutation {
+                    continue;
+                }
+                // Known page secrets still redact schemas and observed defaults.
+                // The allowlisted API executes independently of page auth.
+                tool.execution.required_auth_keys.clear();
+            }
             // A captured workflow needs explicit query inputs to preserve the
             // observed request's intent, even when the endpoint allows omission.
             let mut workflow_source = tool.clone();

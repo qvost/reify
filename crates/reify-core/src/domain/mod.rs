@@ -25,16 +25,21 @@ pub struct Target {
     pub url: Url,
     /// Lowercased goal with Unicode whitespace collapsed; blank becomes absent.
     pub goal: Option<String>,
+    /// Explicit DNS host rules for read-only cross-origin API discovery.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_api_hosts: Vec<String>,
 }
 #[derive(Deserialize)]
 struct TargetWire {
     url: String,
     goal: Option<String>,
+    #[serde(default)]
+    allowed_api_hosts: Vec<String>,
 }
 impl TryFrom<TargetWire> for Target {
     type Error = ReifyError;
     fn try_from(w: TargetWire) -> Result<Self, Self::Error> {
-        Self::new(&w.url, w.goal)
+        Self::new_with_allowed_api_hosts(&w.url, w.goal, w.allowed_api_hosts)
     }
 }
 /// Normalize a goal for deterministic matching and caching.
@@ -57,11 +62,27 @@ impl Target {
     /// Validate an absolute HTTP(S) URL, remove fragments, empty queries, and
     /// non-root trailing slashes. Nonempty queries and encoded slashes survive.
     pub fn new(url: &str, goal: Option<String>) -> Result<Self, ReifyError> {
+        Self::new_with_allowed_api_hosts(url, goal, Vec::new())
+    }
+    /// Validate a target with explicit read-only cross-origin API host rules.
+    pub fn new_with_allowed_api_hosts(
+        url: &str,
+        goal: Option<String>,
+        allowed_api_hosts: Vec<String>,
+    ) -> Result<Self, ReifyError> {
         let url = Url::parse(url).map_err(|e| ReifyError::InvalidTargetUrl(e.to_string()))?;
-        Self::from_url(url, goal)
+        Self::from_url_with_allowed_api_hosts(url, goal, allowed_api_hosts)
     }
     /// Normalize an already parsed URL without parsing and allocating it again.
-    pub fn from_url(mut url: Url, goal: Option<String>) -> Result<Self, ReifyError> {
+    pub fn from_url(url: Url, goal: Option<String>) -> Result<Self, ReifyError> {
+        Self::from_url_with_allowed_api_hosts(url, goal, Vec::new())
+    }
+    /// Normalize an already parsed URL and validate API host rules.
+    pub fn from_url_with_allowed_api_hosts(
+        mut url: Url,
+        goal: Option<String>,
+        allowed_api_hosts: Vec<String>,
+    ) -> Result<Self, ReifyError> {
         if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
             return Err(ReifyError::InvalidTargetUrl(
                 "expected absolute HTTP or HTTPS URL".into(),
@@ -81,7 +102,20 @@ impl Target {
             url.set_path(&path);
         }
         let goal = goal.map(|g| normalize_goal(&g)).filter(|g| !g.is_empty());
-        Ok(Self { url, goal })
+        let mut allowed_api_hosts = allowed_api_hosts
+            .into_iter()
+            .map(|host| {
+                crate::security::validate_api_host_rule(&host)
+                    .map_err(|error| ReifyError::InvalidTargetUrl(error.into()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        allowed_api_hosts.sort();
+        allowed_api_hosts.dedup();
+        Ok(Self {
+            url,
+            goal,
+            allowed_api_hosts,
+        })
     }
 }
 /// Browser request initiator category.

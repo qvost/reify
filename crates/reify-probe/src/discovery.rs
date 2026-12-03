@@ -13,6 +13,7 @@ use url::Url;
 pub(crate) struct Discovery {
     pub(crate) page: Url,
     term: String,
+    allowed_api_hosts: Vec<String>,
     selected: Option<Option<FormConstraints>>,
     requests: HashMap<String, (Url, FormConstraints)>,
 }
@@ -303,13 +304,28 @@ fn read_only_graphql(body: &Value) -> bool {
 }
 
 impl Discovery {
+    #[allow(dead_code)]
     pub(crate) fn new(page: Url, term: String) -> Self {
+        Self::new_with_allowed_api_hosts(page, term, Vec::new())
+    }
+
+    pub(crate) fn new_with_allowed_api_hosts(
+        page: Url,
+        term: String,
+        allowed_api_hosts: Vec<String>,
+    ) -> Self {
         Self {
             page,
             term,
+            allowed_api_hosts,
             selected: None,
             requests: HashMap::new(),
         }
+    }
+
+    pub(crate) fn allows_api_origin(&self, url: &Url) -> bool {
+        url.origin() != self.page.origin()
+            && reify_core::security::is_allowed_api_origin(&self.page, url, &self.allowed_api_hosts)
     }
 
     pub(crate) fn select(&mut self, action: &ActionResult) {
@@ -327,7 +343,7 @@ impl Discovery {
         request_id: Option<&str>,
         body: Option<&Value>,
     ) -> bool {
-        let scope = url.origin() == self.page.origin()
+        let first_party = url.origin() == self.page.origin()
             || url.scheme() == self.page.scheme()
                 && url.port_or_known_default() == self.page.port_or_known_default()
                 && url.host_str() != self.page.host_str()
@@ -336,6 +352,9 @@ impl Discovery {
                     .host_str()
                     .zip(url.host_str())
                     .is_some_and(|(page, host)| is_first_party_host(page, host));
+        let allowlisted =
+            reify_core::security::is_allowed_api_origin(&self.page, url, &self.allowed_api_hosts);
+        let scope = first_party || allowlisted;
         safe_url(url)
             && match method {
                 "GET" => {

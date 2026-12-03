@@ -268,6 +268,7 @@ impl PreparedSession {
             CacheKey::from_document(&Target {
                 url: request.url.clone(),
                 goal: None,
+                allowed_api_hosts: Vec::new(),
             })
         });
         if let Some(content_type) = request.content_type {

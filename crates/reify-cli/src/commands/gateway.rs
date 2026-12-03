@@ -218,6 +218,8 @@ pub struct RemoteOptions<'a> {
     pub timeout: Duration,
     /// Explicit gateway bearer identity.
     pub bearer: Option<&'a str>,
+    /// Explicit API host rules passed to the bootstrap tool.
+    pub allowed_api_hosts: &'a [String],
 }
 impl Default for RemoteOptions<'_> {
     fn default() -> Self {
@@ -227,6 +229,7 @@ impl Default for RemoteOptions<'_> {
             list: false,
             timeout: Duration::from_secs(50),
             bearer: None,
+            allowed_api_hosts: &[],
         }
     }
 }
@@ -253,7 +256,7 @@ pub async fn invoke(
         &client,
         endpoint,
         1,
-        json!({"name":"reify","arguments":{"url":url,"goal":goal,"fresh":options.fresh},"_meta":meta()}),
+        json!({"name":"reify","arguments":{"url":url,"goal":goal,"fresh":options.fresh,"allowedApiHosts":options.allowed_api_hosts},"_meta":meta()}),
         "tools/call", options.bearer,
     )
     .await?;

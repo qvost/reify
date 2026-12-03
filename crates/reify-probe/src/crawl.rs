@@ -8,6 +8,7 @@ use std::{
 use tokio::{task::JoinSet, time::Instant};
 use url::Url;
 const MAX_PAGES: usize = 8;
+const DEEP_MAX_PAGES: usize = 3;
 const CONCURRENCY: usize = 4;
 
 fn canonical(mut url: Url) -> Url {
@@ -37,13 +38,27 @@ fn decoded_path(url: &Url) -> Option<String> {
 }
 
 pub(crate) fn links(bytes: &[u8], page: &Url) -> Result<Vec<Url>, ReifyError> {
-    Ok(candidates(
+    Ok(landing_candidates(
         page,
         Document::parse(bytes, page)?
             .links()
             .into_iter()
             .map(|link| link.href),
     ))
+}
+
+pub(crate) fn landing_candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec<Url> {
+    let urls: Vec<_> = urls.into_iter().collect();
+    let mut selected = deep_candidates(base, urls.iter().cloned());
+    for url in candidates(base, urls) {
+        if selected.len() == 32 {
+            break;
+        }
+        if !selected.contains(&url) {
+            selected.push(url);
+        }
+    }
+    selected
 }
 pub(crate) fn candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec<Url> {
     let base = canonical(base.clone());
@@ -115,6 +130,76 @@ pub(crate) fn candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec
     urls.dedup_by(|(_, a), (_, b)| a == b);
     urls.into_iter().take(32).map(|(_, url)| url).collect()
 }
+
+fn deep_candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec<Url> {
+    let base = canonical(base.clone());
+    let mut urls: Vec<_> = urls
+        .into_iter()
+        .map(canonical)
+        .filter_map(|url| {
+            if url.origin() != base.origin()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.query().is_some()
+                || url == base
+            {
+                return None;
+            }
+            let path = decoded_path(&url)?;
+            if path.split(|c: char| !c.is_alphanumeric()).any(|segment| {
+                [
+                    "logout",
+                    "login",
+                    "signout",
+                    "delete",
+                    "remove",
+                    "checkout",
+                    "cart",
+                    "account",
+                    "admin",
+                    "pay",
+                    "buy",
+                    "purchase",
+                    "submit",
+                    "update",
+                    "create",
+                    "destroy",
+                    "unsubscribe",
+                    "auth",
+                    "signin",
+                    "signup",
+                ]
+                .iter()
+                .any(|word| segment.eq_ignore_ascii_case(word))
+            }) {
+                return None;
+            }
+            let segments = path
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|segment| !segment.is_empty());
+            let rank = segments
+                .filter_map(|segment| {
+                    ["openapi", "swagger", "docs", "api", "dashboard", "search"]
+                        .iter()
+                        .position(|term| segment.eq_ignore_ascii_case(term))
+                })
+                .min()?;
+            let last = path.rsplit('/').find(|segment| !segment.is_empty())?;
+            if last.contains('.') && !last.ends_with(".html") && !last.ends_with(".htm") {
+                return None;
+            }
+            Some((rank, url))
+        })
+        .collect();
+    urls.sort_by(|(a_rank, a), (b_rank, b)| {
+        a_rank.cmp(b_rank).then_with(|| a.as_str().cmp(b.as_str()))
+    });
+    urls.dedup_by(|(_, a), (_, b)| a == b);
+    urls.into_iter()
+        .take(DEEP_MAX_PAGES)
+        .map(|(_, url)| url)
+        .collect()
+}
 // The crawl API has no natural-language goal. Use the landing route as context
 // and prioritize documentation wherever it appears in a discovered path.
 fn documentation_relevance(base: &Url, url: &Url) -> usize {
@@ -167,32 +252,98 @@ fn rank_pending(queue: &mut VecDeque<(Url, u8)>, base: &Url) {
     });
 }
 
-pub(crate) async fn discover(probe: SsrProbe, root: &ProbeOutput, budget: Duration) -> Vec<Url> {
+pub(crate) async fn discover_with_hosts(
+    probe: SsrProbe,
+    root: &ProbeOutput,
+    budget: Duration,
+    allowed_api_hosts: &[String],
+) -> Vec<Url> {
+    let allowed_api_hosts = allowed_api_hosts.to_vec();
     discover_with(root, budget, move |url| {
         let probe = probe.clone();
-        async move { probe.probe_internal(&Target { url, goal: None }).await }
+        let allowed_api_hosts = allowed_api_hosts.clone();
+        async move {
+            probe
+                .probe_internal(&Target {
+                    url,
+                    goal: None,
+                    allowed_api_hosts,
+                })
+                .await
+        }
     })
     .await
 }
 
-async fn discover_with<F, Fut>(root: &ProbeOutput, budget: Duration, mut fetch: F) -> Vec<Url>
+pub(crate) async fn discover_deep_with_hosts(
+    probe: SsrProbe,
+    root: &ProbeOutput,
+    budget: Duration,
+    allowed_api_hosts: &[String],
+) -> Vec<Url> {
+    let allowed_api_hosts = allowed_api_hosts.to_vec();
+    discover_with_limits(
+        root,
+        budget,
+        deep_candidates(&root.final_url, root.document_links.clone()),
+        DEEP_MAX_PAGES,
+        1,
+        move |url| {
+            let probe = probe.clone();
+            let allowed_api_hosts = allowed_api_hosts.clone();
+            async move {
+                probe
+                    .probe_internal(&Target {
+                        url,
+                        goal: None,
+                        allowed_api_hosts,
+                    })
+                    .await
+            }
+        },
+    )
+    .await
+}
+
+async fn discover_with<F, Fut>(root: &ProbeOutput, budget: Duration, fetch: F) -> Vec<Url>
+where
+    F: FnMut(Url) -> Fut,
+    Fut: std::future::Future<Output = Option<ProbeOutput>> + Send + 'static,
+{
+    let base = &root.final_url;
+    discover_with_limits(
+        root,
+        budget,
+        candidates(base, root.document_links.clone()),
+        MAX_PAGES,
+        2,
+        fetch,
+    )
+    .await
+}
+
+async fn discover_with_limits<F, Fut>(
+    root: &ProbeOutput,
+    budget: Duration,
+    initial: Vec<Url>,
+    max_pages: usize,
+    max_depth: u8,
+    mut fetch: F,
+) -> Vec<Url>
 where
     F: FnMut(Url) -> Fut,
     Fut: std::future::Future<Output = Option<ProbeOutput>> + Send + 'static,
 {
     let base = &root.final_url;
     let deadline = Instant::now() + budget.min(Duration::from_millis(1500));
-    let mut queue: VecDeque<_> = candidates(base, root.document_links.clone())
-        .into_iter()
-        .map(|url| (url, 1u8))
-        .collect();
+    let mut queue: VecDeque<_> = initial.into_iter().map(|url| (url, 1u8)).collect();
     rank_pending(&mut queue, base);
     let mut visited = BTreeSet::from([canonical(base.clone()).to_string()]);
     let mut found = BTreeSet::new();
     let mut tasks = JoinSet::new();
     let mut scheduled = 0;
     loop {
-        while tasks.len() < CONCURRENCY && scheduled < MAX_PAGES && Instant::now() < deadline {
+        while tasks.len() < CONCURRENCY && scheduled < max_pages && Instant::now() < deadline {
             let Some((url, depth)) = queue.pop_front() else {
                 break;
             };
@@ -228,7 +379,7 @@ where
         if final_url != canonical(base.clone()) {
             found.insert(final_url.to_string());
         }
-        if depth < 2 {
+        if depth < max_depth {
             queue.extend(
                 candidates(base, output.document_links)
                     .into_iter()

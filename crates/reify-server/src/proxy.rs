@@ -386,6 +386,8 @@ struct ExecutionContext {
     builder: Arc<dyn crate::server::AppBuilder>,
     tenant: reify_core::tenant::TenantContext,
     origin: url::Origin,
+    page_url: url::Url,
+    allowed_api_hosts: Vec<String>,
     store: crate::store::ServerStore,
     healing: crate::healing::SelfHealingCoordinator,
     key: reify_core::cache::CacheKey,
@@ -423,6 +425,8 @@ impl UpstreamProxy {
                 builder: Arc::clone(&state.builder),
                 tenant: state.tenant.clone(),
                 origin: app.target.url.origin(),
+                page_url: app.target.url.clone(),
+                allowed_api_hosts: app.target.allowed_api_hosts.clone(),
                 store: state.store.clone(),
                 healing: state.healing.clone(),
                 key,
@@ -1285,13 +1289,34 @@ impl UpstreamProxy {
             url.set_scheme(scheme)
                 .map_err(|_| failure("invalid WebSocket destination"))?;
         }
+        let cross_origin_allowlisted = self.execution.as_ref().is_some_and(|execution| {
+            url.origin() != execution.page_url.origin()
+                && reify_core::security::is_allowed_api_origin(
+                    &execution.page_url,
+                    &url,
+                    &execution.allowed_api_hosts,
+                )
+        });
         let current = match &self.bridge {
-            Some(bridge) => Some(bridge.auth_for(&url).await?.unwrap_or_default()),
+            Some(bridge) if !cross_origin_allowlisted => {
+                Some(bridge.auth_for(&url).await?.unwrap_or_default())
+            }
             None => None,
+            Some(_) => Some(AuthContext::default()),
         };
         let current_headers = current.as_ref().map(AuthContext::to_headers).transpose()?;
-        let auth = current.as_ref().unwrap_or(auth);
-        let headers = current_headers.as_ref().unwrap_or(headers);
+        let empty_auth = AuthContext::default();
+        let empty_headers = http::HeaderMap::new();
+        let auth = if cross_origin_allowlisted {
+            &empty_auth
+        } else {
+            current.as_ref().unwrap_or(auth)
+        };
+        let headers = if cross_origin_allowlisted {
+            &empty_headers
+        } else {
+            current_headers.as_ref().unwrap_or(headers)
+        };
         Self::validate_auth(tool, auth, headers)?;
         let mut request = if tool.execution_mode == ToolKind::WebSocketSubscription {
             let spec = tool

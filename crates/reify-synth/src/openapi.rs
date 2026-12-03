@@ -838,12 +838,17 @@ struct CandidateOperation<'a> {
 pub(crate) fn discover(
     frames: &[CapturedFrame],
     scope: &Url,
+    allowed_api_hosts: &[String],
     goal: Option<&str>,
 ) -> Result<Vec<Candidate>, ReifyError> {
     let mut sources: BTreeMap<&str, &CapturedFrame> = BTreeMap::new();
     for frame in frames {
         if frame.url.origin() != scope.origin()
-            || !safe_url(&frame.url)
+            && !reify_core::security::is_allowed_api_origin(scope, &frame.url, allowed_api_hosts)
+        {
+            continue;
+        }
+        if !safe_url(&frame.url)
             || !(200..300).contains(&frame.status_code)
             || frame.is_ssr_projection()
             || frame.is_websocket()

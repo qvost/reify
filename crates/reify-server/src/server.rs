@@ -107,6 +107,7 @@ pub struct BrowserAppBuilder {
     profiles_enabled: bool,
     community_profiles: Arc<ProfileCatalog>,
     local_profiles: Option<LocalProfileCache>,
+    render_search: bool,
 }
 impl BrowserAppBuilder {
     /// Limit live build pipelines to two across bootstrap and recovery.
@@ -120,7 +121,13 @@ impl BrowserAppBuilder {
             profiles_enabled: true,
             community_profiles: Arc::default(),
             local_profiles: LocalProfileCache::user_cache(),
+            render_search: false,
         }
+    }
+    /// Enable the bounded credential-free CSR search renderer.
+    pub fn with_render_search(mut self, enabled: bool) -> Self {
+        self.render_search = enabled;
+        self
     }
     /// Enable or bypass all profile catalogs for every cache miss.
     pub fn with_profiles(mut self, enabled: bool) -> Self {
@@ -153,7 +160,12 @@ impl AppBuilder for BrowserAppBuilder {
                 + '_,
         >,
     > {
-        Box::pin(render_search_document(url, html, budget))
+        Box::pin(render_search_document_with_policy(
+            url,
+            html,
+            budget,
+            self.render_search,
+        ))
     }
     fn local_profile_cache(&self) -> Option<LocalProfileCache> {
         self.profiles_enabled
@@ -179,6 +191,7 @@ impl AppBuilder for BrowserAppBuilder {
                 profiles_enabled: self.profiles_enabled,
                 community_profiles: self.community_profiles.clone(),
                 local_profiles,
+                render_search: self.render_search,
             };
             if fresh {
                 scoped.build_live_with_telemetry(target, telemetry).await
@@ -290,6 +303,22 @@ pub async fn render_search_document(
     html: Arc<str>,
     budget: Duration,
 ) -> Result<Option<reify_probe::RenderedDocument>, ReifyError> {
+    render_search_document_with_policy(
+        url,
+        html,
+        budget,
+        std::env::var("REIFY_RENDER_SEARCH").ok().as_deref() == Some("1"),
+    )
+    .await
+}
+
+/// Render a public search shell only when the owning builder explicitly enables it.
+pub async fn render_search_document_with_policy(
+    url: url::Url,
+    html: Arc<str>,
+    budget: Duration,
+    enabled: bool,
+) -> Result<Option<reify_probe::RenderedDocument>, ReifyError> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use reify_probe::{
         cdp::CdpClient,
@@ -297,7 +326,7 @@ pub async fn render_search_document(
     };
     use serde_json::json;
     static SLOTS: std::sync::LazyLock<Semaphore> = std::sync::LazyLock::new(|| Semaphore::new(2));
-    if std::env::var("REIFY_RENDER_SEARCH").ok().as_deref() != Some("1") {
+    if !enabled {
         return Ok(None);
     }
     let Ok(_permit) = SLOTS.try_acquire() else {
@@ -478,7 +507,11 @@ impl State {
         target: Target,
         fresh: bool,
     ) -> Result<MountedGeneration, ReifyError> {
-        let target = Target::from_url(target.url, target.goal)?;
+        let target = Target::from_url_with_allowed_api_hosts(
+            target.url,
+            target.goal,
+            target.allowed_api_hosts,
+        )?;
         if !target.url.username().is_empty() || target.url.password().is_some() {
             return Err(failure("URL credentials are not supported"));
         }

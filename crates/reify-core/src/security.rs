@@ -189,3 +189,73 @@ pub fn is_first_party_host(target: &str, candidate: &str) -> bool {
         _ => false,
     }
 }
+
+/// Validate one explicit cross-origin API host rule.
+///
+/// Rules are exact DNS names or `*.domain` subdomain suffixes. Wildcards,
+/// schemes, ports, paths, IP literals, and single-label public suffixes are
+/// rejected at the configuration boundary.
+pub fn validate_api_host_rule(rule: &str) -> Result<String, &'static str> {
+    let rule = rule.strip_suffix('.').unwrap_or(rule);
+    if rule.is_empty()
+        || rule.contains(['/', ':', '@', '?', '#'])
+        || rule.chars().any(char::is_whitespace)
+        || rule == "*"
+    {
+        return Err("API host rules must be hostnames, not URLs or wildcards");
+    }
+    let (wildcard, host) = rule
+        .strip_prefix("*.")
+        .map_or((false, rule), |host| (true, host));
+    if host.is_empty() || host.contains('*') {
+        return Err("API host rules allow only an explicit *.domain suffix");
+    }
+    let parsed = url::Host::parse(host).map_err(|_| "invalid API host rule")?;
+    let url::Host::Domain(host) = parsed else {
+        return Err("API host rules cannot target IP literals");
+    };
+    let labels = host.split('.').collect::<Vec<_>>();
+    if labels.len() < 2
+        || labels.iter().any(|label| {
+            label.is_empty()
+                || !label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        })
+    {
+        return Err("API host rules must name a DNS host");
+    }
+    Ok(if wildcard {
+        format!("*.{}", host.to_ascii_lowercase())
+    } else {
+        host.to_ascii_lowercase()
+    })
+}
+
+/// Match an API host rule against a candidate host at complete DNS labels.
+pub fn api_host_rule_matches(rule: &str, candidate: &str) -> bool {
+    let candidate = candidate
+        .strip_suffix('.')
+        .unwrap_or(candidate)
+        .to_ascii_lowercase();
+    let rule = rule.strip_suffix('.').unwrap_or(rule).to_ascii_lowercase();
+    if let Some(suffix) = rule.strip_prefix("*.") {
+        candidate != suffix
+            && candidate
+                .strip_suffix(suffix)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    } else {
+        candidate == rule
+    }
+}
+
+/// Whether a candidate URL is an explicitly allowlisted API origin.
+pub fn is_allowed_api_origin(page: &url::Url, candidate: &url::Url, rules: &[String]) -> bool {
+    page.scheme() == candidate.scheme()
+        && page.port_or_known_default() == candidate.port_or_known_default()
+        && candidate.username().is_empty()
+        && candidate.password().is_none()
+        && candidate
+            .host_str()
+            .is_some_and(|host| rules.iter().any(|rule| api_host_rule_matches(rule, host)))
+}

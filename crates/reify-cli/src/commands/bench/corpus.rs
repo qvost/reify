@@ -525,6 +525,7 @@ async fn mount(
         slots: Arc::new(tokio::sync::Semaphore::new(2)),
         profiles_enabled: false,
         community_profiles: Arc::default(),
+        render_search: false,
     }));
     let serving = OwnedServer::start(server.router()).await?;
     let result = async {

@@ -90,6 +90,7 @@ struct CliBuilder {
     slots: Arc<tokio::sync::Semaphore>,
     profiles_enabled: bool,
     community_profiles: Arc<ProfileCatalog>,
+    render_search: bool,
 }
 impl AppBuilder for CliBuilder {
     fn render_document(
@@ -106,8 +107,11 @@ impl AppBuilder for CliBuilder {
                 + '_,
         >,
     > {
-        Box::pin(reify_server::server::render_search_document(
-            url, html, budget,
+        Box::pin(reify_server::server::render_search_document_with_policy(
+            url,
+            html,
+            budget,
+            self.render_search,
         ))
     }
     fn build_for_tenant(
@@ -126,6 +130,7 @@ impl AppBuilder for CliBuilder {
                 slots: self.slots.clone(),
                 profiles_enabled: self.profiles_enabled,
                 community_profiles: self.community_profiles.clone(),
+                render_search: self.render_search,
             };
             if fresh {
                 scoped.build_live_with_telemetry(target, telemetry).await
@@ -269,7 +274,8 @@ pub fn configured_probe(cli: &Cli) -> ProbeEngine {
     let probe = cli
         .chromium
         .as_ref()
-        .map_or_else(ProbeEngine::new, ProbeEngine::with_chromium);
+        .map_or_else(ProbeEngine::new, ProbeEngine::with_chromium)
+        .with_deep(cli.deep);
     if (cli.command.is_none() && cli.warm_browser)
         || matches!(
             &cli.command,
@@ -400,6 +406,7 @@ where
         slots: Arc::new(tokio::sync::Semaphore::new(2)),
         profiles_enabled: !cli.fresh,
         community_profiles: community_profiles.clone(),
+        render_search: cli.render_search,
     });
     let server = ReifyServer::with_builder(builder.clone());
     let server = if let Some(Command::Serve {
@@ -460,7 +467,11 @@ where
         }
         Some(Command::Probe { url, goal }) => {
             let _progress = ui::Progress::start("Inspecting website", color);
-            let target = Target::from_url(url, Some(goal.join(" ")))?;
+            let target = Target::from_url_with_allowed_api_hosts(
+                url,
+                Some(goal.join(" ")),
+                cli.allowed_api_hosts.clone(),
+            )?;
             let output = tokio::select! {output=probe.probe(&target,timeout)=>output?,_=wait_for_shutdown(stop)=>return Err(CliError::Interrupted)};
             drop(_progress);
             let compiled = SynthEngine::new().synthesize_with_documents(
@@ -512,14 +523,18 @@ where
             }
             let result = tokio::select! {
                 result=async {
-                    let options = gateway::RemoteOptions { fresh: cli.fresh, mount: mount.as_deref(), list, timeout, bearer: None };
+                    let options = gateway::RemoteOptions { fresh: cli.fresh, mount: mount.as_deref(), list, timeout, bearer: None, allowed_api_hosts: &cli.allowed_api_hosts };
                     if let Some(endpoint)=gateway {
                         let bearer = std::env::var("REIFY_GATEWAY_TOKEN").ok();
                         gateway::invoke(&endpoint,&url,goal,tool_name.as_deref(),arguments,gateway::RemoteOptions { bearer: bearer.as_deref(), ..options }).await
                     } else {
                         // Mount through the trusted API so local compilation
                         // errors retain their actionable browser diagnostics.
-                        let target = Target::from_url(url.clone(), goal.clone())?;
+                        let target = Target::from_url_with_allowed_api_hosts(
+                            url.clone(),
+                            goal.clone(),
+                            cli.allowed_api_hosts.clone(),
+                        )?;
                         let mounted = mount_with_policy(&server, builder.as_ref(), target, cli.fresh, timeout, telemetry.clone()).await?;
                         // The handler owns prepared execution, rendered-document
                         // fallback, response projection and mount routing.
@@ -582,7 +597,7 @@ where
             .await
         }
         None => {
-            let target = Target::new(
+            let target = Target::new_with_allowed_api_hosts(
                 cli.url
                     .as_ref()
                     .ok_or_else(|| failure("a URL is required"))?
@@ -592,6 +607,7 @@ where
                 } else {
                     Some(cli.goal.join(" "))
                 },
+                cli.allowed_api_hosts.clone(),
             )?;
             // Reserve the port first; a failed bind must not waste a browser capture.
             let listener=TcpListener::bind((cli.host.as_str(), cli.port)).await.map_err(|e|failure(format!("cannot listen on {}:{}: {e}; stop the existing gateway or use --port <port>", cli.host, cli.port)))?;

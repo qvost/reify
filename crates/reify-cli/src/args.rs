@@ -152,6 +152,9 @@ fn parse_bind_host(value: &str) -> Result<String, String> {
     }
     Ok(host)
 }
+fn parse_api_host(value: &str) -> Result<String, String> {
+    reify_core::security::validate_api_host_rule(value).map_err(str::to_owned)
+}
 /// Parsed `reify` invocation. A URL without a subcommand selects compile/mount mode.
 #[derive(Debug, Parser)]
 #[command(
@@ -171,6 +174,15 @@ pub struct Cli {
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set,
         num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     pub warm_browser: bool,
+    /// Permit read-only discovery from these exact API hosts or `*.domain` subdomains.
+    #[arg(long = "allow-api-host", global = true, value_name = "HOST", value_parser = parse_api_host)]
+    pub allowed_api_hosts: Vec<String>,
+    /// Discover up to three high-signal same-origin subpages at depth one.
+    #[arg(long, global = true)]
+    pub deep: bool,
+    /// Render bounded public CSR search pages during execution.
+    #[arg(long, global = true)]
+    pub render_search: bool,
     /// Website to compile and mount on 127.0.0.1:8080.
     #[arg(value_name="URL",value_parser=parse_url)]
     pub url: Option<Url>,
@@ -347,6 +359,7 @@ impl Cli {
             matches!(
                 name,
                 "--timeout"
+                    | "--allow-api-host"
                     | "--chromium"
                     | "--color"
                     | "--profile-dir"
@@ -367,7 +380,12 @@ impl Cli {
                 index += 2;
                 continue;
             }
-            if takes_value(name) || matches!(name, "--fresh" | "--no-profile" | "--warm-browser") {
+            if takes_value(name)
+                || matches!(
+                    name,
+                    "--fresh" | "--no-profile" | "--warm-browser" | "--deep" | "--render-search"
+                )
+            {
                 index += 1;
                 continue;
             }
@@ -401,7 +419,16 @@ impl Cli {
                 let argument = args[tail].to_string_lossy();
                 let name = argument.split('=').next().unwrap_or_default();
                 let value = takes_value(name);
-                if value || matches!(name, "--fresh" | "--no-profile" | "--warm-browser") {
+                if value
+                    || matches!(
+                        name,
+                        "--fresh"
+                            | "--no-profile"
+                            | "--warm-browser"
+                            | "--deep"
+                            | "--render-search"
+                    )
+                {
                     let separate_value = value && !argument.contains('=');
                     options.push(args.remove(tail));
                     if separate_value && tail < args.len() {
