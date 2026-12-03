@@ -38,7 +38,7 @@ def type_cmd(text, delay=0.04):
     sys.stdout.flush()
 
 def print_banner():
-    print(f"\n{BOLD}{WHITE}  SHALIGRAM LABS {MUTED}• {WHITE}REIFY v0.1.0{RESET}")
+    print(f"\n{BOLD}{WHITE}  SHALIGRAM LABS {MUTED}• {WHITE}REIFY v0.2.0{RESET}")
     print(f"{MUTED}  Ephemeral Wire-Level MCP Compiler for Web Agents{RESET}\n")
 
 def run_stage(num, title, detail, delay=0.6):

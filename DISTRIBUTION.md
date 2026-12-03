@@ -40,34 +40,34 @@ and select a published version. These workflows define future assets. They do
 not imply that a tag, release, Homebrew tap, or container image has already been
 published.
 
-Each archive is named `reify-<version>-<target>.<extension>`. For version 0.1.0,
-the Linux x86-64 archive is `reify-0.1.0-x86_64-unknown-linux-musl.tar.gz`.
+Each archive is named `reify-<version>-<target>.<extension>`. For version 0.2.0,
+the Linux x86-64 archive is `reify-0.2.0-x86_64-unknown-linux-musl.tar.gz`.
 Download your archive and `SHA256SUMS` from the same release. Inspect the expected
 filename and compare its SHA-256 before extraction:
 
 ```sh
 # Linux. Compare the output with the matching line in SHA256SUMS.
-sha256sum reify-0.1.0-x86_64-unknown-linux-musl.tar.gz
+sha256sum reify-0.2.0-x86_64-unknown-linux-musl.tar.gz
 
 # macOS. Use your downloaded architecture's filename.
-shasum -a 256 reify-0.1.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 reify-0.2.0-aarch64-apple-darwin.tar.gz
 ```
 
 On Windows, use PowerShell:
 
 ```powershell
-Get-FileHash .\reify-0.1.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256
-Expand-Archive .\reify-0.1.0-x86_64-pc-windows-msvc.zip -DestinationPath .\reify-download
-.\reify-download\reify-0.1.0-x86_64-pc-windows-msvc\reify.exe --version
+Get-FileHash .\reify-0.2.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+Expand-Archive .\reify-0.2.0-x86_64-pc-windows-msvc.zip -DestinationPath .\reify-download
+.\reify-download\reify-0.2.0-x86_64-pc-windows-msvc\reify.exe --version
 ```
 
 On Linux or macOS, extract the matching archive and move the executable to a
 directory on your `PATH`:
 
 ```sh
-tar -xzf reify-0.1.0-x86_64-unknown-linux-musl.tar.gz
+tar -xzf reify-0.2.0-x86_64-unknown-linux-musl.tar.gz
 mkdir -p "$HOME/.local/bin"
-install -m 755 reify-0.1.0-x86_64-unknown-linux-musl/reify "$HOME/.local/bin/reify"
+install -m 755 reify-0.2.0-x86_64-unknown-linux-musl/reify "$HOME/.local/bin/reify"
 "$HOME/.local/bin/reify" --version
 ```
 
@@ -99,9 +99,9 @@ contain the native addon, loader, declarations, and package README. The release
 does not publish either package to PyPI or npm.
 
 For example, install a Linux x86-64 Python wheel with
-`python -m pip install ./shaligram_reify-0.1.0-cp310-abi3-manylinux_2_35_x86_64.whl`.
+`python -m pip install ./shaligram_reify-0.2.0-cp310-abi3-manylinux_2_35_x86_64.whl`.
 Install the Node package with
-`npm install ./reify-node-0.1.0-x86_64-unknown-linux-gnu.tgz`. Select the package
+`npm install ./reify-node-0.2.0-x86_64-unknown-linux-gnu.tgz`. Select the package
 for the current operating system and CPU architecture. `bindings.json` lists
 the target, filename, size, and SHA-256 for each binding artifact; `SHA256SUMS`
 covers the binding manifest and every release asset.

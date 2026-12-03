@@ -127,11 +127,11 @@ class DistributionTests(unittest.TestCase):
         wheel_name = f"shaligram_reify-{dist.version()}-cp310-abi3-{platform}.whl"
         with zipfile.ZipFile(output / wheel_name, "w") as wheel:
             wheel.writestr(
-                "shaligram_reify-0.1.0.dist-info/METADATA",
-                "Metadata-Version: 2.1\nName: shaligram-reify\nVersion: 0.1.0\n",
+                f"shaligram_reify-{dist.version()}.dist-info/METADATA",
+                f"Metadata-Version: 2.1\nName: shaligram-reify\nVersion: {dist.version()}\n",
             )
             wheel.writestr(
-                "shaligram_reify-0.1.0.dist-info/WHEEL",
+                f"shaligram_reify-{dist.version()}.dist-info/WHEEL",
                 f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp310-abi3-{platform}\n",
             )
         node_name = f"reify-node-{dist.version()}-{target}.tgz"

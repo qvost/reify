@@ -85,7 +85,7 @@ class NativeTests(unittest.TestCase):
 
     def test_imports_a_native_abi3_extension(self):
         self.assertTrue(any(_native.__file__.endswith(suffix) for suffix in importlib.machinery.EXTENSION_SUFFIXES))
-        self.assertEqual(reify.__version__, "0.1.0")
+        self.assertEqual(reify.__version__, "0.2.0")
 
     def test_public_errors_survive_standard_python_pickling(self):
         self.assertEqual(reify.ReifyError.__module__, "reify")
