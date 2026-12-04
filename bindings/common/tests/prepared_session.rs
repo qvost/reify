@@ -40,6 +40,13 @@ impl Fixture {
                     }
                     request.push(byte[0]);
                 }
+                let length = String::from_utf8_lossy(&request)
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                    .map_or(0, |(_, value)| value.trim().parse::<usize>().unwrap());
+                let mut body = vec![0; length];
+                stream.read_exact(&mut body).await.unwrap();
                 state.0.fetch_add(1, Ordering::SeqCst);
                 let body = if state.1.load(Ordering::SeqCst) {
                     r#"{"items":"SECRET-invalid"}"#

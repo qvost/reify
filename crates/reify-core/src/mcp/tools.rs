@@ -197,8 +197,9 @@ impl ToolDefinition {
                 .iter()
                 .any(|m| tag.eq_ignore_ascii_case(m))
         });
-        let mutation = tags.iter().any(|t| t == "mutation")
-            || method.is_some_and(|m| crate::domain::is_mutating_method(m));
+        let mutation = tags.iter().any(|tag| tag == "mutation")
+            || !tags.iter().any(|tag| tag == "read_only")
+                && method.is_some_and(|method| crate::domain::is_mutating_method(method));
         (method.is_some() || mutation || tags.iter().any(|tag| tag == "workflow")).then_some(
             Annotations {
                 read_only_hint: !mutation,

@@ -921,7 +921,7 @@ impl Capture {
         let client = self.anonymous_client.as_ref()?;
         let body = request
             .as_object()
-            .and_then(crate::discovery::graphql_query_body);
+            .and_then(crate::discovery::json_request_body);
         if !policy.allows(url, method, None, body.as_ref()) {
             return None;
         }
@@ -1162,7 +1162,7 @@ impl Capture {
                     if event.method == "Fetch.requestPaused" {
                         let request = &event.params["request"];
                         let kind = event.params["resourceType"].as_str().unwrap_or("");
-                        let body = request.as_object().and_then(crate::discovery::graphql_query_body);
+                        let body = request.as_object().and_then(crate::discovery::json_request_body);
                         let allowed = request["url"].as_str().and_then(|url| Url::parse(url).ok())
                             .filter(|url| {
                                 let preflight = request["method"] == "OPTIONS" && self.api_policy_for(url).is_some();
@@ -1372,7 +1372,7 @@ impl Capture {
                     Some(Value::String(method)) => method,
                     _ => return Err(metadata::invalid()),
                 };
-                let discovery_body = crate::discovery::graphql_query_body(r);
+                let discovery_body = crate::discovery::json_request_body(r);
                 if let Some(discovery) = &mut self.discovery {
                     // Invalidate provenance before scoping, including redirects
                     // that leave the origin and subsequently return to it.
@@ -1410,24 +1410,31 @@ impl Capture {
                 let had_body = r.get("postData").is_some()
                     || r.get("postDataEntries").is_some()
                     || r.get("hasPostData").and_then(Value::as_bool) == Some(true);
-                let request_body =
-                    if reify_core::domain::BodyEncoding::from_headers(&request_headers)
-                        == Some(reify_core::domain::BodyEncoding::Graphql)
-                        && !r.contains_key("postDataEntries")
-                    {
-                        match r.get_mut("postData").map(Value::take) {
-                            Some(Value::String(post)) if post.len() <= MAX_BODY => {
-                                let mut body = serde_json::Map::new();
-                                body.insert("query".into(), Value::String(post));
-                                Some(Value::Object(body))
-                            }
-                            _ => None,
+                let read_only_search_post = self.api_policy_for(&url).is_some_and(|discovery| {
+                    discovery.is_read_only_search_post(&url, &method, discovery_body.as_ref())
+                });
+                let request_body = if read_only_search_post {
+                    // The anonymous request uses JSON even when the browser
+                    // client labels its JSON body as form-urlencoded.
+                    request_headers.insert("content-type".into(), "application/json".into());
+                    discovery_body
+                } else if reify_core::domain::BodyEncoding::from_headers(&request_headers)
+                    == Some(reify_core::domain::BodyEncoding::Graphql)
+                    && !r.contains_key("postDataEntries")
+                {
+                    match r.get_mut("postData").map(Value::take) {
+                        Some(Value::String(post)) if post.len() <= MAX_BODY => {
+                            let mut body = serde_json::Map::new();
+                            body.insert("query".into(), Value::String(post));
+                            Some(Value::Object(body))
                         }
-                    } else {
-                        crate::protocol::decode_request_fields(r, &request_headers)
-                            .ok()
-                            .flatten()
-                    };
+                        _ => None,
+                    }
+                } else {
+                    crate::protocol::decode_request_fields(r, &request_headers)
+                        .ok()
+                        .flatten()
+                };
                 if !allowlisted_cross_origin {
                     self.auth.observe_headers(&request_headers, true);
                 }
@@ -1444,7 +1451,11 @@ impl Capture {
                     request_headers,
                     request_body,
                     status_code: 0,
-                    response_headers: HashMap::new(),
+                    response_headers: if read_only_search_post {
+                        HashMap::from([("x-reify-read-only-search-post".into(), "true".into())])
+                    } else {
+                        HashMap::new()
+                    },
                     response_body: None,
                     timestamp: Utc::now(),
                     resource_type,
@@ -1467,9 +1478,15 @@ impl Capture {
                     metadata::status(response.get("status").ok_or_else(metadata::invalid)?)?;
                 let mut response_headers =
                     metadata::headers(response.get_mut("headers").ok_or_else(metadata::invalid)?)?;
+                let read_only_search_post = frame
+                    .response_headers
+                    .contains_key("x-reify-read-only-search-post");
                 // These keys describe trusted capture provenance, not upstream
                 // HTTP metadata. Recreate them only from the observed protocol.
                 response_headers.retain(|name, _| !name.starts_with("x-reify-"));
+                if read_only_search_post {
+                    response_headers.insert("x-reify-read-only-search-post".into(), "true".into());
+                }
                 frame.status_code = status;
                 frame.response_headers = response_headers;
                 if (200..300).contains(&status)

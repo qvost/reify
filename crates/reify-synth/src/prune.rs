@@ -196,7 +196,13 @@ pub fn score(
     let goal = keywords(goal.unwrap_or(""));
     let noise = path_has_operational(&path);
     let read_only = READ_ACTIONS.iter().any(|word| goal.contains(*word)) && !mutating_goal;
-    let mutation_penalty = if read_only && reify_core::domain::is_mutating_method(&cluster.method) {
+    let mutation_penalty = if read_only
+        && reify_core::domain::is_mutating_method(&cluster.method)
+        && !cluster
+            .frames
+            .iter()
+            .all(|frame| crate::compiler::is_verified_search(frame))
+    {
         1000
     } else {
         0

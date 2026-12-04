@@ -144,6 +144,18 @@ pub(crate) fn is_verified_form(frame: &reify_core::domain::CapturedFrame) -> boo
 }
 
 pub(crate) fn is_verified_search(frame: &reify_core::domain::CapturedFrame) -> bool {
+    if frame
+        .response_headers
+        .get("x-reify-read-only-search-post")
+        .is_some_and(|value| value == "true")
+        && reify_core::security::is_algolia_search_url(&frame.url)
+        && frame
+            .request_body
+            .as_ref()
+            .is_some_and(reify_core::security::public_search_body)
+    {
+        return true;
+    }
     let Some(controls) = frame_form_hints(frame) else {
         return false;
     };
@@ -213,6 +225,52 @@ fn form_url_template(
             if base.contains('?') { "&" } else { "?" }
         )
     }
+}
+
+fn algolia_search_query(cluster: &EndpointCluster<'_>) -> Option<String> {
+    const STATIC_PARAMETERS: [&str; 2] = ["x-algolia-api-key", "x-algolia-application-id"];
+    let mut expected = None;
+    for frame in &cluster.frames {
+        let mut parameters = Vec::new();
+        for (name, value) in frame.url.query_pairs() {
+            if STATIC_PARAMETERS.iter().any(|parameter| name == *parameter) {
+                parameters.push((name.into_owned(), value.into_owned()));
+            }
+        }
+        parameters.sort();
+        if expected
+            .as_ref()
+            .is_some_and(|previous| previous != &parameters)
+        {
+            return None;
+        }
+        expected = Some(parameters);
+    }
+    let parameters = expected?;
+    parameters
+        .iter()
+        .any(|(name, _)| name == "x-algolia-api-key")
+        .then(|| {
+            url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(parameters)
+                .finish()
+        })
+}
+
+fn is_read_only_search_post(cluster: &EndpointCluster<'_>) -> bool {
+    cluster.method.eq_ignore_ascii_case("POST")
+        && cluster.frames.iter().all(|frame| {
+            frame
+                .response_headers
+                .get("x-reify-read-only-search-post")
+                .is_some_and(|value| value == "true")
+                && reify_core::security::is_algolia_search_url(&frame.url)
+                && frame
+                    .request_body
+                    .as_ref()
+                    .is_some_and(reify_core::security::public_search_body)
+        })
+        && algolia_search_query(cluster).is_some()
 }
 
 fn ensure_nonempty_required_array(schema: &mut Value) {
@@ -476,6 +534,7 @@ pub(crate) fn compile_with_graphql_schema(
             .frames
             .iter()
             .all(|frame| !frame.is_json_response() && is_verified_search(frame));
+    let read_only_search_post = is_read_only_search_post(cluster);
     let repeated_observations = cluster
         .frames
         .iter()
@@ -483,6 +542,13 @@ pub(crate) fn compile_with_graphql_schema(
         .any(|frame| frame.id != cluster.frames[0].id);
     let mut upstream_names: BTreeSet<_> = cluster.query_parameters.keys().cloned().collect();
     upstream_names.extend(form_hints.keys().cloned());
+    if read_only_search_post {
+        upstream_names.retain(|name| {
+            !["x-algolia-api-key", "x-algolia-application-id"]
+                .iter()
+                .any(|parameter| name.eq_ignore_ascii_case(parameter))
+        });
+    }
     let mut query_param_mappings = HashMap::new();
     for upstream in upstream_names {
         let parameter = cluster.query_parameters.get(&upstream);
@@ -686,7 +752,7 @@ pub(crate) fn compile_with_graphql_schema(
             if execution_mode == ToolKind::DocumentReader {
                 description.push_str(" Extracts HTML search results as Markdown.");
             }
-            if execution_mode.is_mutating(&cluster.method) {
+            if execution_mode.is_mutating(&cluster.method) && !read_only_search_post {
                 description.push_str(" Mutates upstream state.");
             }
             if cluster.frames.iter().any(|frame| {
@@ -711,8 +777,11 @@ pub(crate) fn compile_with_graphql_schema(
         metadata: Some(ToolMetadata {
             tags: {
                 let mut tags = vec!["observed".into(), cluster.method.to_ascii_lowercase()];
-                if execution_mode.is_mutating(&cluster.method) {
+                if execution_mode.is_mutating(&cluster.method) && !read_only_search_post {
                     tags.push("mutation".into());
+                }
+                if read_only_search_post {
+                    tags.push("read_only".into());
                 }
                 if cluster.frames.iter().any(|frame| {
                     frame
@@ -737,15 +806,26 @@ pub(crate) fn compile_with_graphql_schema(
     };
     definition.validate()?;
     let mut tool = CompiledTool {
-        is_mutation: execution_mode.is_mutating(&cluster.method),
+        is_mutation: execution_mode.is_mutating(&cluster.method) && !read_only_search_post,
         execution_mode,
         definition,
         execution: ExecutionSpec {
             pipeline: None,
             websocket,
             body_encoding: encoding,
-            upstream_url_template: form_url_template(cluster, &form_hints, verified_search_form),
+            upstream_url_template: {
+                let mut template = form_url_template(cluster, &form_hints, verified_search_form);
+                if read_only_search_post
+                    && let Some(query) = algolia_search_query(cluster)
+                    && !query.is_empty()
+                {
+                    template.push('?');
+                    template.push_str(&query);
+                }
+                template
+            },
             http_method: cluster.method.clone(),
+            read_only_post: read_only_search_post,
             query_param_mappings,
             path_parameter_defaults: HashMap::new(),
             body_template,

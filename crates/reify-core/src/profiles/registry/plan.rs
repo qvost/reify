@@ -233,6 +233,7 @@ pub(super) fn compile(
                 body_encoding: Default::default(),
                 upstream_url_template: tool.endpoint.clone(),
                 http_method: tool.method.clone(),
+                read_only_post: false,
                 query_param_mappings: query_parameters,
                 path_parameter_defaults: HashMap::new(),
                 body_template: tool.body_template.clone(),

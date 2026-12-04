@@ -14,7 +14,8 @@ impl Directory {
             uuid::Uuid::new_v4()
         ));
         fs::create_dir(&path).unwrap();
-        Self(path)
+        // macOS temporary directories may include the system /var symlink.
+        Self(fs::canonicalize(path).unwrap())
     }
 }
 impl Drop for Directory {

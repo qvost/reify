@@ -146,6 +146,7 @@ pub fn compile(
             body_encoding: Default::default(),
             upstream_url_template: String::new(),
             http_method: "WORKFLOW".into(),
+            read_only_post: false,
             query_param_mappings: Default::default(),
             path_parameter_defaults: Default::default(),
             body_template: None,

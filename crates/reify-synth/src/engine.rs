@@ -274,6 +274,7 @@ fn synthesize_document_tools(url: &Url) -> [CompiledTool; 4] {
         body_encoding: Default::default(),
         upstream_url_template: url.as_str().into(),
         http_method: "GET".into(),
+        read_only_post: false,
         query_param_mappings: Default::default(),
         path_parameter_defaults: Default::default(),
         body_template: None,

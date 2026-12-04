@@ -254,6 +254,7 @@ fn compile_tool(tool: &PrewarmedTool) -> Result<CompiledTool, ReifyError> {
             body_encoding: Default::default(),
             upstream_url_template: tool.endpoint.into(),
             http_method: tool.method.into(),
+            read_only_post: false,
             query_param_mappings: tool
                 .query_parameters
                 .iter()

@@ -1297,6 +1297,22 @@ impl UpstreamProxy {
                     &execution.allowed_api_hosts,
                 )
         });
+        if tool.execution.read_only_post && !cross_origin_allowlisted {
+            return Err(failure(
+                "invalid read-only search request: requires an explicitly allowlisted cross-origin API host",
+            ));
+        }
+        if tool.execution.read_only_post
+            && (!reify_core::security::is_algolia_search_url(&url)
+                || !rendered
+                    .body
+                    .as_ref()
+                    .is_some_and(|body| reify_core::security::public_search_body(body.as_ref())))
+        {
+            return Err(failure(
+                "invalid read-only search request: endpoint or body is outside the validated public search shape",
+            ));
+        }
         let current = match &self.bridge {
             Some(bridge) if !cross_origin_allowlisted => {
                 Some(bridge.auth_for(&url).await?.unwrap_or_default())

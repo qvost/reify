@@ -78,7 +78,7 @@ impl Fixture {
                         ("application/json", body.to_string())
                     } else if path.starts_with("/api/") {
                         if path.starts_with("/api/hang") {
-                            tokio::time::sleep(Duration::from_secs(2)).await;
+                            tokio::time::sleep(Duration::from_secs(30)).await;
                         }
                         (
                             "application/json",
@@ -948,9 +948,12 @@ async fn absent_controls_no_network_and_slow_responses_are_benign_and_bounded() 
             return;
         };
         assert!(output.frames.is_empty());
+        // Includes cold Chromium startup and context teardown as well as observation.
+        // The 30-second response must still outlast the entire successful probe.
         assert!(
-            output.duration_ms < 5000,
-            "action did not respect its observation deadline"
+            output.duration_ms < 15_000,
+            "probe waited for a stalled action response: {}ms",
+            output.duration_ms
         );
     }
 }

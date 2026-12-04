@@ -121,6 +121,7 @@ async fn fixture_with_body(
             body_encoding: BodyEncoding::Json,
             upstream_url_template: url,
             http_method: method.into(),
+            read_only_post: false,
             query_param_mappings: HashMap::from([("query".into(), "q".into())]),
             path_parameter_defaults: HashMap::new(),
             body_template: (method == "POST").then(|| json!({"query":"{query}"})),

@@ -379,6 +379,9 @@ pub struct ExecutionSpec {
     pub upstream_url_template: String,
     /// Upstream HTTP method.
     pub http_method: String,
+    /// Whether this is a verified read-only Algolia search POST.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only_post: bool,
     /// Tool argument name to upstream query parameter name.
     pub query_param_mappings: HashMap<String, String>,
     /// Defaults for optional arguments embedded in URL path segments.
@@ -393,7 +396,9 @@ pub struct ExecutionSpec {
 impl ExecutionSpec {
     /// Determine side effects from the actual plan rather than caller metadata.
     pub fn is_mutation(&self, kind: ToolKind) -> bool {
-        if kind == ToolKind::Workflow {
+        if self.read_only_post {
+            false
+        } else if kind == ToolKind::Workflow {
             self.pipeline
                 .as_ref()
                 .is_some_and(workflow::WorkflowSpec::is_mutation)
@@ -403,6 +408,17 @@ impl ExecutionSpec {
     }
     /// Reject mismatched, recursive or ambiguous workflow plans before execution.
     pub fn validate_pipeline(&self, kind: ToolKind) -> Result<(), ReifyError> {
+        if self.read_only_post
+            && (kind != ToolKind::WireRpc
+                || !self.http_method.eq_ignore_ascii_case("POST")
+                || self.body_encoding != BodyEncoding::Json
+                || self.body_template.is_none()
+                || !is_algolia_search_endpoint(&self.upstream_url_template))
+        {
+            return Err(ReifyError::SchemaValidationError(
+                "invalid read-only search request".into(),
+            ));
+        }
         match (&self.pipeline, kind) {
             (Some(pipeline), ToolKind::Workflow) => {
                 if !self.upstream_url_template.is_empty()
@@ -426,6 +442,14 @@ impl ExecutionSpec {
             (None, _) => Ok(()),
         }
     }
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+fn is_algolia_search_endpoint(value: &str) -> bool {
+    url::Url::parse(value).is_ok_and(|url| crate::security::is_algolia_search_url(&url))
 }
 
 impl<'de> Deserialize<'de> for CompiledTool {

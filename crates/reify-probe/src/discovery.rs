@@ -4,8 +4,10 @@ use reify_core::security::{
     hidden_name_is_private as private_name, is_first_party_host, safe_hidden_control,
     secret_like_value, unsafe_form_text,
 };
+use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use url::Url;
 
 /// This state exists only after the passive navigation has settled. The browser
@@ -251,16 +253,117 @@ fn public_variables(value: &Value, depth: usize) -> bool {
     }
 }
 
-pub(crate) fn graphql_query_body(request: &serde_json::Map<String, Value>) -> Option<Value> {
-    #[derive(serde::Deserialize, serde::Serialize)]
-    #[serde(deny_unknown_fields, rename_all = "camelCase")]
-    struct Envelope {
-        query: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        variables: Option<Value>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        operation_name: Option<String>,
+struct UniqueJson(Value);
+
+impl<'de> Deserialize<'de> for UniqueJson {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct JsonVisitor;
+
+        impl<'de> Visitor<'de> for JsonVisitor {
+            type Value = UniqueJson;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON value without duplicate object keys")
+            }
+
+            fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+                Ok(UniqueJson(Value::Bool(value)))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(UniqueJson(Value::Number(value.into())))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(UniqueJson(Value::Number(value.into())))
+            }
+
+            fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                serde_json::Number::from_f64(value)
+                    .map(|number| UniqueJson(Value::Number(number)))
+                    .ok_or_else(|| E::custom("invalid JSON number"))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(UniqueJson(Value::String(value.to_owned())))
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+                Ok(UniqueJson(Value::String(value)))
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(UniqueJson(Value::Null))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(UniqueJson(Value::Null))
+            }
+
+            fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                let mut values = Vec::new();
+                while let Some(UniqueJson(value)) = sequence.next_element()? {
+                    values.push(value);
+                    if values.len() > 4096 {
+                        return Err(de::Error::custom("JSON array is too large"));
+                    }
+                }
+                Ok(UniqueJson(Value::Array(values)))
+            }
+
+            fn visit_map<A>(self, mut object: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut fields = serde_json::Map::new();
+                while let Some(name) = object.next_key::<String>()? {
+                    if fields.contains_key(&name) || fields.len() >= 4096 {
+                        return Err(de::Error::custom("invalid or oversized JSON object"));
+                    }
+                    let UniqueJson(value) = object.next_value()?;
+                    fields.insert(name, value);
+                }
+                Ok(UniqueJson(Value::Object(fields)))
+            }
+        }
+
+        deserializer.deserialize_any(JsonVisitor)
     }
+}
+
+fn safe_algolia_query_url(url: &Url) -> bool {
+    if !reify_core::security::is_algolia_search_url(url) {
+        return false;
+    }
+    let mut other_pairs = Vec::new();
+    for (name, value) in url.query_pairs() {
+        if !name.eq_ignore_ascii_case("x-algolia-api-key") {
+            other_pairs.push((name.into_owned(), value.into_owned()));
+        }
+    }
+    let mut checked = url.clone();
+    if other_pairs.is_empty() {
+        checked.set_query(None);
+    } else {
+        checked.set_query(Some(
+            &url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(other_pairs)
+                .finish(),
+        ));
+    }
+    safe_url(&checked)
+}
+
+pub(crate) fn json_request_body(request: &serde_json::Map<String, Value>) -> Option<Value> {
     let body = request
         .get("postData")?
         .as_str()
@@ -271,15 +374,19 @@ pub(crate) fn graphql_query_body(request: &serde_json::Map<String, Value>) -> Op
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))?
         .1
         .as_str()?;
-    if !mime
-        .split(';')
-        .next()?
-        .trim()
-        .eq_ignore_ascii_case("application/json")
-    {
+    let mime = mime.split(';').next()?.trim();
+    // Algolia's browser client sends JSON under a CORS-safelisted form MIME.
+    let algolia_form_json = mime.eq_ignore_ascii_case("application/x-www-form-urlencoded")
+        && request
+            .get("url")?
+            .as_str()
+            .is_some_and(|url| Url::parse(url).is_ok_and(|url| safe_algolia_query_url(&url)));
+    if !mime.eq_ignore_ascii_case("application/json") && !algolia_form_json {
         return None;
     }
-    serde_json::to_value(serde_json::from_str::<Envelope>(body).ok()?).ok()
+    serde_json::from_str::<UniqueJson>(body)
+        .ok()
+        .map(|UniqueJson(value)| value)
 }
 
 fn read_only_graphql(body: &Value) -> bool {
@@ -328,6 +435,18 @@ impl Discovery {
             && reify_core::security::is_allowed_api_origin(&self.page, url, &self.allowed_api_hosts)
     }
 
+    pub(crate) fn is_read_only_search_post(
+        &self,
+        url: &Url,
+        method: &str,
+        body: Option<&Value>,
+    ) -> bool {
+        method == "POST"
+            && self.allows_api_origin(url)
+            && safe_algolia_query_url(url)
+            && body.is_some_and(reify_core::security::public_search_body)
+    }
+
     pub(crate) fn select(&mut self, action: &ActionResult) {
         self.selected = (action.search_input && action.page.origin() == self.page.origin())
             .then(|| action.form.clone());
@@ -355,7 +474,7 @@ impl Discovery {
         let allowlisted =
             reify_core::security::is_allowed_api_origin(&self.page, url, &self.allowed_api_hosts);
         let scope = first_party || allowlisted;
-        safe_url(url)
+        (safe_url(url) || allowlisted && safe_algolia_query_url(url))
             && match method {
                 "GET" => {
                     scope
@@ -363,7 +482,13 @@ impl Discovery {
                             .and_then(|id| self.requests.get(id))
                             .is_some_and(|(previous, form)| canonical(previous, url, form))
                 }
-                "POST" => scope && body.is_some_and(read_only_graphql),
+                "POST" => {
+                    scope
+                        && body.is_some_and(|body| {
+                            read_only_graphql(body)
+                                || self.is_read_only_search_post(url, method, Some(body))
+                        })
+                }
                 _ => false,
             }
     }
@@ -703,6 +828,82 @@ mod tests {
     }
 
     #[test]
+    fn allowlisted_algolia_search_post_with_public_key_is_admitted_without_cookies() {
+        let page = Url::parse("https://hn.algolia.com/").unwrap();
+        let discovery = Discovery::new_with_allowed_api_hosts(
+            page.clone(),
+            "stories".into(),
+            vec!["*.algolia.net".into()],
+        );
+        let endpoint: Url = "https://uj5wyc0l7x-dsn.algolia.net/1/indexes/Item_dev/query?x-algolia-api-key=0123456789abcdef0123456789abcdef&x-algolia-application-id=UJ5WYC0L7X"
+            .parse()
+            .unwrap();
+        let body = serde_json::json!({"query":"stories","page":0,"hitsPerPage":20});
+        assert!(discovery.allows(&endpoint, "POST", None, Some(&body)));
+        let other_api = Discovery::new_with_allowed_api_hosts(
+            page.clone(),
+            "stories".into(),
+            vec!["api.example.net".into()],
+        );
+        assert!(!other_api.allows(
+            &"https://api.example.net/search".parse().unwrap(),
+            "POST",
+            None,
+            Some(&serde_json::json!({"query":"stories","action":"delete"}))
+        ));
+        assert!(!safe_algolia_query_url(
+            &endpoint
+                .as_str()
+                .replace("https:", "http:")
+                .parse()
+                .unwrap()
+        ));
+        assert!(!discovery.allows(
+            &"https://uj5wyc0l7x-dsn.algolia.net/1/indexes/Item_dev/query?x-algolia-api-key=0123456789abcdef0123456789abcdef"
+                .parse()
+                .unwrap(),
+            "POST",
+            None,
+            Some(&serde_json::json!({"query":"stories","token":"private"}))
+        ));
+        assert!(!discovery.allows(
+            &"https://uj5wyc0l7x-dsn.algolia.net/1/indexes/Item_dev/query?x-algolia-api-key=short"
+                .parse()
+                .unwrap(),
+            "POST",
+            None,
+            Some(&body)
+        ));
+        assert!(!discovery.allows(
+            &endpoint,
+            "POST",
+            None,
+            Some(&serde_json::json!({"query":"stories","delete":true}))
+        ));
+        let not_allowlisted = Discovery::new(page, "stories".into());
+        assert!(!not_allowlisted.allows(&endpoint, "POST", None, Some(&body)));
+    }
+
+    #[test]
+    fn algolia_browser_json_with_form_content_type_is_parsed_only_at_its_endpoint() {
+        let request = |url| {
+            serde_json::json!({
+                "url":url,
+                "headers":{"Content-Type":"application/x-www-form-urlencoded"},
+                "postData":"{\"query\":\"stories\"}"
+            })
+        };
+        let endpoint = "https://search.algolia.net/1/indexes/Item_dev/query?x-algolia-api-key=0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            json_request_body(request(endpoint).as_object().unwrap()),
+            Some(serde_json::json!({"query":"stories"}))
+        );
+        assert!(
+            json_request_body(request("https://example.com/search").as_object().unwrap()).is_none()
+        );
+    }
+
+    #[test]
     fn graphql_post_requires_a_complete_bounded_read_only_json_envelope() {
         let discovery = Discovery::new("https://example.com/".parse().unwrap(), "books".into());
         let endpoint = "https://api.example.com/graphql".parse().unwrap();
@@ -757,7 +958,7 @@ mod tests {
                 "application/x-www-form-urlencoded",
             ),
         ] {
-            assert!(graphql_query_body(request(data, mime).as_object().unwrap()).is_none());
+            assert!(json_request_body(request(data, mime).as_object().unwrap()).is_none());
         }
     }
 

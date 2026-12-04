@@ -52,6 +52,71 @@ fn api_capture_does_not_import_request_or_response_credentials() {
     assert!(capture.auth.finish().to_headers().unwrap().is_empty());
 }
 
+#[test]
+fn allowlisted_algolia_search_capture_keeps_only_public_request_metadata() {
+    use reify_core::domain::Target;
+
+    let target = Target::new_with_allowed_api_hosts(
+        "https://hn.algolia.com/",
+        Some("search stories".into()),
+        vec!["*.algolia.net".into()],
+    )
+    .unwrap();
+    let endpoint = "https://uj5wyc0l7x-dsn.algolia.net/1/indexes/Item_dev/query?x-algolia-api-key=0123456789abcdef0123456789abcdef&x-algolia-application-id=UJ5WYC0L7X";
+    let mut capture = Capture::for_target(&target).unwrap();
+    capture
+        .event(
+            &mut event(
+                "Network.requestWillBeSent",
+                json!({
+                    "requestId":"algolia-search",
+                    "type":"Fetch",
+                    "request":{
+                        "url":endpoint,
+                        "method":"POST",
+                        "headers":{
+                            "Content-Type":"application/x-www-form-urlencoded",
+                            "Cookie":"session=cedar",
+                            "Authorization":"Bearer amber",
+                            "X-Algolia-API-Key":"should-not-be-forwarded"
+                        },
+                        "postData":"{\"query\":\"stories\",\"page\":0,\"hitsPerPage\":20,\"restrictSearchableAttributes\":[\"title\",\"author\"]}"
+                    }
+                }),
+            ),
+            &target.url,
+        )
+        .unwrap();
+    assert!(capture.pending.contains_key("algolia-search"));
+    capture
+        .event(
+            &mut event(
+                "Network.responseReceived",
+                json!({
+                    "requestId":"algolia-search",
+                    "response":{
+                        "status":200,
+                        "mimeType":"application/json",
+                        "headers":{"Content-Type":"application/json"}
+                    }
+                }),
+            ),
+            &target.url,
+        )
+        .unwrap();
+    let frame = &capture.pending["algolia-search"].1;
+    assert_eq!(frame.method, "POST");
+    assert_eq!(frame.request_body.as_ref().unwrap()["query"], "stories");
+    assert_eq!(
+        frame.response_headers["x-reify-read-only-search-post"],
+        "true"
+    );
+    assert_eq!(frame.response_headers["content-type"], "application/json");
+    assert_eq!(frame.request_headers.len(), 1);
+    assert_eq!(frame.request_headers["content-type"], "application/json");
+    assert!(capture.auth.finish().to_headers().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn navigation_fulfills_api_requests_without_browser_credentials_or_redirects() {
     use axum::{Router, body::Bytes, routing::any};

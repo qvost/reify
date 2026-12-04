@@ -137,6 +137,123 @@ pub fn secret_like_value(value: &str) -> bool {
         })
 }
 
+/// Admit a bounded JSON search body whose fields and values do not carry
+/// credential markers or private identifiers.
+pub fn public_search_body(body: &serde_json::Value) -> bool {
+    fn public_values(value: &serde_json::Value, depth: usize) -> bool {
+        if depth >= 16 {
+            return false;
+        }
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.len() <= 64
+                    && fields.iter().all(|(name, value)| {
+                        !hidden_name_is_private(name)
+                            && !unsafe_form_text(name)
+                            && public_values(value, depth + 1)
+                    })
+            }
+            serde_json::Value::Array(values) => {
+                values.len() <= 64 && values.iter().all(|value| public_values(value, depth + 1))
+            }
+            serde_json::Value::String(value) => {
+                value.len() <= 4096
+                    && !value.chars().any(char::is_control)
+                    // A public index attribute may be named "author".
+                    && (value == "author" || !secret_like_value(value))
+            }
+            _ => true,
+        }
+    }
+    fn search_key(name: &str) -> bool {
+        matches!(
+            name.to_ascii_lowercase().as_str(),
+            "q" | "query"
+                | "search"
+                | "term"
+                | "keyword"
+                | "keywords"
+                | "s"
+                | "k"
+                | "text"
+                | "search_query"
+        )
+    }
+
+    let Some(fields) = body.as_object() else {
+        return false;
+    };
+    if !public_values(body, 0)
+        || fields.get("params").is_some_and(|params| {
+            !params.as_str().is_some_and(|params| {
+                url::form_urlencoded::parse(params.as_bytes())
+                    .enumerate()
+                    .all(|(index, (name, value))| {
+                        index < 64
+                            && !name.contains(['%', '\u{fffd}'])
+                            && !value.contains(['%', '\u{fffd}'])
+                            && !hidden_name_is_private(&name)
+                            && !unsafe_form_text(&name)
+                            && public_values(&serde_json::Value::String(value.into_owned()), 1)
+                    })
+            })
+        })
+    {
+        return false;
+    }
+    fields
+        .get("query")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|query| query.len() <= 256)
+        || fields
+            .get("params")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|params| {
+                params.len() <= 4096
+                    && url::form_urlencoded::parse(params.as_bytes())
+                        .any(|(name, value)| search_key(&name) && value.len() <= 256)
+            })
+}
+
+/// Match Algolia's HTTPS search endpoint with exactly one public browser API key.
+pub fn is_algolia_search_url(url: &url::Url) -> bool {
+    if url.scheme() != "https"
+        || url.port_or_known_default() != Some(443)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || !url
+            .host_str()
+            .is_some_and(|host| host.ends_with(".algolia.net"))
+    {
+        return false;
+    }
+    let Some(segments) = url.path_segments() else {
+        return false;
+    };
+    let segments: Vec<_> = segments.collect();
+    if segments.len() != 4
+        || segments[0] != "1"
+        || segments[1] != "indexes"
+        || segments[2].is_empty()
+        || !segments[2]
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+        || segments[3] != "query"
+    {
+        return false;
+    }
+    let mut api_keys = 0;
+    for (name, value) in url.query_pairs() {
+        if name.eq_ignore_ascii_case("x-algolia-api-key") {
+            api_keys += 1;
+            if value.len() != 32 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return false;
+            }
+        }
+    }
+    api_keys == 1
+}
+
 /// Admit only short, public scalar defaults from an inspected hidden form control.
 pub fn safe_hidden_control(name: &str, value: &str) -> bool {
     !name.is_empty()
@@ -258,4 +375,42 @@ pub fn is_allowed_api_origin(page: &url::Url, candidate: &url::Url, rules: &[Str
         && candidate
             .host_str()
             .is_some_and(|host| rules.iter().any(|rule| api_host_rule_matches(rule, host)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::public_search_body;
+    use serde_json::json;
+
+    #[test]
+    fn search_params_screen_every_decoded_field_even_with_a_direct_query() {
+        assert!(public_search_body(
+            &json!({"params":"query=stories&page=0"})
+        ));
+        for params in [
+            "query=stories&csrf=fixture",
+            "query=stories&userToken=alice",
+            "query=stories&source=Bearer%20private",
+            "query=stories&source=%00private",
+            "query=stories&%2574oken=private",
+        ] {
+            assert!(!public_search_body(&json!({"params":params})), "{params}");
+            assert!(
+                !public_search_body(&json!({"query":"stories","params":params})),
+                "{params}"
+            );
+        }
+    }
+
+    #[test]
+    fn public_index_attributes_do_not_become_credentials() {
+        assert!(public_search_body(&json!({"query":"","page":0})));
+        assert!(public_search_body(&json!({
+            "query":"stories",
+            "restrictSearchableAttributes":["title","comment_text","url","story_text","author"]
+        })));
+        assert!(!public_search_body(
+            &json!({"query":"stories","authorization":"author"})
+        ));
+    }
 }
