@@ -1,6 +1,6 @@
 {
   "name": "@shaligram/reify",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "description": "Native in-process Reify compiler and bounded HTTP transport",
   "license": "MIT OR Apache-2.0",
