@@ -4,7 +4,8 @@ use reify_core::domain::Target;
 use reify_probe::{ProbeEngine, ProbeOutput, action, process};
 use serde_json::json;
 use std::{
-    sync::{Arc, Mutex},
+    num::NonZeroUsize,
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::{
@@ -12,16 +13,29 @@ use tokio::{
     task::JoinHandle,
 };
 
-/// Real DOM/event/network fixtures; each probe owns its browser and profile.
+/// Real DOM/event/network fixtures sharing a browser with isolated probe contexts.
 struct Fixture {
     url: String,
     requests: Arc<Mutex<Vec<String>>>,
     task: JoinHandle<()>,
+    engine: Arc<ProbeEngine>,
 }
 
 impl Fixture {
     async fn new(html: String) -> Option<Self> {
         let listener = environment::loopback_listener().await?;
+        static ENGINE: Mutex<Weak<ProbeEngine>> = Mutex::new(Weak::new());
+        let engine = {
+            let mut shared = ENGINE.lock().unwrap();
+            shared.upgrade().unwrap_or_else(|| {
+                let engine = Arc::new(
+                    ProbeEngine::new()
+                        .with_pool(NonZeroUsize::new(1000).unwrap(), Duration::from_secs(60)),
+                );
+                *shared = Arc::downgrade(&engine);
+                engine
+            })
+        };
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
         let recorded = requests.clone();
@@ -114,21 +128,19 @@ impl Fixture {
             url,
             requests,
             task,
+            engine,
         })
     }
 
     async fn probe(&self, goal: Option<&str>) -> Option<ProbeOutput> {
-        static BROWSERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        static BROWSERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
         let _permit = BROWSERS.acquire().await.unwrap();
-        let Ok(binary) = process::discover() else {
+        if process::discover().is_err() {
             eprintln!("skipping DOM integration test: Chromium not installed in this environment");
             return None;
-        };
+        }
         let target = Target::new(&self.url, goal.map(str::to_owned)).unwrap();
-        match ProbeEngine::with_chromium(binary)
-            .probe(&target, Duration::from_secs(15))
-            .await
-        {
+        match self.engine.probe(&target, Duration::from_secs(15)).await {
             Ok(output) => Some(output),
             Err(error) => panic!("DOM probe failed: {error}"),
         }
