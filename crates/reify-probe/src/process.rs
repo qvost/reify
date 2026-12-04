@@ -15,6 +15,8 @@ mod admission;
 use admission::{Lease, Registry};
 
 const MAX_OWNERS: usize = 64;
+const STARTUP_GRACE: Duration = Duration::from_secs(12);
+const POOLED_STARTUP_GRACE: Duration = Duration::from_secs(30);
 static OWNERS: LazyLock<Arc<Registry>> = LazyLock::new(|| Arc::new(Registry::new(MAX_OWNERS)));
 
 /// Wait for admitted startup work, managed children and reapers after their async runtime has
@@ -163,6 +165,19 @@ impl ChromiumProcess {
         Self::launch_in(binary, OWNERS.clone()).await
     }
     async fn launch_in(binary: Option<PathBuf>, owners: Arc<Registry>) -> Result<Self, ReifyError> {
+        Self::launch_with_grace(binary, owners, STARTUP_GRACE).await
+    }
+    async fn launch_pooled_in(
+        binary: Option<PathBuf>,
+        owners: Arc<Registry>,
+    ) -> Result<Self, ReifyError> {
+        Self::launch_with_grace(binary, owners, POOLED_STARTUP_GRACE).await
+    }
+    async fn launch_with_grace(
+        binary: Option<PathBuf>,
+        owners: Arc<Registry>,
+        startup_grace: Duration,
+    ) -> Result<Self, ReifyError> {
         let lease = owners.reserve()?;
         // The blocking closure owns its process guard. If the await is canceled,
         // dropping its output still reaps its child. Admission is already visible
@@ -180,10 +195,18 @@ impl ChromiumProcess {
         })
         .await
         .map_err(|_| failure("Chromium launch", "blocking worker failed"))??;
-        Self::ready(owner, rx).await
+        Self::ready_with_grace(owner, rx, startup_grace).await
     }
+    #[cfg(test)]
     async fn ready(owner: ProcessOwner, rx: oneshot::Receiver<Url>) -> Result<Self, ReifyError> {
-        let endpoint = tokio::time::timeout(Duration::from_secs(12), rx)
+        Self::ready_with_grace(owner, rx, STARTUP_GRACE).await
+    }
+    async fn ready_with_grace(
+        owner: ProcessOwner,
+        rx: oneshot::Receiver<Url>,
+        startup_grace: Duration,
+    ) -> Result<Self, ReifyError> {
+        let endpoint = tokio::time::timeout(startup_grace, rx)
             .await
             .map_err(|_| failure("Chromium startup", "DevTools timeout"))?
             .map_err(|_| failure("Chromium startup", "exited without a DevTools endpoint"))?;
@@ -438,8 +461,10 @@ impl BrowserPool {
             state.idle_since = None;
         }
         if state.process.is_none() {
-            state.process =
-                Some(ChromiumProcess::launch_optional(self.inner.binary.clone()).await?);
+            state.process = Some(
+                ChromiumProcess::launch_pooled_in(self.inner.binary.clone(), OWNERS.clone())
+                    .await?,
+            );
         }
         state.idle_since = None;
         Ok(BrowserLease {

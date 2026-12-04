@@ -24,17 +24,40 @@ struct Fixture {
 impl Fixture {
     async fn new(html: String) -> Option<Self> {
         let listener = environment::loopback_listener().await?;
-        static ENGINE: Mutex<Weak<ProbeEngine>> = Mutex::new(Weak::new());
+        static ENGINE: tokio::sync::Mutex<Weak<ProbeEngine>> =
+            tokio::sync::Mutex::const_new(Weak::new());
         let engine = {
-            let mut shared = ENGINE.lock().unwrap();
-            shared.upgrade().unwrap_or_else(|| {
+            let mut shared = ENGINE.lock().await;
+            if let Some(engine) = shared.upgrade() {
+                engine
+            } else {
                 let engine = Arc::new(
                     ProbeEngine::new()
                         .with_pool(NonZeroUsize::new(1000).unwrap(), Duration::from_secs(60)),
                 );
+                if process::discover().is_ok() {
+                    let warmup_listener = environment::loopback_listener().await?;
+                    let warmup_url = format!("http://{}", warmup_listener.local_addr().unwrap());
+                    let warmup_server = tokio::spawn(async move {
+                        axum::serve(
+                            warmup_listener,
+                            axum::Router::new().fallback(|| async {
+                                axum::response::Html("<script>void fetch;</script>")
+                            }),
+                        )
+                        .await
+                        .unwrap();
+                    });
+                    let target = Target::new(&warmup_url, Some("search".into())).unwrap();
+                    let prepared = engine.probe(&target, Duration::from_secs(60)).await;
+                    warmup_server.abort();
+                    prepared.unwrap_or_else(|error| {
+                        panic!("DOM browser fixture preparation failed: {error}")
+                    });
+                }
                 *shared = Arc::downgrade(&engine);
                 engine
-            })
+            }
         };
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));

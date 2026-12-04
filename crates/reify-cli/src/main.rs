@@ -34,6 +34,9 @@ fn main() -> ExitCode {
     colored::control::set_override(color);
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        // Live capture has nested async poll frames that exceed Windows' default
+        // process-entry stack. Command tasks run on workers with explicit headroom.
+        .thread_stack_size(4 * 1024 * 1024)
         .build()
     {
         Ok(runtime) => runtime,
@@ -92,11 +95,19 @@ fn main() -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
-    let result = runtime.block_on(commands::run_with_shutdown_and_telemetry(
-        cli,
-        commands::shutdown_signal(),
-        telemetry.clone(),
-    ));
+    let result = runtime.block_on(async {
+        tokio::spawn(commands::run_with_shutdown_and_telemetry(
+            cli,
+            commands::shutdown_signal(),
+            telemetry.clone(),
+        ))
+        .await
+        .map_err(|error| {
+            CliError::Core(reify_core::ReifyError::ExecutionError(format!(
+                "command task failed: {error}"
+            )))
+        })?
+    });
     if let Some(telemetry) = &telemetry
         && telemetry.shutdown().is_err()
     {

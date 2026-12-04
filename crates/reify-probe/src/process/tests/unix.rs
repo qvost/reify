@@ -91,10 +91,10 @@ async fn slow_devtools_announcement_is_accepted_within_the_startup_grace() {
     let owners = Arc::new(Registry::new(1));
     let (owner, _stderr_receiver) = fixture.spawn(&owners);
     let (announcement, receiver) = oneshot::channel();
-    let ready = ChromiumProcess::ready(owner, receiver);
+    let ready = ChromiumProcess::ready_with_grace(owner, receiver, POOLED_STARTUP_GRACE);
     tokio::pin!(ready);
     assert!(futures_util::poll!(ready.as_mut()).is_pending());
-    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::time::advance(Duration::from_secs(13)).await;
     assert!(futures_util::poll!(ready.as_mut()).is_pending());
     announcement
         .send(Url::parse("ws://127.0.0.1:12345/devtools/browser/slow").unwrap())
@@ -102,6 +102,23 @@ async fn slow_devtools_announcement_is_accepted_within_the_startup_grace() {
     let process = ready.await.unwrap();
     assert_eq!(process.endpoint().path(), "/devtools/browser/slow");
     drop(process);
+    cleaned(owners).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn pooled_startup_grace_has_a_thirty_second_cutoff_and_reaps() {
+    let fixture = Fixture::new("quiet-shell");
+    let owners = Arc::new(Registry::new(1));
+    let (owner, receiver) = fixture.spawn(&owners);
+    let ready = ChromiumProcess::ready_with_grace(owner, receiver, POOLED_STARTUP_GRACE);
+    tokio::pin!(ready);
+    assert!(futures_util::poll!(ready.as_mut()).is_pending());
+    tokio::time::advance(Duration::from_secs(29)).await;
+    assert!(futures_util::poll!(ready.as_mut()).is_pending());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(
+        matches!(ready.await, Err(ReifyError::ExecutionError(message)) if message.contains("DevTools timeout"))
+    );
     cleaned(owners).await.unwrap();
 }
 
