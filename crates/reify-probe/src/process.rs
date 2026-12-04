@@ -150,7 +150,7 @@ pub fn devtools_endpoint(line: &str) -> Option<Url> {
     .then_some(url)
 }
 impl ChromiumProcess {
-    /// Launch with a fresh profile and wait at most ten seconds for DevTools.
+    /// Launch with a fresh profile and wait at most twelve seconds for DevTools.
     /// A shared 64-owner limit includes queued startup and physical cleanup;
     /// excess launches return `ReifyError::CapacityExceeded` without waiting.
     pub async fn launch(binary: &Path) -> Result<Self, ReifyError> {
@@ -183,7 +183,7 @@ impl ChromiumProcess {
         Self::ready(owner, rx).await
     }
     async fn ready(owner: ProcessOwner, rx: oneshot::Receiver<Url>) -> Result<Self, ReifyError> {
-        let endpoint = tokio::time::timeout(Duration::from_secs(10), rx)
+        let endpoint = tokio::time::timeout(Duration::from_secs(12), rx)
             .await
             .map_err(|_| failure("Chromium startup", "DevTools timeout"))?
             .map_err(|_| failure("Chromium startup", "exited without a DevTools endpoint"))?;
