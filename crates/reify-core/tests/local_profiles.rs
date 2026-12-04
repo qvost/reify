@@ -57,6 +57,36 @@ fn populate(directory: &Directory) -> (LocalProfileCache, Target) {
 
 #[cfg(unix)]
 #[test]
+fn symlinked_parent_allows_cache_operations_but_symlinked_cache_is_rejected() {
+    use std::os::unix::fs::symlink;
+    let directory = Directory::new();
+    let parent = directory.0.join("parent");
+    fs::create_dir(&parent).unwrap();
+    let linked_parent = directory.0.join("linked-parent");
+    symlink(&parent, &linked_parent).unwrap();
+    let cache_directory = linked_parent.join("missing/cache");
+    let cache = LocalProfileCache::new(&cache_directory);
+    let (target, tools) = target_and_tools();
+    let key = CacheKey::from_target(&target);
+    assert!(cache.load(&target).is_none());
+    assert!(!cache_directory.exists());
+    cache.replace(key, &target, &tools, Duration::from_secs(60));
+    assert_eq!(cache.load(&target).unwrap().tools, tools);
+
+    let linked_cache = directory.0.join("linked-cache");
+    symlink(&cache_directory, &linked_cache).unwrap();
+    let linked_cache = LocalProfileCache::new(linked_cache);
+    assert!(linked_cache.load(&target).is_none());
+    linked_cache.replace(key, &target, &[], Duration::from_secs(60));
+    linked_cache.invalidate(key);
+    assert_eq!(cache.load(&target).unwrap().tools, tools);
+
+    cache.invalidate(key);
+    assert!(cache.load(&target).is_none());
+}
+
+#[cfg(unix)]
+#[test]
 fn symlinked_cache_directory_cannot_change_or_remove_unrelated_files() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let directory = Directory::new();

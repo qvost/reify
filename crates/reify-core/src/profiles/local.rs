@@ -78,24 +78,18 @@ impl LocalProfileCache {
             .join(format!("v{VERSION}-{}.json", digest(target)))
     }
     fn lock(&self, create: bool) -> Option<File> {
-        let mut directory = PathBuf::new();
-        for component in self.directory.components() {
-            directory.push(component);
-            match fs::symlink_metadata(&directory) {
-                Ok(metadata) if metadata.is_dir() => {}
-                Err(error) if create && error.kind() == std::io::ErrorKind::NotFound => {
-                    let mut builder = fs::DirBuilder::new();
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::DirBuilderExt;
-                        builder.mode(0o700);
-                    }
-                    builder.create(&directory).ok()?;
-                }
-                _ => return None,
+        if create {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
             }
+            builder.create(&self.directory).ok()?;
         }
-        if !private_permissions(&fs::symlink_metadata(&self.directory).ok()?) {
+        let metadata = fs::symlink_metadata(&self.directory).ok()?;
+        if !metadata.is_dir() || !private_permissions(&metadata) {
             return None;
         }
         let lock_path = self.directory.join(".lock");
