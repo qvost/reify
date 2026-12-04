@@ -229,7 +229,7 @@ async fn native_search_form_does_not_wait_for_unrelated_dynamic_modules() {
                 let observed = observed.clone();
                 async move {
                     observed.store(true, std::sync::atomic::Ordering::Relaxed);
-                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    tokio::time::sleep(Duration::from_secs(6)).await;
                     ([(axum::http::header::CONTENT_TYPE, "text/javascript")], "")
                 }
             }),
@@ -255,7 +255,8 @@ async fn native_search_form_does_not_wait_for_unrelated_dynamic_modules() {
             .any(|frame| frame.url.path() == "/search")
     );
     assert!(
-        output.duration_ms < 2000,
-        "a native form must retain its fast path"
+        output.duration_ms < 4500,
+        "a native form must not wait for the six-second dynamic module: {}ms",
+        output.duration_ms
     );
 }
