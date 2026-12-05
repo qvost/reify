@@ -42,11 +42,11 @@ def elf(arm=False, interpreter=False, needed=False):
     return bytes(data)
 
 
-def macho(arm=False, library=b"/usr/lib/libSystem.B.dylib"):
+def macho(arm=False, library=b"/usr/lib/libSystem.B.dylib", kind=2):
     size = ((24 + len(library) + 1 + 7) // 8) * 8
     data = bytearray(32 + size)
     data[:4] = b"\xcf\xfa\xed\xfe"
-    struct.pack_into("<IIIII", data, 4, 0x100000C if arm else 0x1000007, 0, 2, 1, size)
+    struct.pack_into("<IIIII", data, 4, 0x100000C if arm else 0x1000007, 0, kind, 1, size)
     struct.pack_into("<III", data, 32, 0xC, size, 24)
     data[56 : 56 + len(library)] = library
     return bytes(data)
@@ -114,8 +114,13 @@ class DistributionTests(unittest.TestCase):
             self.binding_package(target)
         return self.directory / "dist"
 
-    def binding_package(self, target, output=None):
+    def binding_package(self, target, output=None, *, wheel_binary=None, node_binary=None):
         output = output or self.directory / "dist"
+        output.mkdir(parents=True, exist_ok=True)
+        native = (
+            macho(arm=target.startswith("aarch64"), kind=6)
+            if target.endswith("-apple-darwin") else b"fixture-addon"
+        )
         platforms = {
             "x86_64-unknown-linux-gnu": "manylinux_2_35_x86_64",
             "aarch64-unknown-linux-gnu": "manylinux_2_35_aarch64",
@@ -134,10 +139,12 @@ class DistributionTests(unittest.TestCase):
                 f"shaligram_reify-{dist.version()}.dist-info/WHEEL",
                 f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp310-abi3-{platform}\n",
             )
+            if target.endswith("-apple-darwin"):
+                wheel.writestr("reify/_native.abi3.so", native if wheel_binary is None else wheel_binary)
         node_name = f"reify-node-{dist.version()}-{target}.tgz"
         with tarfile.open(output / node_name, "w:gz") as archive:
             package = json.dumps({"name": "@shaligram/reify", "version": dist.version()}).encode()
-            for name, data in (("package/package.json", package), ("package/reify.node", b"fixture-addon")):
+            for name, data in (("package/package.json", package), ("package/reify.node", native if node_binary is None else node_binary)):
                 member = tarfile.TarInfo(name)
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
@@ -447,6 +454,27 @@ class DistributionTests(unittest.TestCase):
         wheel.write_bytes(wheel.read_bytes() + b"trailing-data")
         with self.assertRaisesRegex(ValueError, "checksum or size"):
             dist.verify_binding_manifest(dist.BINDING_TARGETS[0], output)
+
+    def test_macos_wheel_checks_compiled_extension_architecture_and_library_type(self):
+        for target in ("x86_64-apple-darwin", "aarch64-apple-darwin"):
+            for index, binary in enumerate((
+                macho(arm=target.startswith("x86_64"), kind=6),
+                macho(arm=target.startswith("aarch64")),
+                b"not-a-mach-o",
+                b"",
+            )):
+                with self.subTest(target=target, index=index), self.assertRaisesRegex(ValueError, "Mach-O|extension size"):
+                    self.binding_package(target, self.directory / f"wheel-{target}-{index}", wheel_binary=binary)
+
+    def test_macos_node_package_checks_addon_architecture_and_library_type(self):
+        for target in ("x86_64-apple-darwin", "aarch64-apple-darwin"):
+            for index, binary in enumerate((
+                macho(arm=target.startswith("x86_64"), kind=6),
+                macho(arm=target.startswith("aarch64")),
+                b"not-a-mach-o",
+            )):
+                with self.subTest(target=target, index=index), self.assertRaisesRegex(ValueError, "Mach-O"):
+                    self.binding_package(target, self.directory / f"node-{target}-{index}", node_binary=binary)
 
     def test_python_wheel_filename_identity_must_match_metadata(self):
         output = self.all_packages()

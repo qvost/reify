@@ -471,7 +471,35 @@ def verify_wheel(path, target):
     data = bounded_file(path)
     metadata, tags = wheel_metadata(data)
     verify_wheel_identity(path.name, target, metadata, tags)
+    if target.endswith("-apple-darwin"):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            extensions = [
+                member for member in archive.infolist()
+                if member.filename.startswith("reify/_native.")
+                and member.filename.endswith(".so")
+            ]
+            require(len(extensions) == 1, "expected one compiled Python extension")
+            extension = extensions[0]
+            require(0 < extension.file_size <= MAX_BINARY, "invalid Python extension size")
+            with archive.open(extension) as source:
+                binary = source.read(MAX_BINARY + 1)
+            require(len(binary) == extension.file_size, "truncated Python extension")
+            macos_binding_identity(binary, target)
     return data
+
+
+def macos_binding_identity(data, target):
+    """Check the compiled library itself rather than trusting archive names or tags."""
+    require(
+        len(data) >= 32 and data[:4] == b"\xcf\xfa\xed\xfe",
+        "expected a single-architecture 64-bit Mach-O binding",
+    )
+    cpu, _, kind = struct.unpack_from("<III", data, 4)
+    require(
+        cpu == (0x100000C if target.startswith("aarch64") else 0x1000007),
+        "Mach-O binding architecture does not match target",
+    )
+    require(kind == 6, "expected a Mach-O dynamic library binding")
 
 
 def verify_node_package(path, target):
@@ -507,6 +535,11 @@ def verify_node_package(path, target):
             )
             with archive.extractfile(package_files[0]) as package_stream:
                 package = json.loads(package_stream.read(MAX_BINDING_METADATA + 1))
+            if target.endswith("-apple-darwin"):
+                with archive.extractfile(addons[0]) as addon_stream:
+                    binary = addon_stream.read(MAX_BINARY + 1)
+                require(len(binary) == addons[0].size, "truncated Node addon")
+                macos_binding_identity(binary, target)
     except (OSError, tarfile.TarError, json.JSONDecodeError, UnicodeDecodeError) as error:
         raise ValueError("invalid Node package tarball") from error
     require(

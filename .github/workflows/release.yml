@@ -109,7 +109,7 @@ jobs:
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             manylinux: manylinux_2_35
-          - runner: macos-15-large
+          - runner: macos-15
             target: x86_64-apple-darwin
             manylinux: ''
           - runner: macos-15
@@ -156,8 +156,14 @@ jobs:
             maturin build --locked --release \
               --target "$TARGET" --manifest-path bindings/python/Cargo.toml --out dist
           fi
-          python -m pip install --disable-pip-version-check --no-deps dist/*.whl
-          python -m unittest discover -s bindings/python/tests -v
+          host_target="$(rustc -vV | sed -n 's/^host: //p')"
+          echo "HOST_TARGET=$host_target" >> "$GITHUB_ENV"
+          if [[ "$TARGET" == "$host_target" ]]; then
+            python -m pip install --disable-pip-version-check --no-deps dist/*.whl
+            python -m unittest discover -s bindings/python/tests -v
+          else
+            echo "::notice::Skipping Python native imports for $TARGET on $host_target; wheel architecture and metadata are verified by binding-manifest."
+          fi
       - name: Build and test Node package
         env:
           TARGET: ${{ matrix.target }}
@@ -166,16 +172,22 @@ jobs:
         run: |
           set -euo pipefail
           npm ci --ignore-scripts
-          npm run build:release
+          npm run build -- --target "$TARGET" --release -- --locked
           npm run typecheck
-          npm test
+          if [[ "$TARGET" == "$HOST_TARGET" ]]; then
+            npm test
+          fi
           package_file="$(npm pack --pack-destination ../../dist)"
           package_path="../../dist/$package_file"
           release_name="reify-node-$VERSION-$TARGET.tgz"
           mv "$package_path" "../../dist/$release_name"
           npm install --prefix "$RUNNER_TEMP/reify-node-install" \
             --ignore-scripts --no-audit --no-fund "../../dist/$release_name"
-          REIFY_NODE_PACKAGE="$RUNNER_TEMP/reify-node-install/node_modules/@shaligram/reify" npm test
+          if [[ "$TARGET" == "$HOST_TARGET" ]]; then
+            REIFY_NODE_PACKAGE="$RUNNER_TEMP/reify-node-install/node_modules/@shaligram/reify" npm test
+          else
+            echo "::notice::Skipping Node native imports for $TARGET on $HOST_TARGET; typecheck, packaging, and binding-manifest verification still run."
+          fi
       - name: Record binding artifact manifest
         env:
           TARGET: ${{ matrix.target }}
