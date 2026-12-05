@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "shaligram-reify"
-version = "0.2.6"
+version = "0.2.7"
 description = "Native in-process Reify compiler and bounded HTTP transport"
 requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
