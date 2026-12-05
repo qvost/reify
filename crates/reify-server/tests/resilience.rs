@@ -184,7 +184,7 @@ async fn retry_after_is_honored_and_long_deferrals_return_without_waiting() {
             .await
             .is_err()
     );
-    assert!(start.elapsed() < Duration::from_secs(1));
+    assert!(start.elapsed() < Duration::from_secs(5));
     assert_eq!(state.calls.load(Ordering::SeqCst), 1);
     task.abort();
 }

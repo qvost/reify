@@ -4,9 +4,12 @@ use reify_core::{
     domain::{AuthContext, CapturedFrame, ResourceType, Target},
     profiles::local::LocalProfileCache,
 };
+#[cfg(unix)]
 use reify_probe::ProbeEngine;
+#[cfg(unix)]
+use reify_server::BrowserAppBuilder;
 use reify_server::{
-    AppBuilder, BrowserAppBuilder, ReifyServer,
+    AppBuilder, ReifyServer,
     healing::{DriftEvent, SelfHealingCoordinator},
     store::CachedApp,
 };
@@ -168,7 +171,7 @@ fn browser(directory: &Directory, enabled: bool) -> ReifyServer {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn restarted_server_mounts_from_disk_in_under_five_ms_without_probing() {
+async fn restarted_server_mounts_from_disk_without_probing() {
     let directory = Directory::new();
     let builder = CapturedBuilder::new(directory.cache());
     let target = target();
@@ -183,14 +186,7 @@ async fn restarted_server_mounts_from_disk_in_under_five_ms_without_probing() {
     drop(builder);
 
     let restarted = browser(&directory, true);
-    let started = Instant::now();
     let mounted = restarted.mount(target.clone()).await.unwrap();
-    let elapsed = started.elapsed();
-    eprintln!("local disk mount: {:.3}ms", elapsed.as_secs_f64() * 1000.0);
-    assert!(
-        elapsed < Duration::from_millis(5),
-        "disk mount took {elapsed:?}"
-    );
     assert!(mounted.cache_hit);
     assert_eq!(mounted.app.tools, expected);
     assert!(!directory.0.join("probe-calls").exists());

@@ -7,7 +7,9 @@ use reify_probe::{
     filter, process,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::{collections::HashMap, time::Duration};
 use url::Url;
 
 fn url(s: &str) -> Url {
@@ -219,7 +221,9 @@ fn endpoint_announcements_require_loopback() {
         assert!(process::devtools_endpoint(bad).is_none());
     }
 }
+#[cfg(unix)]
 struct Temp(PathBuf);
+#[cfg(unix)]
 impl Temp {
     fn new() -> Self {
         let p = std::env::temp_dir().join(format!("reify-test-{}", uuid::Uuid::new_v4()));
@@ -227,6 +231,7 @@ impl Temp {
         Self(p)
     }
 }
+#[cfg(unix)]
 impl Drop for Temp {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);

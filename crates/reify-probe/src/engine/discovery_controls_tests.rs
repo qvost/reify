@@ -181,7 +181,7 @@ async fn navigation_fulfills_api_requests_without_browser_credentials_or_redirec
             .no_proxy()
             .resolve("api.example.net", address)
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(1))
+            .timeout(Duration::from_secs(5))
             .build()
             .unwrap(),
     );

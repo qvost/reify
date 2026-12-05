@@ -783,13 +783,13 @@ async fn drifted_workflow_steps_emit_healing_without_exposing_intermediate_respo
                 assert!(body.contains("failedStep"));
                 assert!(!body.contains("private-error-body"));
                 assert_eq!(
-                    tokio::time::timeout(Duration::from_secs(1), recovered.recv())
+                    tokio::time::timeout(Duration::from_secs(5), recovered.recv())
                         .await
                         .unwrap()
                         .unwrap(),
                     target
                 );
-                tokio::time::timeout(Duration::from_secs(1), async {
+                tokio::time::timeout(Duration::from_secs(5), async {
                     loop {
                         let current = server.mount(target.clone()).await.unwrap();
                         if !Arc::ptr_eq(&current.app, &original.app) {

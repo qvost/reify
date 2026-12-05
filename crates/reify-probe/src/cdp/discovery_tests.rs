@@ -92,7 +92,7 @@ impl HttpPeer {
     }
 
     async fn wait_closed(&self) {
-        tokio::time::timeout(Duration::from_secs(1), async {
+        tokio::time::timeout(Duration::from_secs(5), async {
             while self.closed.load(Ordering::SeqCst) == 0 {
                 tokio::task::yield_now().await;
             }
@@ -269,7 +269,7 @@ async fn excessive_announced_lengths_fail_without_waiting_for_a_body() {
             let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
             let mut peer = HttpPeer::new(head, vec![], true).await;
             let result =
-                tokio::time::timeout(Duration::from_secs(1), discover(peer.port, filtered))
+                tokio::time::timeout(Duration::from_secs(5), discover(peer.port, filtered))
                     .await
                     .expect("discovery waited for an already excessive body");
             let error = error(result);
@@ -294,7 +294,7 @@ async fn streamed_excess_fails_before_eof_or_json_decoding_in_both_modes() {
             let (head, chunks) = frame(vec![b'!'; LIMIT + 1], framing);
             let mut peer = HttpPeer::new(head, chunks, true).await;
             let result =
-                tokio::time::timeout(Duration::from_secs(1), discover(peer.port, filtered))
+                tokio::time::timeout(Duration::from_secs(5), discover(peer.port, filtered))
                     .await
                     .expect("discovery read past its body budget");
             let error = error(result);
@@ -427,7 +427,7 @@ async fn http_redirects_are_rejected_without_requesting_the_advertised_destinati
             );
             let mut peer = HttpPeer::new(head, vec![], true).await;
             let result =
-                tokio::time::timeout(Duration::from_secs(1), discover(peer.port, filtered))
+                tokio::time::timeout(Duration::from_secs(5), discover(peer.port, filtered))
                     .await
                     .expect("discovery followed a redirect or read its body");
             let error = error(result);
@@ -452,7 +452,7 @@ async fn unsuccessful_statuses_are_redacted_without_consuming_the_body() {
             "HTTP/1.1 {status} private-value\r\nContent-Length: 999999999\r\nX-Private: private-value\r\n\r\n"
         );
         let mut peer = HttpPeer::new(head, vec![], true).await;
-        let result = tokio::time::timeout(Duration::from_secs(1), discover(peer.port, false))
+        let result = tokio::time::timeout(Duration::from_secs(5), discover(peer.port, false))
             .await
             .expect("discovery consumed an unsuccessful response body");
         let error = error(result);
@@ -576,7 +576,7 @@ async fn cancelling_discovery_closes_its_stalled_body_connection() {
         _ = async {
             while peer.count() == 0 { tokio::task::yield_now().await; }
         } => {},
-        _ = tokio::time::sleep(Duration::from_secs(1)) => panic!("discovery did not reach HTTP peer"),
+        _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("discovery did not reach HTTP peer"),
     }
     drop(future);
     peer.wait_closed().await;

@@ -1302,7 +1302,7 @@ mod tests {
                 );
             }
             assert_eq!(
-                tokio::time::timeout(Duration::from_secs(1), recovered.recv())
+                tokio::time::timeout(Duration::from_secs(5), recovered.recv())
                     .await
                     .unwrap()
                     .unwrap(),

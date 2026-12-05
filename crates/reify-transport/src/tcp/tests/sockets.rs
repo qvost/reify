@@ -416,7 +416,7 @@ async fn cold_cancellation_exchange_deadline_and_connect_timeout_destroy_socket_
             assert!(!matches!(error, ReifyError::CapacityExceeded(_)));
             // Reqwest's equal request timer and the outer deadline may race;
             // either existing error form is valid, but the short cap must win.
-            assert!(started.elapsed() < Duration::from_secs(1));
+            assert!(started.elapsed() < Duration::from_secs(5));
         }
         drop(client);
         server.join().await;

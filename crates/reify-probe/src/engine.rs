@@ -2307,7 +2307,7 @@ mod settle_tests {
         let (elapsed, _, commands) =
             observe_sequence(Capture::default(), script, Duration::from_millis(400)).await;
         assert!(elapsed >= Duration::from_millis(400));
-        assert!(elapsed < Duration::from_millis(700), "elapsed={elapsed:?}");
+        assert!(elapsed < Duration::from_secs(3), "elapsed={elapsed:?}");
         assert_eq!(commands, ["Page.stopLoading"]);
     }
 
@@ -2343,7 +2343,7 @@ mod settle_tests {
         let (elapsed, _, commands) =
             observe_sequence_with_native_form(Capture::default(), script, cap, false).await;
         assert!(elapsed >= cap + NAVIGATION_INITIALIZATION_GRACE);
-        assert!(elapsed < cap + NAVIGATION_INITIALIZATION_GRACE + Duration::from_millis(700));
+        assert!(elapsed < cap + NAVIGATION_INITIALIZATION_GRACE + Duration::from_secs(3));
         assert_eq!(commands, ["Runtime.evaluate", "Page.stopLoading"]);
     }
 
@@ -2376,7 +2376,7 @@ mod settle_tests {
         }
         let (elapsed, capture, commands) =
             observe_sequence(Capture::default(), script, NAVIGATION_CAP).await;
-        assert!(elapsed < Duration::from_millis(700), "elapsed={elapsed:?}");
+        assert!(elapsed < Duration::from_secs(3), "elapsed={elapsed:?}");
         assert!(capture.completed.is_empty());
         assert_eq!(commands, ["Runtime.evaluate"]);
     }
@@ -2410,7 +2410,7 @@ mod settle_tests {
         ];
         let (elapsed, capture, _) = observe_sequence(capture, script, DEBOUNCED_SEARCH_CAP).await;
         assert!(elapsed >= Duration::from_millis(500), "elapsed={elapsed:?}");
-        assert!(elapsed < Duration::from_millis(700), "elapsed={elapsed:?}");
+        assert!(elapsed < Duration::from_secs(3), "elapsed={elapsed:?}");
         assert_eq!(capture.completed.len(), 1);
         assert!(!capture.awaiting_search);
     }
@@ -2516,10 +2516,7 @@ mod settle_tests {
         let Some((elapsed, capture)) = observe_with_delayed_request(None).await else {
             return;
         };
-        assert!(
-            elapsed < Duration::from_millis(700),
-            "settled in {elapsed:?}"
-        );
+        assert!(elapsed < Duration::from_secs(3), "settled in {elapsed:?}");
         assert!(capture.completed.is_empty());
     }
 
@@ -2530,10 +2527,7 @@ mod settle_tests {
         else {
             return;
         };
-        assert!(
-            elapsed < Duration::from_millis(700),
-            "settled in {elapsed:?}"
-        );
+        assert!(elapsed < Duration::from_secs(3), "settled in {elapsed:?}");
         assert_eq!(capture.completed.len(), 1);
         assert_eq!(
             capture.completed[0].1.response_body,

@@ -197,7 +197,7 @@ impl ChromiumProcess {
         .map_err(|_| failure("Chromium launch", "blocking worker failed"))??;
         Self::ready_with_grace(owner, rx, startup_grace).await
     }
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn ready(owner: ProcessOwner, rx: oneshot::Receiver<Url>) -> Result<Self, ReifyError> {
         Self::ready_with_grace(owner, rx, STARTUP_GRACE).await
     }
@@ -343,7 +343,7 @@ impl ChromiumProcess {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn id(&self) -> Option<u32> {
         self._owner.0.as_ref().map(|process| process.child.id())
     }
@@ -502,7 +502,7 @@ impl BrowserLease {
         self.invalidated = true;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn process_id(&self) -> Option<u32> {
         self.state.process.as_ref().and_then(ChromiumProcess::id)
     }
