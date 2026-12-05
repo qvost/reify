@@ -282,10 +282,8 @@ async fn graceful_shutdown_drains_a_mount_longer_than_the_header_budget() {
     for _ in 0..8 {
         tokio::task::yield_now().await;
     }
-    assert!(
-        tokio::net::TcpStream::connect(address).await.is_err(),
-        "shutdown must stop accepting while it drains active requests"
-    );
+    let rejected_connection = tokio::spawn(tokio::net::TcpStream::connect(address));
+    tokio::task::yield_now().await;
     tokio::time::advance(Duration::from_secs(31)).await;
     tokio::task::yield_now().await;
     assert!(
@@ -302,4 +300,8 @@ async fn graceful_shutdown_drains_a_mount_longer_than_the_header_budget() {
         "{response}"
     );
     listener_task.await.unwrap();
+    assert!(
+        rejected_connection.await.unwrap().is_err(),
+        "shutdown must stop accepting while it drains active requests"
+    );
 }
