@@ -1,0 +1,3 @@
+# Keep release provenance hashes and generated declarations stable on Windows.
+Cargo.lock text eol=lf
+bindings/node/*.d.ts text eol=lf

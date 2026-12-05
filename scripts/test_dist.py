@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import struct
+import subprocess
 import tarfile
 import tempfile
 import tomllib
@@ -75,6 +76,43 @@ def fixture_binary(target):
     if "apple" in target:
         return macho(arm=target.startswith("aarch64"))
     return pe()
+
+
+class CheckoutTests(unittest.TestCase):
+    def test_windows_line_endings_preserve_lock_hash_and_clean_generated_declarations(self):
+        with tempfile.TemporaryDirectory(prefix="reify-checkout-test-") as directory:
+            source = Path(directory) / "source"
+            checkout = Path(directory) / "checkout"
+            source.mkdir()
+            files = {
+                ".gitattributes": (dist.ROOT / ".gitattributes").read_bytes(),
+                "Cargo.lock": b'version = 4\n',
+                "bindings/node/native.d.ts": b'export declare function fixture(): string\n',
+                "bindings/node/index.d.ts": b'export * from "./native"\n',
+            }
+            for name, data in files.items():
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+
+            def git(cwd, *args):
+                return subprocess.check_output(
+                    ["git", "-c", "core.autocrlf=true", "-c", "core.safecrlf=false", *args],
+                    cwd=cwd, stderr=subprocess.STDOUT,
+                )
+
+            git(source, "init", "--quiet")
+            git(source, "add", ".")
+            git(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture")
+            git(source, "clone", "--quiet", "--no-local", str(source), str(checkout))
+            self.assertEqual(dist.sha256((checkout / "Cargo.lock").read_bytes()), dist.sha256(files["Cargo.lock"]))
+            # NAPI-RS emits LF even when Git's Windows default is core.autocrlf=true.
+            for name in ("bindings/node/native.d.ts", "bindings/node/index.d.ts"):
+                self.assertEqual((checkout / name).read_bytes(), files[name])
+                (checkout / name).write_bytes(files[name])
+            git(checkout, "diff", "--exit-code")
+            self.assertEqual(git(checkout, "status", "--porcelain"), b"")
 
 
 class DistributionTests(unittest.TestCase):
