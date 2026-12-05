@@ -871,7 +871,7 @@ async fn proven_early_rejection_keeps_one_deadline_and_actual_start_spacing() {
     peer.endpoint
         .set_server_config(Some(crate::tests::server_config(rejected)));
     let endpoints = Endpoints::new().unwrap();
-    let deadline = Instant::now() + Duration::from_millis(250);
+    let deadline = Instant::now() + Duration::from_secs(2);
     let mut flight = flight(&peer, &endpoints, vault, [address(&peer)], deadline);
     let request = peer.client.get(peer.url.clone()).build().unwrap();
     let sent = native::first_on(

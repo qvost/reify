@@ -221,7 +221,10 @@ impl ChromiumProcess {
         reader_builder: std::thread::Builder,
     ) -> Result<(ProcessOwner, oneshot::Receiver<Url>), ReifyError> {
         let profile = std::env::temp_dir().join(format!("reify-chromium-{}", uuid::Uuid::new_v4()));
+        #[cfg(unix)]
         let mut directory = std::fs::DirBuilder::new();
+        #[cfg(not(unix))]
+        let directory = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
