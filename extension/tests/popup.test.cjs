@@ -108,13 +108,11 @@ test("popup sends optional auth headers and revokes a session through background
 test("popup polls status and contains no inline scripts or styles", async () => {
   const { interval } = await harness(state());
   const html = fs.readFileSync(path.join(ROOT, "popup.html"), "utf8");
-  const css = fs.readFileSync(path.join(ROOT, "popup.css"), "utf8");
   assert.equal(interval.milliseconds, 10000);
   assert.match(html, /<script src="popup\.js" defer><\/script>/);
   assert.match(html, /<link rel="stylesheet" href="popup\.css">/);
   assert.doesNotMatch(html, /<script\b(?![^>]*\bsrc=)[^>]*>[\s\S]*?<\/script>/i);
   assert.doesNotMatch(html, /<style\b|\sstyle\s*=/i);
-  assert.match(css, /width:\s*min\(376px,\s*100%\)/);
 });
 
 test("popup clears a recovered status error on the next live poll", async () => {

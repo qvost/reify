@@ -140,6 +140,24 @@ cargo test -p reify-bridge --test extension_bridge # from the repository root
 The Node suite uses mocked Chrome APIs and loopback responses to exercise cookie
 sharing, token pairing, TTL, revocation, offline behavior, and message permissions.
 The Rust suite exercises real Axum handlers in process without TCP sockets.
+
+From the repository root, verify the actual browser action popup with a disposable
+Chrome profile and local bridge:
+
+```sh
+cargo build --locked -p reify-cli
+REIFY_CHROME_EXTENSION_E2E=1 CHROME_BIN=/absolute/path/to/chrome \
+	REIFY_CHROME_EXTENSION_HEADED=1 \
+	REIFY_BIN=./target/debug/reify node scripts/test_extension_chrome.mjs
+```
+
+Headed mode needs a display. Omit `REIFY_CHROME_EXTENSION_HEADED` for headless
+execution. The check covers pairing, session-only token storage, explicit token
+persistence, HttpOnly cookie sharing, revocation, popup sizing, keyboard controls,
+and reduced motion. It removes its disposable profile and stops its owned
+processes. Screenshots and a result summary are written to `target/extension-e2e`.
+Set `REIFY_EXTENSION_ARTIFACT_DIR` to retain them elsewhere.
+
 Use **Inspect views → service worker** in `chrome://extensions` for Chrome's
 extension lifecycle diagnostics. Regenerate the icons with
 `python3 icons/generate.py`.

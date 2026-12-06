@@ -12,7 +12,7 @@
   font-synthesis: none;
 }
 * { box-sizing: border-box; }
-body { width: min(376px, 100%); margin: 0; font-size: 13px; line-height: 1.5; }
+body { width: 376px; margin: 0; font-size: 13px; line-height: 1.5; }
 .masthead { display: flex; align-items: center; gap: 10px; padding: 23px 24px 19px; border-bottom: 1px solid var(--line); }
 .wordmark { font-size: 12px; letter-spacing: .13em; font-weight: 600; }
 .edition { margin-left: auto; font-size: 11px; color: var(--muted); }
