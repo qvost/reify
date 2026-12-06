@@ -1,5 +1,6 @@
 use super::{
-    CacheScope, McpError, McpRequest, SUPPORTED_PROTOCOL_VERSIONS, is_supported_protocol_version,
+    CacheScope, McpError, McpNotification, McpRequest, PROTOCOL_VERSION,
+    SUPPORTED_PROTOCOL_VERSIONS, is_supported_protocol_version,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http::{HeaderMap, HeaderValue};
@@ -108,39 +109,66 @@ impl<'a> McpHeaders<'a> {
     pub fn decoded_name(&self) -> Result<Option<Cow<'a, str>>, McpError> {
         self.name.map(decode_header_value).transpose()
     }
-    /// Validate required routing mirrors and per-request protocol metadata.
+    /// Validate routing metadata according to the selected protocol revision.
     /// HTTP adapters map routing failures to HTTP 400 / JSON-RPC -32020.
     /// This checks standard mirrors only, not schema-specific Mcp-Param headers.
     pub fn validate_request(&self, request: &McpRequest) -> Result<(), McpError> {
         request.validate()?;
+        self.validate_message(&request.method, request.params.as_ref())
+    }
+    /// Validate a notification without inventing a JSON-RPC request identifier.
+    pub fn validate_notification(&self, notification: &McpNotification) -> Result<(), McpError> {
+        notification.validate()?;
+        self.validate_message(&notification.method, notification.params.as_ref())
+    }
+    fn validate_message(
+        &self,
+        method: &str,
+        params: Option<&serde_json::Value>,
+    ) -> Result<(), McpError> {
         let mismatch = || {
             McpError::ProtocolViolation(
                 "HeaderMismatch (-32020): missing or unequal routing metadata".into(),
             )
         };
-        let params = request.params.as_ref();
-        let version = if request.method == "initialize" {
+        let meta = params.and_then(|p| p.get("_meta"));
+        if meta.is_some_and(|meta| !meta.is_object()) {
+            return Err(mismatch());
+        }
+        let meta_version = meta
+            .and_then(|meta| meta.get("io.modelcontextprotocol/protocolVersion"))
+            .map(|version| version.as_str().ok_or_else(mismatch))
+            .transpose()?;
+        let initialize_version = if method == "initialize" {
             params
                 .and_then(|p| p.get("protocolVersion"))
-                .and_then(|v| v.as_str())
-                .or_else(|| {
-                    params
-                        .and_then(|p| p.get("_meta"))
-                        .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
-                        .and_then(|v| v.as_str())
-                })
+                .map(|version| version.as_str().ok_or_else(mismatch))
+                .transpose()?
         } else {
-            params
-                .and_then(|p| p.get("_meta"))
-                .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
-                .and_then(|v| v.as_str())
+            None
         };
-        if request.method == "initialize" {
+        if initialize_version
+            .zip(meta_version)
+            .is_some_and(|(a, b)| a != b)
+            || self
+                .protocol_version
+                .zip(meta_version)
+                .is_some_and(|(a, b)| a != b)
+            || self
+                .method
+                .is_some_and(|header_method| header_method != method)
+        {
+            return Err(mismatch());
+        }
+        let version = initialize_version
+            .or(meta_version)
+            .or(self.protocol_version);
+        if method == "initialize" {
             if version.is_none_or(|version| !is_supported_protocol_version(version))
                 || self
                     .protocol_version
                     .is_some_and(|header_version| Some(header_version) != version)
-                || self.method.is_some_and(|method| method != "initialize")
+                || initialize_version.or(meta_version).is_none()
             {
                 return Err(McpError::ProtocolViolation(format!(
                     "unsupported or mismatched protocol version; supported: {SUPPORTED_PROTOCOL_VERSIONS:?}"
@@ -148,33 +176,31 @@ impl<'a> McpHeaders<'a> {
             }
             return Ok(());
         }
-        if self.method != Some(request.method.as_str())
-            || self.protocol_version.is_none()
-            || self.protocol_version != version
-        {
+        let Some(version) = version else {
             return Err(mismatch());
-        }
-        if !self
-            .protocol_version
-            .is_some_and(is_supported_protocol_version)
-        {
+        };
+        if !is_supported_protocol_version(version) {
             return Err(McpError::ProtocolViolation(format!(
                 "unsupported protocol version; supported: {SUPPORTED_PROTOCOL_VERSIONS:?}"
             )));
         }
-        let key = match request.method.as_str() {
+        let modern = version == PROTOCOL_VERSION;
+        if self.protocol_version != Some(version)
+            || (modern && (self.method != Some(method) || meta_version != Some(version)))
+        {
+            return Err(mismatch());
+        }
+        let key = match method {
             "tools/call" | "prompts/get" => Some("name"),
             "resources/read" => Some("uri"),
             _ => None,
         };
         if let Some(key) = key {
-            let body = request
-                .params
-                .as_ref()
+            let body = params
                 .and_then(|p| p.get(key))
                 .and_then(|v| v.as_str())
                 .ok_or_else(mismatch)?;
-            if self.decoded_name()?.as_deref() != Some(body) {
+            if (modern || self.name.is_some()) && self.decoded_name()?.as_deref() != Some(body) {
                 return Err(mismatch());
             }
         }

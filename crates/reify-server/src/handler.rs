@@ -18,8 +18,8 @@ use reify_core::{
     cache::CacheKey,
     domain::{Target, ToolKind},
     mcp::{
-        CacheHint, CacheScope, McpHeaders, McpRequest, PROTOCOL_VERSION, RequestId,
-        SUPPORTED_PROTOCOL_VERSIONS, ToolDefinition, is_supported_protocol_version,
+        CacheHint, CacheScope, McpHeaders, McpNotification, McpRequest, PROTOCOL_VERSION,
+        RequestId, SUPPORTED_PROTOCOL_VERSIONS, ToolDefinition, is_supported_protocol_version,
     },
 };
 use serde::Deserialize;
@@ -270,6 +270,12 @@ struct ReifyArguments {
     allowed_api_hosts: Vec<String>,
     workflow: Option<reify_core::domain::workflow::WorkflowRecipe>,
 }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ClientMessage {
+    Request(McpRequest),
+    Notification(McpNotification),
+}
 pub(crate) fn mount_key(
     state: &State,
     request: &McpRequest,
@@ -341,8 +347,8 @@ pub(crate) async fn handle(
         );
     }
     let stream_response = has_accept && prefers_sse(&headers);
-    let mut request: McpRequest = match serde_json::from_slice(&body) {
-        Ok(request) => request,
+    let message: ClientMessage = match serde_json::from_slice(&body) {
+        Ok(message) => message,
         Err(_) => {
             let parsed = serde_json::from_slice::<Value>(&body);
             let id = parsed
@@ -359,26 +365,33 @@ pub(crate) async fn handle(
                     StatusCode::BAD_REQUEST,
                     id,
                     -32600,
-                    "Invalid Request: expected a single request envelope",
+                    "Invalid Request: expected a single request or notification envelope",
                 )
             };
         }
     };
-    let id = Value::from(&request.id);
+    let (method, params, id) = match &message {
+        ClientMessage::Request(request) => (
+            request.method.as_str(),
+            request.params.as_ref(),
+            Value::from(&request.id),
+        ),
+        ClientMessage::Notification(notification) => (
+            notification.method.as_str(),
+            notification.params.as_ref(),
+            Value::Null,
+        ),
+    };
     let parsed = match McpHeaders::parse(&headers) {
         Ok(parsed) => parsed,
         Err(_) => return error(StatusCode::BAD_REQUEST, id, -32020, "HeaderMismatch"),
     };
-    let initialize = request.method == "initialize";
-    let meta_version = request
-        .params
-        .as_ref()
+    let initialize = method == "initialize";
+    let meta_version = params
         .and_then(|p| p.pointer("/_meta/io.modelcontextprotocol~1protocolVersion"))
         .and_then(Value::as_str);
     let body_version = if initialize {
-        request
-            .params
-            .as_ref()
+        params
             .and_then(|params| params.get("protocolVersion"))
             .and_then(Value::as_str)
             .or(meta_version)
@@ -404,7 +417,11 @@ pub(crate) async fn handle(
             );
         }
     }
-    if parsed.validate_request(&request).is_err() {
+    let validation = match &message {
+        ClientMessage::Request(request) => parsed.validate_request(request),
+        ClientMessage::Notification(notification) => parsed.validate_notification(notification),
+    };
+    if validation.is_err() {
         return error(StatusCode::BAD_REQUEST, id, -32020, "HeaderMismatch");
     }
     let negotiated_version = body_version
@@ -426,6 +443,16 @@ pub(crate) async fn handle(
                 );
             }
         };
+        let mut request = match message {
+            ClientMessage::Request(request) => request,
+            ClientMessage::Notification(_) => {
+                return crate::wire::finish(
+                    StatusCode::ACCEPTED.into_response(),
+                    Duration::ZERO,
+                    CacheScope::Task,
+                );
+            }
+        };
         let state = match server.tenant_state(&tenant) {
             Ok(state) => state,
             Err(_) => {
@@ -438,6 +465,7 @@ pub(crate) async fn handle(
             }
         };
         match request.method.as_str() {
+        "ping" => response(StatusCode::OK, id, Ok(json!({})), Duration::ZERO),
         "initialize" => response(
             StatusCode::OK,
             id,

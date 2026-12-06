@@ -34,8 +34,10 @@ reify install --agent claude --local
 
 Replace `claude` with `cursor`, `windsurf`, or `opencode` for those agents.
 `install` updates the client configuration. Start the gateway separately with
-`reify serve`. The client must support MCP revision `2026-07-28` and its
-per-request metadata. See the [CLI guide](crates/reify-cli/README.md) for
+`reify serve`. The gateway supports MCP revisions `2026-07-28`, `2025-11-25`,
+`2025-06-18`, and `2025-03-26`. The latest revision requires its routing metadata;
+older revisions use their standard request format. See the
+[CLI guide](crates/reify-cli/README.md) for
 configuration paths, protocol details, and troubleshooting.
 
 The [distribution guide](DISTRIBUTION.md) covers release archives for Linux,

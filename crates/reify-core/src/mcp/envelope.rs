@@ -167,6 +167,56 @@ impl Serialize for McpRequest {
     }
 }
 
+/// A JSON-RPC notification has no correlation identifier and receives no RPC reply.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(try_from = "NotificationWire")]
+pub struct McpNotification {
+    /// Must be exactly `2.0`.
+    pub jsonrpc: String,
+    /// MCP notification method, beginning with `notifications/`.
+    pub method: String,
+    /// Object or array parameters; omitted parameters are supported.
+    pub params: Option<Value>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotificationWire {
+    jsonrpc: String,
+    method: String,
+    #[serde(default, deserialize_with = "present_value")]
+    params: Option<Value>,
+}
+impl TryFrom<NotificationWire> for McpNotification {
+    type Error = McpError;
+    fn try_from(wire: NotificationWire) -> Result<Self, Self::Error> {
+        let notification = Self {
+            jsonrpc: wire.jsonrpc,
+            method: wire.method,
+            params: wire.params,
+        };
+        notification.validate()?;
+        Ok(notification)
+    }
+}
+impl McpNotification {
+    /// Check the notification envelope without accepting requests missing an ID.
+    pub fn validate(&self) -> Result<(), McpError> {
+        if self.jsonrpc != "2.0"
+            || !self.method.starts_with("notifications/")
+            || self.method == "notifications/"
+            || self
+                .params
+                .as_ref()
+                .is_some_and(|value| !value.is_object() && !value.is_array())
+        {
+            return Err(McpError::ProtocolViolation(
+                "expected an MCP notification with jsonrpc 2.0 and structured params".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Structured JSON-RPC error; error data is application-defined.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpRpcError {

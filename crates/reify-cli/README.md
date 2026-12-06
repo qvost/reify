@@ -68,6 +68,13 @@ files. Uninstall preserves empty server maps and creates no missing files.
 The gateway runs separately with `reify serve`; installation prints its startup
 command and endpoint.
 
+`--mount-token <token>` adds the explicit `Reify-Mount` header for a compiled
+target. Obtain the token from the running gateway's mount result or direct-mount
+summary. Tokens route within that server instance and expire when it exits.
+`--bearer-token <token>` supplies gateway authentication when tenant tokens are
+configured. Dry runs redact both values. An unscoped configuration lists the
+root `reify` tool; compiled tools require the returned mount token on later calls.
+
 ## Compile and mount
 
 ```sh
@@ -129,9 +136,28 @@ protocol `2026-07-28`. `reify` remains listed alongside the compiled tools.
 
 Configuration shapes follow the primary [Claude Code](https://code.claude.com/docs/en/mcp),
 [Cursor](https://cursor.com/docs/mcp), and [OpenCode](https://opencode.ai/docs/mcp-servers/)
-documentation. Clients must support the current stateless MCP revision. Mount
+documentation. The gateway accepts revisions `2026-07-28`, `2025-11-25`,
+`2025-06-18`, and `2025-03-26`. Older revisions can omit the method, name, and
+body-version mirrors required by `2026-07-28`. Mount
 headers are private routing capabilities for one server instance, not a replacement
 for host authentication or a persistent credential store.
+
+After building, run the local protocol and installed-client checks from the
+repository root:
+
+```sh
+python3 scripts/verify_clients.py --binary ./target/debug/reify
+python3 scripts/verify_clients.py --binary ./target/debug/reify --installed-clients \
+	--output /tmp/reify-client-check.json
+```
+
+The first command uses a disposable gateway and document fixture. The second
+also checks available Claude Code and OpenCode installations through temporary
+configuration. Claude uses a local deterministic model-response fixture to
+request an actual compiled tool call. It needs no provider account. A connected
+status alone cannot pass. Exit status 2 records an unavailable or unverified
+requested client. These checks do not establish Cursor, Windsurf, or Claude
+Desktop runtime compatibility.
 
 ## Gateway, probe, and call
 

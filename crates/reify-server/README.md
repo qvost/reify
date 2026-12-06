@@ -31,10 +31,14 @@ must impose their own target-access policy for untrusted callers.
 
 ## Stateless routing
 
-POST `/mcp` requires `Content-Type: application/json`, Accept entries for both
-`application/json` and `text/event-stream`, `MCP-Protocol-Version: 2026-07-28`, and
-`Mcp-Method`. Tool calls additionally require a matching `Mcp-Name`; Base64 sentinel
-names are decoded before comparison. Version metadata is mirrored in each body.
+POST `/mcp` requires `Content-Type: application/json`. If supplied, `Accept` must
+allow `application/json` or `text/event-stream`. Requests after initialization
+require `MCP-Protocol-Version` with a supported revision. For `2026-07-28`, each
+request also requires `Mcp-Method` and matching body version metadata. Tool calls
+additionally require a matching `Mcp-Name`; Base64 sentinel names are decoded
+before comparison. Revisions `2025-11-25`, `2025-06-18`, and `2025-03-26` allow
+those method, name, and body-version mirrors to be omitted. Supplied mirrors
+must still agree with the request.
 Malformed/duplicate routing headers produce HTTP 400 / `-32020`; unsupported
 matching header/body revisions produce `-32022` with supported versions. Parse
 errors use `-32700`, malformed requests `-32600`, invalid parameters `-32602`, and
@@ -51,10 +55,12 @@ messages have inferred output schemas and structured final results. See the
 [subscription contract](../../STREAMING.md) for examples, limits, cancellation,
 and supported protocols. All successful results include server identity
 in `_meta["io.modelcontextprotocol/serverInfo"]`. `server/discover` advertises modern
-versions and tools capability. Requested `initialize` support is a compatibility
-RPC returning the same protocol/capabilities, requiring current request metadata;
-it does not establish a handshake or connection session. Notifications are not
-accepted as request envelopes; this revision has no core HTTP notification method.
+versions and tools capability. `initialize` accepts a supported body protocol
+version and returns that revision and the server capabilities. It does not create
+a connection session. Authenticated `notifications/*` messages without an `id`
+receive an empty HTTP 202 response. The gateway acknowledges these notifications
+without executing a tool or allocating tenant state. `ping` returns an empty
+result object. Requests that invoke tools still require a non-null identifier.
 See [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
 and [versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
 
@@ -77,8 +83,9 @@ An unscoped `tools/list` exposes only the root `reify` tool. Bootstrap example:
 ```
 
 The result's `structuredContent` contains `mount`, `tools`, and `primaryToolName`.
-Pass the opaque token in `params._meta["reify/mount"]` on later `tools/list` and
-compiled `tools/call` requests. Each request routes independently; there is no
+Pass the opaque token in `params._meta["reify/mount"]` or the `Reify-Mount` HTTP
+header on later `tools/list` and compiled `tools/call` requests. If both are
+supplied, they must agree. Each request routes independently; there is no
 implicit last-used target, connection affinity, MCP session header, or global
 listing of mounted credentials/tools. Scoped lists always include `reify`.
 Refresh a stale mount by calling `reify` again. Tokens remain stable for a cache
