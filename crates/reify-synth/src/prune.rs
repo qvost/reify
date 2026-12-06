@@ -135,8 +135,21 @@ pub fn score(
     cluster: &EndpointCluster<'_>,
     goal: Option<&str>,
 ) -> Result<EndpointScore, ReifyError> {
+    score_with_fields(cluster, goal, std::iter::empty())
+}
+
+pub(crate) fn score_with_fields<'a>(
+    cluster: &'a EndpointCluster<'_>,
+    goal: Option<&str>,
+    declared_fields: impl IntoIterator<Item = &'a str>,
+) -> Result<EndpointScore, ReifyError> {
     let mut vocabulary = cluster.path_template.clone();
-    for name in cluster.query_parameters.keys() {
+    for name in cluster
+        .query_parameters
+        .keys()
+        .map(String::as_str)
+        .chain(declared_fields)
+    {
         vocabulary.push(' ');
         vocabulary.push_str(name);
     }
@@ -243,11 +256,26 @@ pub fn select<'a>(
     clusters: &'a [EndpointCluster<'a>],
     goal: Option<&str>,
 ) -> Result<Vec<&'a EndpointCluster<'a>>, ReifyError> {
+    select_with_fields(clusters, goal, |_| &[])
+}
+
+pub(crate) fn select_with_fields<'a>(
+    clusters: &'a [EndpointCluster<'a>],
+    goal: Option<&str>,
+    declared_fields: impl Fn(&EndpointCluster<'a>) -> &'a [String],
+) -> Result<Vec<&'a EndpointCluster<'a>>, ReifyError> {
+    let score = |cluster| {
+        score_with_fields(
+            cluster,
+            goal,
+            declared_fields(cluster).iter().map(String::as_str),
+        )
+    };
     let mut scored = Vec::new();
     let mut all_noise = !clusters.is_empty();
     let goal_stems = keywords(goal.unwrap_or(""));
     for cluster in clusters {
-        let score = score(cluster, goal)?;
+        let score = score(cluster)?;
         all_noise &= score.noise;
         if score.relevant && !score.noise {
             scored.push((cluster, score, cluster_key(cluster)));
@@ -256,7 +284,7 @@ pub fn select<'a>(
     if scored.is_empty() && all_noise && !goal_stems.is_empty() {
         for cluster in clusters {
             let path = stems(&cluster.path_template);
-            let score = score(cluster, goal)?;
+            let score = score(cluster)?;
             if score.relevant && goal_names_operational(&path, &goal_stems) {
                 scored.push((cluster, score, cluster_key(cluster)));
             }

@@ -47,6 +47,461 @@ fn body_spec(schema: Value) -> Value {
 }
 
 #[test]
+fn declared_field_relevance_keeps_required_query_and_its_original_contract() {
+    let document = json!({"openapi":"3.0.3","paths":{"/lookup":{"get":{"parameters":[
+        {"in":"query","name":"isbn","required":true,"schema":{"type":"string"}}
+    ]}}}});
+    let catalog = tools(&[spec(document)], Some("isbn")).unwrap();
+    let tool = rest(&catalog)
+        .into_iter()
+        .find(|tool| tool.execution.upstream_url_template == "https://example.com/lookup")
+        .expect("required query name should make the neutral operation relevant");
+
+    assert_eq!(tool.definition.input_schema["required"], json!(["isbn"]));
+    assert_eq!(tool.execution.query_param_mappings["isbn"], "isbn");
+    assert!(render(tool, &json!({})).is_err());
+    let request = render(tool, &json!({"isbn":"978 0/123"})).unwrap();
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.url.path(), "/lookup");
+    assert_eq!(
+        request.url.query_pairs().collect::<Vec<_>>(),
+        vec![("isbn".into(), "978 0/123".into())]
+    );
+    assert!(request.body.is_none());
+}
+
+#[test]
+fn declared_field_relevance_keeps_nested_body_and_path_interpolation() {
+    let document = json!({"openapi":"3.1.0","paths":{"/lookup/{requestId}":{
+        "parameters":[{"in":"path","name":"requestId","required":true,"schema":{"type":"integer"}}],
+        "post":{"requestBody":{"required":true,"content":{"application/json":{"schema":{
+            "type":"object","properties":{"criteria":{"type":"object",
+                "properties":{"isbn":{"type":"string"}},"required":["isbn"],"additionalProperties":false}},
+            "required":["criteria"],"additionalProperties":false
+        }}}}}
+    }}});
+    let catalog = tools(&[spec(document)], Some("isbn")).unwrap();
+    let tool = rest(&catalog)
+        .into_iter()
+        .find(|tool| tool.execution.http_method == "POST")
+        .expect("nested body property should make the neutral operation relevant");
+
+    let arguments = json!({"request_id":7,"body":{"criteria":{"isbn":"978-0-123"}}});
+    let request = render(tool, &arguments).unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.url.as_str(), "https://example.com/lookup/7");
+    assert_eq!(request.body, Some(arguments["body"].clone()));
+    assert_eq!(
+        tool.definition.input_schema["properties"]["body"]["properties"]["criteria"]["required"],
+        json!(["isbn"])
+    );
+    assert!(render(tool, &json!({"request_id":7,"body":{"criteria":{}}})).is_err());
+    assert!(render(tool, &json!({"request_id":7})).is_err());
+}
+
+#[test]
+fn declared_field_relevance_survives_candidate_cutoff_in_both_spec_formats() {
+    for swagger in [false, true] {
+        for referenced in [false, true] {
+            for body in [false, true] {
+                let mut document = if swagger {
+                    json!({"swagger":"2.0","consumes":["application/json"],"paths":{}})
+                } else {
+                    json!({"openapi":"3.1.0","paths":{}})
+                };
+                let distractor_parameter = if swagger {
+                    json!({"in":"query","name":"q","type":"string","enum":["isbn"],"example":"isbn","description":"isbn"})
+                } else {
+                    json!({"in":"query","name":"q","schema":{"type":"string","enum":["isbn"]},"example":"isbn","description":"isbn"})
+                };
+                let distractor_schema = json!({"type":"object","properties":{"value":{"type":"string","examples":["isbn"]}},
+                    "examples":[{"isbn":"978-1"}],"enum":[{"isbn":"978-1"}],"description":"isbn"});
+                let distractor_response = if swagger {
+                    json!({"description":"isbn","schema":distractor_schema})
+                } else {
+                    json!({"description":"isbn","content":{"application/json":{"schema":distractor_schema}}})
+                };
+                for i in 0..129 {
+                    document["paths"][format!("/neutral{i:03}")] = json!({"get":{
+                        "summary":"isbn","description":"isbn","operationId":"isbn",
+                        "parameters":[distractor_parameter],"responses":{"200":distractor_response}
+                    }});
+                }
+                let schema = json!({"type":"object","properties":{"criteria":{"type":"array",
+                    "items":{"allOf":[{"type":"object","properties":{"isbn":{"type":"string"}},
+                        "required":["isbn"],"additionalProperties":false}]}}},
+                    "required":["criteria"],"additionalProperties":false});
+                let schema = if referenced {
+                    let pointer = if swagger {
+                        document["definitions"]["Input/Value~"] = schema;
+                        "#/definitions/Input~1Value~0"
+                    } else {
+                        document["components"]["schemas"]["Input/Value~"] = schema;
+                        "#/components/schemas/Input~1Value~0"
+                    };
+                    json!({"$ref":pointer})
+                } else {
+                    schema
+                };
+                let mut parameter = if body {
+                    json!({"in":"body","name":"payload","required":true,"schema":schema})
+                } else if swagger {
+                    json!({"in":"query","name":"isbn","required":true,"type":"string"})
+                } else {
+                    json!({"in":"query","name":"isbn","required":true,"schema":{"type":"string"}})
+                };
+                if referenced && (swagger || !body) {
+                    let pointer = if swagger {
+                        document["parameters"]["Input"] = parameter;
+                        "#/parameters/Input"
+                    } else {
+                        document["components"]["parameters"]["Input"] = parameter;
+                        "#/components/parameters/Input"
+                    };
+                    parameter = json!({"$ref":pointer});
+                }
+                let operation = if !swagger && body {
+                    let mut request_body = json!({"required":true,"content":{
+                        "application/json":{"schema":parameter["schema"]}
+                    }});
+                    if referenced {
+                        document["components"]["requestBodies"]["Input"] = request_body;
+                        request_body = json!({"$ref":"#/components/requestBodies/Input"});
+                    }
+                    json!({"requestBody":request_body})
+                } else {
+                    json!({"parameters":[parameter]})
+                };
+                let method = if body { "post" } else { "get" };
+                document["paths"]["/zlookup"][method] = operation;
+                let mut reversed = document.clone();
+                reversed["paths"] = Value::Object(
+                    document["paths"]
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .rev()
+                        .map(|(path, item)| {
+                            let item = item
+                                .as_object()
+                                .unwrap()
+                                .iter()
+                                .rev()
+                                .map(|(method, operation)| (method.clone(), operation.clone()))
+                                .collect();
+                            (path.clone(), Value::Object(item))
+                        })
+                        .collect(),
+                );
+                let unrelated = frame("https://example.com/other", "GET", json!({"ok":true}));
+                let catalog = tools(&[spec(document), unrelated.clone()], Some("isbn")).unwrap();
+                assert_eq!(
+                    catalog,
+                    tools(&[unrelated, spec(reversed)], Some("isbn")).unwrap(),
+                    "swagger={swagger}, referenced={referenced}, body={body}"
+                );
+                let selected = rest(&catalog);
+                assert_eq!(selected.len(), 1);
+                let tool = selected[0];
+                assert_eq!(
+                    tool.execution.upstream_url_template,
+                    "https://example.com/zlookup"
+                );
+                let arguments = if body {
+                    json!({"body":{"criteria":[{"isbn":"978-1"}]}})
+                } else {
+                    json!({"isbn":"978-1"})
+                };
+                let request = render(tool, &arguments).unwrap();
+                assert_eq!(request.method, method.to_ascii_uppercase());
+                assert_eq!(request.body, arguments.get("body").cloned());
+                assert_eq!(
+                    request.url.query_pairs().into_owned().collect::<Vec<_>>(),
+                    if body {
+                        vec![]
+                    } else {
+                        vec![("isbn".into(), "978-1".into())]
+                    }
+                );
+                assert!(render(tool, &json!({})).is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn declared_field_relevance_final_cutoff_preserves_noise_and_mutation_policies() {
+    let get = json!({"parameters":[
+        {"in":"query","name":"isbn","required":true,"schema":{"type":"string"}}
+    ]});
+    let post = json!({"requestBody":{"content":{"application/json":{"schema":{
+        "type":"object","properties":{"isbn":{"type":"string"},"edition":{"type":"string"}}
+    }}}}});
+    let mut document = json!({"openapi":"3.0.3","paths":{
+        "/aaa":{"post":post},"/telemetry":{"get":{"parameters":[
+            {"in":"query","name":"isbnEdition","schema":{"type":"string"}}
+        ]}}
+    }});
+    for i in (0..6).rev() {
+        document["paths"][format!("/lookup{i}")] = json!({"get":get});
+    }
+    let catalog = tools(&[spec(document)], Some("get isbn edition")).unwrap();
+    let selected: Vec<_> = rest(&catalog)
+        .iter()
+        .map(|tool| {
+            (
+                tool.execution.http_method.as_str(),
+                tool.execution.upstream_url_template.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        selected,
+        vec![
+            ("GET", "https://example.com/lookup0"),
+            ("GET", "https://example.com/lookup1"),
+            ("GET", "https://example.com/lookup2"),
+            ("GET", "https://example.com/lookup3"),
+            ("GET", "https://example.com/lookup4"),
+        ]
+    );
+}
+
+#[test]
+fn declared_field_relevance_excludes_prose_scalars_keywords_and_reference_names() {
+    for swagger in [false, true] {
+        let schema = json!({"type":"object","properties":{
+            "value":{"type":"string","const":"isbn","default":"isbn","examples":["isbn"],"description":"isbn"},
+            "choice":{"type":"string","enum":["isbn"]},
+            "record":{"type":"object","enum":[{"isbn":"978-1"}],"example":{"isbn":"978-1"}}
+        },"required":["value"],"additionalProperties":false,
+            "default":{"isbn":"978-1"},"example":{"isbn":"978-1"},"examples":[{"isbn":"978-1"}],
+            "description":"isbn","title":"isbn","x-isbn":{"properties":{"isbn":{}}}});
+        let mut document = if swagger {
+            json!({"swagger":"2.0","consumes":["application/json"],
+            "definitions":{"isbn":schema},"parameters":{"isbn":{
+                "in":"query","name":"q","type":"string","description":"isbn","example":"isbn"
+            }},"paths":{"/lookup":{"post":{
+                "parameters":[{"$ref":"#/parameters/isbn"},
+                    {"in":"body","name":"payload","schema":{"$ref":"#/definitions/isbn"}}],
+                "responses":{"200":{"description":"isbn","schema":{"$ref":"#/definitions/isbn"}}}
+            }}}})
+        } else {
+            json!({"openapi":"3.1.0","components":{
+            "schemas":{"isbn":schema},"parameters":{"isbn":{
+                "in":"query","name":"q","schema":{"type":"string","enum":["isbn"]},
+                "description":"isbn","examples":{"isbn":{"value":"isbn"}}
+            }},"requestBodies":{"isbn":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/isbn"}}}}}},
+            "paths":{"/lookup":{"post":{
+                "parameters":[{"$ref":"#/components/parameters/isbn"}],
+                "requestBody":{"$ref":"#/components/requestBodies/isbn"},
+                "responses":{"200":{"description":"isbn","content":{"application/json":{"schema":{"$ref":"#/components/schemas/isbn"}}}}}
+            }}}})
+        };
+        document["paths"]["/lookup"]["post"]["operationId"] = json!("isbn");
+        document["paths"]["/lookup"]["post"]["summary"] = json!("isbn");
+        for goal in [
+            "isbn",
+            "body",
+            "schema",
+            "properties",
+            "type",
+            "object",
+            "string",
+            "required",
+            "additionalProperties",
+            "description",
+            "title",
+            "default",
+            "example",
+            "examples",
+            "enum",
+            "const",
+        ] {
+            let catalog = tools(&[spec(document.clone())], Some(goal)).unwrap();
+            assert!(rest(&catalog).is_empty(), "swagger={swagger}, goal={goal}");
+        }
+        assert_eq!(
+            rest(&tools(&[spec(document)], Some("value")).unwrap()).len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn declared_field_relevance_includes_only_structural_response_schema_names() {
+    for swagger in [false, true] {
+        for referenced in [false, true] {
+            let schema = json!({"type":"array","items":{"type":"object",
+                "properties":{"isbn":{"type":"string"}},"required":["isbn"]}});
+            let mut document = if swagger {
+                json!({"swagger":"2.0","paths":{}})
+            } else {
+                json!({"openapi":"3.0.3","paths":{}})
+            };
+            let schema = if referenced {
+                if swagger {
+                    document["definitions"]["Result"] = schema;
+                    json!({"$ref":"#/definitions/Result"})
+                } else {
+                    document["components"]["schemas"]["Result"] = schema;
+                    json!({"$ref":"#/components/schemas/Result"})
+                }
+            } else {
+                schema
+            };
+            let mut response = if swagger {
+                json!({"description":"ok","schema":schema})
+            } else {
+                json!({"description":"ok","content":{"application/json":{"schema":schema}}})
+            };
+            if !swagger && referenced {
+                document["components"]["responses"]["Result"] = response;
+                response = json!({"$ref":"#/components/responses/Result"});
+            }
+            document["paths"]["/lookup"] = json!({"get":{"responses":{"200":response}}});
+            let catalog = tools(&[spec(document)], Some("isbn")).unwrap();
+            let selected = rest(&catalog);
+            assert_eq!(selected.len(), 1);
+            let tool = selected[0];
+            let request = render(tool, &json!({})).unwrap();
+            assert_eq!(request.url.as_str(), "https://example.com/lookup");
+            assert!(request.body.is_none());
+            assert_eq!(
+                tool.definition.output_schema.as_ref().unwrap()["items"]["required"],
+                json!(["isbn"])
+            );
+            let prepared = reify_synth::compiler::PreparedTool::new(tool).unwrap();
+            assert!(
+                prepared
+                    .validate_output(Some(&json!([{"isbn":"978-1"}])))
+                    .is_ok()
+            );
+            assert!(
+                prepared
+                    .validate_output(Some(&json!([{"isbn":7}])))
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn declared_field_relevance_uses_candidate_identity_without_enriching_neighbors() {
+    let source = spec(json!({"openapi":"3.1.0","paths":{
+        "/lookup/fixed":{"get":{}},
+        "/lookup/{id}":{
+            "get":{"parameters":[{"in":"query","name":"isbn","required":true,"schema":{"type":"string"}}]},
+            "post":{"requestBody":{"content":{"application/json":{"schema":{
+                "type":"object","properties":{"other":{"type":"string"}}
+            }}}}}
+        }
+    }}));
+    let observed = frame(
+        "https://example.com/lookup/fixed",
+        "GET",
+        json!({"ok":true}),
+    );
+    let unfiltered = tools(&[source.clone(), observed.clone()], None).unwrap();
+    let catalog = tools(&[source.clone(), observed.clone()], Some("isbn")).unwrap();
+    assert_eq!(catalog, tools(&[observed, source], Some("isbn")).unwrap());
+    let selected = rest(&catalog);
+    assert_eq!(selected.len(), 1);
+    let tool = selected[0];
+    assert!(unfiltered.contains(tool));
+    assert_eq!(tool.execution.http_method, "GET");
+    assert_eq!(
+        tool.execution.upstream_url_template,
+        "https://example.com/lookup/{id}"
+    );
+    let request = render(tool, &json!({"id":"a/b","isbn":"978-1"})).unwrap();
+    assert_eq!(
+        request.url.as_str(),
+        "https://example.com/lookup/a%2Fb?isbn=978-1"
+    );
+}
+
+#[test]
+fn declared_field_relevance_safely_omits_cyclic_deep_external_and_expansive_neighbors() {
+    let schema = json!({"type":"object","properties":{"isbn":{"type":"string"}}});
+    let mut invalid_documents = Vec::new();
+    for count in [16, 17] {
+        let mut document = json!({"openapi":"3.1.0","paths":{"/lookup":{"post":{
+            "requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/T0"}}}}
+        }}}});
+        for i in 0..count {
+            document["components"]["schemas"][format!("T{i}")] = if i + 1 == count {
+                schema.clone()
+            } else {
+                json!({"$ref":format!("#/components/schemas/T{}", i + 1)})
+            };
+        }
+        if count == 16 {
+            assert_eq!(
+                rest(&tools(&[spec(document)], Some("isbn")).unwrap()).len(),
+                1
+            );
+        } else {
+            invalid_documents.push(document);
+        }
+    }
+    let mut cyclic = json!({"openapi":"3.1.0","paths":{"/lookup":{"post":{
+        "requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Node"}}}}
+    }}},"components":{"schemas":{"Node":{"type":"object","properties":{"isbn":{"$ref":"#/components/schemas/Node"}}}}}});
+    invalid_documents.push(cyclic.clone());
+    cyclic["components"]["schemas"]["Node"] = json!({"$ref":"https://invalid.test/external.json"});
+    invalid_documents.push(cyclic.clone());
+    let mut deep = schema.clone();
+    for _ in 0..33 {
+        deep = json!({"type":"array","items":deep});
+    }
+    cyclic["components"]["schemas"]["Node"] = deep;
+    invalid_documents.push(cyclic.clone());
+    for i in 0..14 {
+        cyclic["components"]["schemas"][format!("T{i}")] = if i == 13 {
+            schema.clone()
+        } else {
+            json!({"type":"object","properties":{
+                "left":{"$ref":format!("#/components/schemas/T{}", i + 1)},
+                "right":{"$ref":format!("#/components/schemas/T{}", i + 1)}
+            }})
+        };
+    }
+    cyclic["components"]["schemas"]["Node"] = json!({"$ref":"#/components/schemas/T0"});
+    invalid_documents.push(cyclic);
+    for component in ["parameters", "requestBodies"] {
+        for reference in [
+            format!("#/components/{component}/A"),
+            "https://invalid.test/external.json".into(),
+        ] {
+            let mut document = json!({"openapi":"3.1.0","paths":{"/lookup":{"post":{}}}});
+            document["components"][component]["A"] = json!({"$ref":reference});
+            if component == "parameters" {
+                document["paths"]["/lookup"]["post"]["parameters"] =
+                    json!([{"$ref":"#/components/parameters/A"}]);
+            } else {
+                document["paths"]["/lookup"]["post"]["requestBody"] =
+                    json!({"$ref":"#/components/requestBodies/A"});
+            }
+            invalid_documents.push(document);
+        }
+    }
+    for mut document in invalid_documents {
+        assert!(tools(&[spec(document.clone())], Some("isbn")).is_err());
+        document["paths"]["/valid"] = json!({"get":{"parameters":[
+            {"in":"query","name":"isbn","required":true,"schema":{"type":"string"}}
+        ]}});
+        let catalog = tools(&[spec(document)], Some("isbn")).unwrap();
+        let selected = rest(&catalog);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(
+            selected[0].execution.upstream_url_template,
+            "https://example.com/valid"
+        );
+    }
+}
+
+#[test]
 fn openapi_generates_five_methods_with_typed_path_query_and_json_body_inputs() {
     let schema = json!({"type":"object","properties":{"name":{"type":"string","minLength":1},
         "age":{"type":"integer","minimum":0}},"required":["name"],"additionalProperties":false});

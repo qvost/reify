@@ -150,7 +150,9 @@ impl SynthEngine {
             .collect();
         let mut clusters = cluster::cluster_refs(scoped);
         crate::openapi::prepare_clusters(&mut clusters, &openapi);
-        let selected = prune::select(&clusters, scope.goal.as_deref())?;
+        let selected = prune::select_with_fields(&clusters, scope.goal.as_deref(), |cluster| {
+            crate::openapi::declared_fields(cluster, &openapi)
+        })?;
         let mut tools = Vec::new();
         let mut workflow_sources = Vec::new();
         let mut names = BTreeSet::new();

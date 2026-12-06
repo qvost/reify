@@ -15,6 +15,28 @@ const MAX_SCHEMA_BYTES: usize = 64 * 1024;
 const MAX_CANDIDATES: usize = 128;
 const MAX_PARAMETERS: usize = 128;
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SchemaWork {
+    expanded_nodes: usize,
+    validations: usize,
+    borrowed_nodes: usize,
+}
+#[cfg(test)]
+thread_local! {
+    static SCHEMA_WORK: std::cell::Cell<SchemaWork> = const {
+        std::cell::Cell::new(SchemaWork { expanded_nodes: 0, validations: 0, borrowed_nodes: 0 })
+    };
+}
+#[cfg(test)]
+fn record_schema_work(record: impl FnOnce(&mut SchemaWork)) {
+    SCHEMA_WORK.with(|cell| {
+        let mut work = cell.get();
+        record(&mut work);
+        cell.set(work);
+    });
+}
+
 fn invalid() -> ReifyError {
     ReifyError::SchemaValidationError("invalid, cyclic or oversized OpenAPI document/schema".into())
 }
@@ -69,6 +91,19 @@ fn safe_url(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
+fn schema_reference_target<'a>(
+    document: &'a Value,
+    reference: &str,
+) -> Result<&'a Value, ReifyError> {
+    if !(reference.starts_with("#/components/schemas/")
+        || reference.starts_with("#/definitions/")
+        || reference.starts_with("#/$defs/"))
+    {
+        return Err(invalid());
+    }
+    document.pointer(&reference[1..]).ok_or_else(invalid)
+}
+
 struct Resolver<'a> {
     document: &'a Value,
     budget: Budget,
@@ -85,6 +120,8 @@ impl<'a> Resolver<'a> {
     }
     fn schema(&mut self, value: &Value) -> Result<Value, ReifyError> {
         let schema = self.inline(value, 0, &mut Vec::new())?;
+        #[cfg(test)]
+        record_schema_work(|work| work.validations += 1);
         jsonschema::meta::validate(&schema).map_err(|_| invalid())?;
         Ok(schema)
     }
@@ -98,21 +135,18 @@ impl<'a> Resolver<'a> {
             return Err(invalid());
         }
         self.budget.charge(16)?;
+        #[cfg(test)]
+        record_schema_work(|work| work.expanded_nodes += 1);
         if value.is_boolean() {
             return Ok(value.clone());
         }
         let object = value.as_object().ok_or_else(invalid)?;
         let referenced = if let Some(reference) = object.get("$ref") {
             let reference = reference.as_str().ok_or_else(invalid)?;
-            if !(reference.starts_with("#/components/schemas/")
-                || reference.starts_with("#/definitions/")
-                || reference.starts_with("#/$defs/"))
-                || references.len() >= 16
-                || references.iter().any(|seen| seen == reference)
-            {
+            if references.len() >= 16 || references.iter().any(|seen| seen == reference) {
                 return Err(invalid());
             }
-            let target = self.document.pointer(&reference[1..]).ok_or_else(invalid)?;
+            let target = schema_reference_target(self.document, reference)?;
             references.push(reference.to_owned());
             let resolved = self.inline(target, depth + 1, references)?;
             references.pop();
@@ -520,6 +554,15 @@ fn response_schema(
     operation: &Value,
     resolver: &mut Resolver<'_>,
 ) -> Result<Option<Value>, ReifyError> {
+    response_schema_source(document, operation)?
+        .map(|schema| resolver.schema(schema))
+        .transpose()
+}
+
+fn response_schema_source<'a>(
+    document: &'a Value,
+    operation: &'a Value,
+) -> Result<Option<&'a Value>, ReifyError> {
     let Some(response) = operation
         .get("responses")
         .and_then(Value::as_object)
@@ -541,10 +584,7 @@ fn response_schema(
         {
             return Ok(None);
         }
-        return response
-            .get("schema")
-            .map(|schema| resolver.schema(schema))
-            .transpose();
+        return Ok(response.get("schema"));
     }
     let Some(content) = response.get("content") else {
         return Ok(None);
@@ -559,7 +599,7 @@ fn response_schema(
     {
         return Ok(None);
     }
-    resolver.schema(&media["schema"]).map(Some)
+    Ok(Some(&media["schema"]))
 }
 
 fn parameter_schema(
@@ -614,17 +654,14 @@ pub(crate) struct Candidate {
     template: String,
     queries: HashMap<String, String>,
     output: Option<Value>,
+    declared_fields: Vec<String>,
 }
-fn candidate(
-    source: &CapturedFrame,
-    document: &Value,
-    item: &Value,
-    operation: &Value,
-    endpoint: (Url, &str),
-    method: &str,
-    swagger: bool,
-) -> Result<Option<Candidate>, ReifyError> {
-    let (mut url, path) = endpoint;
+
+fn parameters<'a>(
+    document: &'a Value,
+    item: &'a Value,
+    operation: &'a Value,
+) -> Result<BTreeMap<(&'a str, &'a str), &'a Value>, ReifyError> {
     let mut parameters = BTreeMap::new();
     for owner in [item, operation] {
         if let Some(values) = owner.get("parameters") {
@@ -650,6 +687,152 @@ fn candidate(
     if parameters.len() > MAX_PARAMETERS {
         return Err(invalid());
     }
+    Ok(parameters)
+}
+
+// Ranking borrows schema positions and local reference targets. Keep work and
+// vocabulary bounded separately; no expanded schemas or scalar values are copied.
+struct DeclaredFields<'a> {
+    document: &'a Value,
+    names: BTreeSet<&'a str>,
+    budget: Budget,
+    vocabulary: Budget,
+}
+impl<'a> DeclaredFields<'a> {
+    fn new(document: &'a Value) -> Self {
+        Self {
+            document,
+            names: BTreeSet::new(),
+            budget: Budget {
+                bytes: MAX_SCHEMA_BYTES,
+                nodes: 4096,
+            },
+            vocabulary: Budget {
+                bytes: MAX_SCHEMA_BYTES,
+                nodes: 4096,
+            },
+        }
+    }
+    fn insert(&mut self, name: &'a str) -> Result<(), ReifyError> {
+        if !self.names.contains(name) {
+            self.vocabulary.charge(name.len().saturating_mul(6))?;
+            self.names.insert(name);
+        }
+        Ok(())
+    }
+    fn schema(&mut self, schema: &'a Value) -> Result<(), ReifyError> {
+        self.walk(schema, 0, &mut Vec::new())
+    }
+    fn walk(
+        &mut self,
+        schema: &'a Value,
+        depth: usize,
+        references: &mut Vec<&'a str>,
+    ) -> Result<(), ReifyError> {
+        if depth > 32 {
+            return Err(invalid());
+        }
+        self.budget.charge(16)?;
+        #[cfg(test)]
+        record_schema_work(|work| work.borrowed_nodes += 1);
+        if schema.is_boolean() {
+            return Ok(());
+        }
+        let object = schema.as_object().ok_or_else(invalid)?;
+        if let Some(reference) = object.get("$ref") {
+            let reference = reference.as_str().ok_or_else(invalid)?;
+            if references.len() >= 16 || references.contains(&reference) {
+                return Err(invalid());
+            }
+            let target = schema_reference_target(self.document, reference)?;
+            references.push(reference);
+            self.walk(target, depth + 1, references)?;
+            references.pop();
+        }
+        for (keyword, value) in object {
+            self.budget.charge(keyword.len().saturating_mul(6))?;
+            match keyword.as_str() {
+                "properties" | "patternProperties" | "dependentSchemas" => {
+                    for (name, schema) in value.as_object().ok_or_else(invalid)? {
+                        self.budget.charge(name.len().saturating_mul(6))?;
+                        if keyword == "properties" {
+                            self.insert(name)?;
+                        }
+                        self.walk(schema, depth + 1, references)?;
+                    }
+                }
+                "items"
+                | "additionalProperties"
+                | "unevaluatedProperties"
+                | "contains"
+                | "propertyNames"
+                | "not"
+                | "if"
+                | "then"
+                | "else" => {
+                    self.walk(value, depth + 1, references)?;
+                }
+                "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                    for schema in value.as_array().ok_or_else(invalid)? {
+                        self.walk(schema, depth + 1, references)?;
+                    }
+                }
+                "type" | "enum" | "const" | "required" | "minimum" | "maximum"
+                | "exclusiveMinimum" | "exclusiveMaximum" | "multipleOf" | "minLength"
+                | "maxLength" | "pattern" | "format" | "minItems" | "maxItems" | "uniqueItems"
+                | "minProperties" | "maxProperties" | "dependentRequired" | "minContains"
+                | "maxContains" => {
+                    // Account for retained constraint data under the resolver's
+                    // byte/node policy without using it as relevance evidence.
+                    self.budget.value(value, 0)?;
+                }
+                "$dynamicRef" | "$recursiveRef" => return Err(invalid()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+fn operation_fields<'a>(
+    document: &'a Value,
+    item: &'a Value,
+    operation: &'a Value,
+    swagger: bool,
+) -> Result<BTreeSet<&'a str>, ReifyError> {
+    let mut fields = DeclaredFields::new(document);
+    for ((location, name), parameter) in parameters(document, item, operation)? {
+        match location {
+            "path" | "query" => fields.insert(name)?,
+            "body" if swagger => {
+                fields.schema(&parameter["schema"])?;
+            }
+            _ => {}
+        }
+    }
+    if !swagger && let Some(body) = operation.get("requestBody") {
+        let body = object_ref(document, body)?;
+        if let Some((media, _)) = json_content(&body["content"])? {
+            fields.schema(&media["schema"])?;
+        }
+    }
+    if let Some(schema) = response_schema_source(document, operation)? {
+        fields.schema(schema)?;
+    }
+    Ok(fields.names)
+}
+
+fn candidate(
+    source: &CapturedFrame,
+    document: &Value,
+    item: &Value,
+    operation: &Value,
+    endpoint: (Url, &str),
+    method: &str,
+    swagger: bool,
+) -> Result<Option<Candidate>, ReifyError> {
+    let (mut url, path) = endpoint;
+    let parameters = parameters(document, item, operation)?;
     let mut resolver = Resolver::new(document);
     let mut properties = Map::new();
     let mut required = BTreeSet::new();
@@ -798,6 +981,8 @@ fn candidate(
         nodes: 4096,
     }
     .value(&input, 0)?;
+    #[cfg(test)]
+    record_schema_work(|work| work.validations += 1);
     jsonschema::meta::validate(&input).map_err(|_| invalid())?;
     Ok(Some(Candidate {
         template: format!(
@@ -809,6 +994,12 @@ fn candidate(
         input,
         queries,
         output,
+        // Only retained candidates own vocabulary. Rewalking borrowed positions
+        // avoids keeping a vocabulary cache for every ranked operation.
+        declared_fields: operation_fields(document, item, operation, swagger)?
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
     }))
 }
 
@@ -834,7 +1025,7 @@ struct CandidateOperation<'a> {
     relevant: bool,
 }
 
-/// Rank bounded same-origin operations before expanding their schemas.
+/// Rank bounded same-origin operations using resolved structural field names.
 pub(crate) fn discover(
     frames: &[CapturedFrame],
     scope: &Url,
@@ -959,10 +1150,17 @@ pub(crate) fn discover(
         let Some(cluster) = clusters.first() else {
             continue;
         };
-        let score = prune::score(cluster, goal)?;
-        if score.noise {
+        if prune::score(cluster, goal)?.noise {
             continue;
         }
+        let declared_fields = match operation_fields(document, item, operation, swagger) {
+            Ok(fields) => fields,
+            Err(_) => {
+                invalid_operations = true;
+                continue;
+            }
+        };
+        let score = prune::score_with_fields(cluster, goal, declared_fields.iter().copied())?;
         ranked.push(CandidateOperation {
             source,
             document,
@@ -1048,6 +1246,15 @@ fn generated_candidate<'a>(
             .iter()
             .any(|frame| std::ptr::eq(*frame, &candidate.frame))
     })
+}
+
+pub(crate) fn declared_fields<'a>(
+    group: &cluster::EndpointCluster<'_>,
+    candidates: &'a [Candidate],
+) -> &'a [String] {
+    generated_candidate(group, candidates)
+        .map(|candidate| candidate.declared_fields.as_slice())
+        .unwrap_or_default()
 }
 
 /// Apply schemas only to frames created by this discovery invocation.
@@ -1137,5 +1344,87 @@ fn redact_schema_examples(schema: &mut Value, credentials: &[&str], private: boo
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_field_walk_enforces_resolver_byte_node_and_reference_policies() {
+        let document = json!({});
+        let long_name = "x".repeat(MAX_SCHEMA_BYTES / 6);
+        for schema in [
+            json!({"allOf":vec![true; 4096]}),
+            json!({"enum":["x".repeat(MAX_SCHEMA_BYTES / 6)]}),
+            json!({"properties":{long_name:true}}),
+            json!({"$ref":"https://invalid.test/external.json"}),
+            json!({"$dynamicRef":"#/$defs/Node"}),
+            json!({"$recursiveRef":"#"}),
+        ] {
+            assert!(DeclaredFields::new(&document).schema(&schema).is_err());
+            assert!(Resolver::new(&document).schema(&schema).is_err());
+        }
+    }
+
+    #[test]
+    fn shared_reference_ranking_expands_and_validates_only_retained_candidates() {
+        for operations in [129, 257] {
+            let mut document = json!({"openapi":"3.1.0","paths":{},"components":{
+                "schemas":{
+                    "Leaf":{"type":"object","properties":{"isbn":{"type":"string"}}},
+                    "Shared":{"type":"object","properties":{
+                        "left":{"$ref":"#/components/schemas/Leaf"},
+                        "right":{"$ref":"#/components/schemas/Leaf"}
+                    }}
+                },
+                "requestBodies":{"Shared":{"required":true,"content":{
+                    "application/json":{"schema":{"$ref":"#/components/schemas/Shared"}}
+                }}},
+                "responses":{"Shared":{"description":"ok","content":{
+                    "application/json":{"schema":{"$ref":"#/components/schemas/Shared"}}
+                }}}
+            }});
+            for i in 0..operations {
+                document["paths"][format!("/lookup{i:03}")] = json!({"post":{
+                    "requestBody":{"$ref":"#/components/requestBodies/Shared"},
+                    "responses":{"200":{"$ref":"#/components/responses/Shared"}}
+                }});
+            }
+            let frames = [CapturedFrame {
+                id: uuid::Uuid::nil(),
+                url: "https://example.com/openapi.json".parse().unwrap(),
+                method: "GET".into(),
+                request_headers: HashMap::new(),
+                request_body: None,
+                status_code: 200,
+                response_headers: HashMap::from([(
+                    "content-type".into(),
+                    "application/json".into(),
+                )]),
+                response_body: Some(document),
+                timestamp: chrono::Utc::now(),
+                resource_type: ResourceType::Fetch,
+            }];
+            SCHEMA_WORK.with(|work| work.set(SchemaWork::default()));
+            let candidates = discover(&frames, &frames[0].url, &[], Some("isbn")).unwrap();
+            let work = SCHEMA_WORK.with(std::cell::Cell::get);
+            println!(
+                "shared-reference operations={operations}, retained={}, work={work:?}",
+                candidates.len()
+            );
+            assert_eq!(candidates.len(), MAX_CANDIDATES);
+            assert!(
+                candidates
+                    .iter()
+                    .all(|candidate| candidate.declared_fields == ["isbn", "left", "right"])
+            );
+            // Each request/response expands eight schema nodes. Each retained
+            // operation validates its request, response and combined input once.
+            assert_eq!(work.expanded_nodes, MAX_CANDIDATES * 2 * 8);
+            assert_eq!(work.validations, MAX_CANDIDATES * 3);
+            assert_eq!(work.borrowed_nodes, (operations + MAX_CANDIDATES) * 2 * 8);
+        }
     }
 }
