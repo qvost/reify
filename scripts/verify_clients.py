@@ -33,18 +33,48 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def terminate(process, force=False):
-    if process.poll() is not None:
-        return
-    try:
-        if os.name == "posix":
-            os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
-        elif force:
-            process.kill()
-        else:
+def terminate(process):
+    """Clean up a child launched with start_new_session=True and reap it.
+
+    POSIX descendants remain owned after the leader exits. Escaped groups and
+    Windows descendant trees are outside this cleanup boundary.
+    """
+    if os.name == "posix":
+        require(process.pid > 0 and process.pid != os.getpgrp(),
+                "refusing to signal invalid or verifier process group")
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 1
+        pause = threading.Event()
+        while True:
+            process.poll()
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                break
+            pause.wait(min(remaining, 0.05))
+    elif process.poll() is None:
+        try:
             process.terminate()
-    except ProcessLookupError:
-        pass
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+    process.wait(timeout=3)
 
 
 def command(arguments, cwd, environment, timeout=45):
@@ -66,20 +96,14 @@ def command(arguments, cwd, environment, timeout=45):
                 except subprocess.TimeoutExpired:
                     continue
         finally:
-            if process.poll() is None:
-                terminate(process)
-                try:
-                    process.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    terminate(process, force=True)
-                    process.wait(timeout=3)
+            terminate(process)
         require(not exceeded, f"{Path(arguments[0]).name} output exceeds 1 MiB")
         result = {"exit_code": process.returncode, "timed_out": timed_out}
         for name, stream in [("stdout", stdout), ("stderr", stderr)]:
-            size = stream.tell()
+            size = os.fstat(stream.fileno()).st_size
             require(size <= MAX_OUTPUT, f"{Path(arguments[0]).name} {name} exceeds 1 MiB")
             stream.seek(0)
-            result[name] = stream.read().decode("utf-8", errors="replace")
+            result[name] = stream.read(MAX_OUTPUT).decode("utf-8", errors="replace")
         return result
 
 
@@ -300,13 +324,7 @@ def verify(binary, include_clients):
                             "health": listed["stdout"].strip(), "exit_code": listed["exit_code"],
                             "useful_document_call": False})
             finally:
-                if gateway.poll() is None:
-                    terminate(gateway)
-                    try:
-                        gateway.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        terminate(gateway, force=True)
-                        gateway.wait(timeout=3)
+                terminate(gateway)
     return result
 
 

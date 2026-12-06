@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Offline checks for installed-client process ownership and output bounds."""
+
+from contextlib import nullcontext
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+
+SPEC = importlib.util.spec_from_file_location(
+    "verify_clients", Path(__file__).with_name("verify_clients.py"))
+verifier = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(verifier)
+POPEN = subprocess.Popen
+
+
+def process_is_running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    if sys.platform == "linux":
+        try:
+            # An orphan zombie is terminated even if the host has not reaped it.
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[0]
+        except FileNotFoundError:
+            return False
+        if state == "Z":
+            return False
+    return True
+
+
+class ClientProcessTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="reify-client-process-test-")
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.processes = []
+        self.details_paths = []
+        self.addCleanup(self.safety_cleanup)
+
+    def start_process(self, *arguments, **keywords):
+        if os.name == "posix":
+            self.assertTrue(keywords.get("start_new_session"))
+        process = POPEN(*arguments, **keywords)
+        self.processes.append(process)
+        return process
+
+    def command(self, program, timeout=3, already_exited=False):
+        def start(*arguments, **keywords):
+            process = self.start_process(*arguments, **keywords)
+            if already_exited:
+                process.wait(timeout=5)
+            return process
+
+        with patch.object(verifier.subprocess, "Popen", side_effect=start):
+            return verifier.command([sys.executable, "-c", program], self.directory,
+                                    os.environ.copy(), timeout=timeout)
+
+    def assert_descendant_stopped(self, details):
+        deadline = time.monotonic() + 2
+        pause = threading.Event()
+        while process_is_running(details["pid"]) and time.monotonic() < deadline:
+            pause.wait(min(0.02, max(0, deadline - time.monotonic())))
+        self.assertFalse(process_is_running(details["pid"]),
+                         "owned descendant survived verifier cleanup")
+
+    def safety_cleanup(self):
+        # Run after the test's assertions so fallback cleanup cannot hide a leak.
+        groups = {process.pid for process in self.processes}
+        for process in self.processes:
+            if os.name == "posix":
+                self.assertGreater(process.pid, 0)
+                self.assertNotEqual(process.pid, os.getpgrp())
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            elif process.poll() is None:
+                process.kill()
+            process.wait(timeout=3)
+        for path in self.details_paths:
+            if path.exists():
+                details = json.loads(path.read_text())
+                self.assertIn(details["group"], groups)
+                self.assert_descendant_stopped(details)
+
+    def descendant_program(self, mode):
+        path = self.directory / f"descendant-{len(self.details_paths)}.json"
+        self.details_paths.append(path)
+        child = (
+            "# reify-client-process-fixture\n"
+            "import json, os, pathlib, signal, sys, threading\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "details = {'pid': os.getpid(), 'group': os.getpgrp(), 'parent': int(sys.argv[2])}\n"
+            "path = pathlib.Path(sys.argv[1])\n"
+            "ready = path.with_suffix('.ready')\n"
+            "ready.write_text(json.dumps(details))\n"
+            "ready.replace(path)\n"
+            "threading.Event().wait(30)\n"
+        )
+        program = (
+            "# reify-client-process-fixture\n"
+            "import os, pathlib, subprocess, sys, threading, time\n"
+            f"path = pathlib.Path({str(path)!r})\n"
+            f"child = subprocess.Popen([sys.executable, '-c', {child!r}, str(path), str(os.getpid())])\n"
+            "deadline = time.monotonic() + 3\n"
+            "pause = threading.Event()\n"
+            "while not path.exists():\n"
+            "    if child.poll() is not None: raise RuntimeError('child exited before handshake')\n"
+            "    if time.monotonic() >= deadline:\n"
+            "        child.kill()\n"
+            "        child.wait(timeout=1)\n"
+            "        raise RuntimeError('child handshake timed out')\n"
+            "    pause.wait(0.01)\n"
+        )
+        if mode == "timeout":
+            program += "pause.wait(30)\n"
+        elif mode == "overflow":
+            program += "os.write(1, b'x' * 4097)\npause.wait(30)\n"
+        elif mode != "success":
+            raise ValueError(f"unknown fixture mode: {mode}")
+        return program, path
+
+    def descendant_details(self, path, process):
+        self.assertTrue(path.is_file(), "child did not complete its handshake")
+        details = json.loads(path.read_text())
+        self.assertEqual(details["group"], process.pid)
+        self.assertEqual(details["parent"], process.pid)
+        self.assertNotEqual(details["group"], os.getpgrp())
+        return details
+
+    def test_command_success(self):
+        result = self.command("import sys; print('hello'); print('diagnostic', file=sys.stderr)")
+        self.assertEqual(result["exit_code"], 0)
+        self.assertFalse(result["timed_out"])
+        self.assertEqual(result["stdout"].splitlines(), ["hello"])
+        self.assertEqual(result["stderr"].splitlines(), ["diagnostic"])
+
+    def test_command_nonzero_exit(self):
+        result = self.command("import sys; print('failed', file=sys.stderr); sys.exit(7)")
+        self.assertEqual(result["exit_code"], 7)
+        self.assertFalse(result["timed_out"])
+        self.assertEqual(result["stderr"].splitlines(), ["failed"])
+
+    def test_command_timeout_reaps_direct_process(self):
+        started = time.monotonic()
+        result = self.command("import threading; threading.Event().wait(30)", timeout=0.2)
+        self.assertTrue(result["timed_out"])
+        self.assertIsNotNone(result["exit_code"])
+        self.assertIsNotNone(self.processes[-1].returncode)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_command_overflow_reaps_direct_process(self):
+        program = "import os, threading; os.write(1, b'x' * 4097); threading.Event().wait(30)"
+        with patch.object(verifier, "MAX_OUTPUT", 4096):
+            with self.assertRaisesRegex(ValueError, "exceeds 1 MiB"):
+                self.command(program)
+        self.assertIsNotNone(self.processes[-1].returncode)
+
+    def test_exited_leader_output_size_is_checked_even_after_seeking(self):
+        for descriptor in (1, 2):
+            with self.subTest(descriptor=descriptor):
+                program = (f"import os; os.write({descriptor}, b'x' * 4097); "
+                           f"os.lseek({descriptor}, 0, os.SEEK_SET)")
+                with patch.object(verifier, "MAX_OUTPUT", 4096):
+                    with self.assertRaisesRegex(ValueError, "exceeds 1 MiB"):
+                        self.command(program, already_exited=True)
+
+    def test_terminate_reaps_live_direct_process_and_can_repeat(self):
+        process = self.start_process(
+            [sys.executable, "-c", "import threading; threading.Event().wait(30)"],
+            start_new_session=True)
+        verifier.terminate(process)
+        self.assertIsNotNone(process.returncode)
+        verifier.terminate(process)
+
+    def test_terminate_already_exited_direct_process_can_repeat(self):
+        process = self.start_process([sys.executable, "-c", "pass"], start_new_session=True)
+        self.assertEqual(process.wait(timeout=5), 0)
+        verifier.terminate(process)
+        verifier.terminate(process)
+        self.assertEqual(process.returncode, 0)
+
+    @unittest.skipUnless(os.name == "posix", "requires owned POSIX process groups")
+    def test_command_cleans_descendant_after_successful_leader_exit(self):
+        program, path = self.descendant_program("success")
+        result = self.command(program)
+        details = self.descendant_details(path, self.processes[-1])
+        self.assertEqual(result["exit_code"], 0)
+        self.assertFalse(result["timed_out"])
+        self.assert_descendant_stopped(details)
+
+    @unittest.skipUnless(os.name == "posix", "requires owned POSIX process groups")
+    def test_command_timeout_cleans_sigterm_resistant_descendant(self):
+        program, path = self.descendant_program("timeout")
+        result = self.command(program, timeout=1)
+        details = self.descendant_details(path, self.processes[-1])
+        self.assertTrue(result["timed_out"])
+        self.assertIsNotNone(result["exit_code"])
+        self.assert_descendant_stopped(details)
+
+    @unittest.skipUnless(os.name == "posix", "requires owned POSIX process groups")
+    def test_command_overflow_cleans_sigterm_resistant_descendant(self):
+        program, path = self.descendant_program("overflow")
+        with patch.object(verifier, "MAX_OUTPUT", 4096):
+            with self.assertRaisesRegex(ValueError, "exceeds 1 MiB"):
+                self.command(program)
+        details = self.descendant_details(path, self.processes[-1])
+        self.assertIsNotNone(self.processes[-1].returncode)
+        self.assert_descendant_stopped(details)
+
+    @unittest.skipUnless(os.name == "posix", "requires owned POSIX process groups")
+    def test_terminate_cleans_exited_leaders_group_and_can_repeat(self):
+        program, path = self.descendant_program("success")
+        process = self.start_process([sys.executable, "-c", program], start_new_session=True)
+        self.assertEqual(process.wait(timeout=5), 0)
+        details = self.descendant_details(path, process)
+        self.assertTrue(process_is_running(details["pid"]))
+        verifier.terminate(process)
+        self.assert_descendant_stopped(details)
+        verifier.terminate(process)
+        self.assert_descendant_stopped(details)
+
+    @unittest.skipUnless(os.name == "posix", "requires owned POSIX process groups")
+    def test_terminate_rejects_zero_negative_and_own_group(self):
+        for pid in (0, -1, os.getpgrp()):
+            with self.subTest(pid=pid), patch.object(verifier.os, "killpg") as killpg:
+                process = Mock(pid=pid)
+                with self.assertRaisesRegex(ValueError, "process group"):
+                    verifier.terminate(process)
+                killpg.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "requires owned POSIX process groups")
+    def test_gateway_failure_cleans_exited_leaders_descendant(self):
+        program, path = self.descendant_program("success")
+
+        def start(_arguments, **keywords):
+            process = self.start_process([sys.executable, "-c", program], **keywords)
+            process.wait(timeout=5)
+            return process
+
+        with patch.object(verifier, "fixture_server", return_value=nullcontext("unused")), \
+                patch.object(verifier.subprocess, "check_output", return_value="fixture"), \
+                patch.object(verifier.subprocess, "Popen", side_effect=start):
+            with self.assertRaisesRegex(ValueError, "gateway exited before readiness"):
+                verifier.verify(sys.executable, include_clients=False)
+        details = self.descendant_details(path, self.processes[-1])
+        self.assertEqual(self.processes[-1].returncode, 0)
+        self.assert_descendant_stopped(details)
+
+
+if __name__ == "__main__":
+    unittest.main()
