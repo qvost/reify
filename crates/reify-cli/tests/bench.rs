@@ -181,7 +181,7 @@ fn real_chromium_benchmark_checks_both_sides_and_same_run_reports() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format_version"], 1);
+    assert_eq!(report["format_version"], 2);
     assert_eq!(report["status"], "complete");
     assert_eq!(report["scenario"], "catalog-v1");
     assert_eq!(
@@ -194,13 +194,41 @@ fn real_chromium_benchmark_checks_both_sides_and_same_run_reports() {
     assert_eq!(report["trials"][0]["order"][0], "reify");
     assert_eq!(report["trials"][1]["order"][0], "browser");
     for lane in ["reify", "browser"] {
-        assert_eq!(report["summary"][lane]["cold_ns"]["count"], 2);
+        let readiness = &report["summary"][lane]["mount_ns"];
+        assert_eq!(
+            readiness["startup_inclusive"]["count"],
+            if lane == "reify" { 1 } else { 2 }
+        );
+        if lane == "reify" {
+            assert_eq!(readiness["pooled_browser_fresh_context"]["count"], 1);
+        } else {
+            assert!(readiness["pooled_browser_fresh_context"].is_null());
+        }
+        assert!(readiness["no_browser"].is_null());
+        assert!(report["summary"][lane].get("cold_ns").is_none());
         assert_eq!(report["summary"][lane]["warm_ns"]["count"], 4);
         assert_eq!(report["summary"][lane]["checked_timed_calls"], 4);
         assert_eq!(report["summary"][lane]["checked_warmup_calls"], 2);
         assert_eq!(report["summary"][lane]["errors"], 0);
-        for trial in report["trials"].as_array().unwrap() {
+        for (index, trial) in report["trials"].as_array().unwrap().iter().enumerate() {
             let measurement = &trial[lane];
+            let launched = lane == "browser" || index == 0;
+            assert_eq!(
+                measurement["mount"]["readiness"],
+                if launched {
+                    "startup_inclusive"
+                } else {
+                    "pooled_browser_fresh_context"
+                }
+            );
+            assert_eq!(
+                measurement["mount"]["browser_work"]["browser_launches"],
+                u64::from(launched)
+            );
+            assert_eq!(
+                measurement["mount"]["browser_work"]["browser_reuses"],
+                u64::from(!launched)
+            );
             assert_eq!(
                 measurement["work"]["final_counts"]["pages"],
                 if lane == "reify" { 2 } else { 1 }
@@ -213,7 +241,7 @@ fn real_chromium_benchmark_checks_both_sides_and_same_run_reports() {
                 blake3::hash(text.as_bytes()).to_hex().to_string()
             );
             assert!(context["tokens"].as_u64().unwrap() > 0);
-            assert!(measurement["cold_ns"].as_u64().unwrap() > 0);
+            assert!(measurement["mount"]["elapsed_ns"].as_u64().unwrap() > 0);
             assert_eq!(
                 measurement["schema_score"]["cases"]
                     .as_array()
@@ -242,7 +270,8 @@ fn real_chromium_benchmark_checks_both_sides_and_same_run_reports() {
     );
     let markdown = std::fs::read_to_string(path.join("report.md")).unwrap();
     for part in [
-        "| Cold p50 (ms) |",
+        "| Startup-inclusive | 1 |",
+        "| Pooled browser, fresh context | 1 |",
         "| Warm p95 (ms) |",
         "| Input schema classification accuracy |",
         "| Errors | 0 | 0 |",
@@ -251,6 +280,8 @@ fn real_chromium_benchmark_checks_both_sides_and_same_run_reports() {
     ] {
         assert!(markdown.contains(part), "missing {part}");
     }
+    assert!(!markdown.contains("Cold"));
+    assert!(!markdown.contains("Independent trials"));
     std::fs::remove_dir_all(path).unwrap();
 }
 

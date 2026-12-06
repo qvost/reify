@@ -3,6 +3,7 @@ use super::{
     fixture::{Counts, LabelledInput},
 };
 use crate::args::BenchFormat;
+use reify_probe::ProbeDiagnostics;
 use serde::Serialize;
 use serde_json::Value;
 use tiktoken_rs::CoreBPE;
@@ -43,12 +44,70 @@ pub(super) struct Trial {
 }
 #[derive(Serialize)]
 pub(super) struct Measurement {
-    pub cold_ns: u64,
+    pub mount: Mount,
     pub warm: Vec<Sample>,
     pub discovery_context: Context,
     pub input_schema: Value,
     pub schema_score: SchemaScore,
     pub work: Work,
+}
+impl Measurement {
+    pub fn new(
+        mount: Mount,
+        warm: Vec<Sample>,
+        discovery_context: Context,
+        input_schema: Value,
+        cases: &[LabelledInput],
+        work: Work,
+    ) -> Result<Self, CliError> {
+        let schema_score = classify(&input_schema, cases)?;
+        Ok(Self {
+            mount,
+            warm,
+            discovery_context,
+            input_schema,
+            schema_score,
+            work,
+        })
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Readiness {
+    StartupInclusive,
+    PooledBrowserFreshContext,
+    NoBrowser,
+}
+impl Readiness {
+    fn label(self) -> &'static str {
+        match self {
+            Self::StartupInclusive => "Startup-inclusive",
+            Self::PooledBrowserFreshContext => "Pooled browser, fresh context",
+            Self::NoBrowser => "No browser",
+        }
+    }
+}
+#[derive(Serialize)]
+pub(super) struct Mount {
+    pub elapsed_ns: u64,
+    pub readiness: Readiness,
+    pub browser_work: ProbeDiagnostics,
+}
+impl Mount {
+    pub fn new(elapsed_ns: u64, browser_work: ProbeDiagnostics) -> Self {
+        let readiness = if browser_work.browser_launches > 0 {
+            Readiness::StartupInclusive
+        } else if browser_work.browser_reuses > 0 {
+            Readiness::PooledBrowserFreshContext
+        } else {
+            Readiness::NoBrowser
+        };
+        Self {
+            elapsed_ns,
+            readiness,
+            browser_work,
+        }
+    }
 }
 #[derive(Serialize)]
 pub(super) struct Sample {
@@ -187,7 +246,7 @@ pub(super) fn statistics(values: &[u64]) -> Result<Statistics, CliError> {
 }
 #[derive(Serialize)]
 pub(super) struct LaneSummary {
-    pub cold_ns: Statistics,
+    pub mount_ns: ReadinessSummary,
     pub warm_ns: Statistics,
     pub discovery_context_tokens: Statistics,
     pub schema_counts: Classification,
@@ -196,6 +255,21 @@ pub(super) struct LaneSummary {
     pub checked_warmup_calls: u64,
     pub discovery_api_calls: u64,
     pub errors: u64,
+}
+#[derive(Serialize)]
+pub(super) struct ReadinessSummary {
+    pub startup_inclusive: Option<Statistics>,
+    pub pooled_browser_fresh_context: Option<Statistics>,
+    pub no_browser: Option<Statistics>,
+}
+impl ReadinessSummary {
+    fn get(&self, readiness: Readiness) -> Option<&Statistics> {
+        match readiness {
+            Readiness::StartupInclusive => self.startup_inclusive.as_ref(),
+            Readiness::PooledBrowserFreshContext => self.pooled_browser_fresh_context.as_ref(),
+            Readiness::NoBrowser => self.no_browser.as_ref(),
+        }
+    }
 }
 #[derive(Serialize)]
 pub(super) struct Summary {
@@ -207,7 +281,9 @@ impl Summary {
         fn lane<'a>(
             measurements: impl Iterator<Item = &'a Measurement>,
         ) -> Result<LaneSummary, CliError> {
-            let mut cold = Vec::new();
+            let mut startup = Vec::new();
+            let mut pooled = Vec::new();
+            let mut no_browser = Vec::new();
             let mut warm = Vec::new();
             let mut tokens = Vec::new();
             let mut schema_counts = Classification::default();
@@ -215,7 +291,12 @@ impl Summary {
             let mut warmup = 0;
             let mut discovery = 0;
             for measurement in measurements {
-                cold.push(measurement.cold_ns);
+                match measurement.mount.readiness {
+                    Readiness::StartupInclusive => &mut startup,
+                    Readiness::PooledBrowserFreshContext => &mut pooled,
+                    Readiness::NoBrowser => &mut no_browser,
+                }
+                .push(measurement.mount.elapsed_ns);
                 warm.extend(measurement.warm.iter().map(|sample| sample.elapsed_ns));
                 tokens.push(measurement.discovery_context.tokens as u64);
                 schema_counts.add(measurement.schema_score.counts);
@@ -224,7 +305,17 @@ impl Summary {
                 discovery += measurement.work.discovery_api_calls;
             }
             Ok(LaneSummary {
-                cold_ns: statistics(&cold)?,
+                mount_ns: ReadinessSummary {
+                    startup_inclusive: (!startup.is_empty())
+                        .then(|| statistics(&startup))
+                        .transpose()?,
+                    pooled_browser_fresh_context: (!pooled.is_empty())
+                        .then(|| statistics(&pooled))
+                        .transpose()?,
+                    no_browser: (!no_browser.is_empty())
+                        .then(|| statistics(&no_browser))
+                        .transpose()?,
+                },
                 warm_ns: statistics(&warm)?,
                 discovery_context_tokens: statistics(&tokens)?,
                 schema_counts,
@@ -262,7 +353,8 @@ impl Report {
             )
         };
         let mut text = format!(
-            "# Reify reproducible benchmark\n\nScenario `{}`; fixture BLAKE3 `{}`.\n\n{}; {}/{}; Reify {}; debug assertions {}; {} logical CPUs.\n\n{} trials per side, {} checked warm calls per trial, {} ms pacing outside timing. Percentiles use nearest rank (ceil(p × n) − 1).\n\n| Metric | Reify HTTP MCP | Chromium form / DOM constraints |\n| --- | ---: | ---: |\n| Cold p50 (ms) | {} | {} |\n| Cold p95 (ms) | {} | {} |\n| Cold min–max (ms) | {}–{} | {}–{} |\n| Warm p50 (ms) | {} | {} |\n| Warm p95 (ms) | {} | {} |\n| Warm min–max (ms) | {}–{} | {}–{} |\n| Discovery context tokens, median | {} | {} |\n| Context tokens, min–max | {}–{} | {}–{} |\n| Input schema classification accuracy | {} | {} |\n| False accepts / false rejects | {} / {} | {} / {} |\n| Checked timed upstream calls | {} | {} |\n| Checked warmup upstream calls | {} | {} |\n| Discovery upstream calls | {} | {} |\n| Errors | 0 | 0 |\n\n## Independent trials\n\n| Trial | First side | Reify cold ms | Browser cold ms | Reify warm p50 ms | Browser warm p50 ms |\n| --- | --- | ---: | ---: | ---: | ---: |\n",
+            "# Reify reproducible benchmark\n\nReport format {}. Scenario `{}`; fixture BLAKE3 `{}`.\n\n{}; {}/{}; Reify {}; debug assertions {}; {} logical CPUs.\n\n{} paired trials, {} checked warm calls per trial, {} ms pacing outside timing. Percentiles use nearest rank (ceil(p * n) - 1). Readiness groups perform different work; no startup speed ratio is implied.\n\n## Mount readiness\n\n| Readiness | Reify count | Reify p50 ms | Reify p95 ms | Reify min to max ms | Browser count | Browser p50 ms | Browser p95 ms | Browser min to max ms |\n| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- |\n",
+            self.format_version,
             self.scenario,
             self.fixture_blake3,
             self.environment.chromium,
@@ -277,41 +369,45 @@ impl Report {
             self.configuration.iterations,
             self.configuration.warm_calls,
             self.configuration.pace_ms,
-            ms(r.cold_ns.p50),
-            ms(b.cold_ns.p50),
-            ms(r.cold_ns.p95),
-            ms(b.cold_ns.p95),
-            ms(r.cold_ns.min),
-            ms(r.cold_ns.max),
-            ms(b.cold_ns.min),
-            ms(b.cold_ns.max),
-            ms(r.warm_ns.p50),
-            ms(b.warm_ns.p50),
-            ms(r.warm_ns.p95),
-            ms(b.warm_ns.p95),
-            ms(r.warm_ns.min),
-            ms(r.warm_ns.max),
-            ms(b.warm_ns.min),
-            ms(b.warm_ns.max),
-            r.discovery_context_tokens.p50,
-            b.discovery_context_tokens.p50,
-            r.discovery_context_tokens.min,
-            r.discovery_context_tokens.max,
-            b.discovery_context_tokens.min,
-            b.discovery_context_tokens.max,
-            score(r),
-            score(b),
-            r.schema_counts.false_positive,
-            r.schema_counts.false_negative,
-            b.schema_counts.false_positive,
-            b.schema_counts.false_negative,
-            r.checked_timed_calls,
-            b.checked_timed_calls,
-            r.checked_warmup_calls,
-            b.checked_warmup_calls,
-            r.discovery_api_calls,
-            b.discovery_api_calls,
         );
+        for readiness in [
+            Readiness::StartupInclusive,
+            Readiness::PooledBrowserFreshContext,
+            Readiness::NoBrowser,
+        ] {
+            let cells = |lane: &LaneSummary| match lane.mount_ns.get(readiness) {
+                Some(stats) => format!(
+                    "{} | {} | {} | {} to {}",
+                    stats.count,
+                    ms(stats.p50),
+                    ms(stats.p95),
+                    ms(stats.min),
+                    ms(stats.max)
+                ),
+                None => "0 | n/a | n/a | n/a".into(),
+            };
+            text.push_str(&format!(
+                "| {} | {} | {} |\n",
+                readiness.label(),
+                cells(r),
+                cells(b)
+            ));
+        }
+        text.push_str(&format!(
+            "\n## Warm calls and quality\n\n| Metric | Reify HTTP MCP | Chromium form / DOM constraints |\n| --- | ---: | ---: |\n| Warm p50 (ms) | {} | {} |\n| Warm p95 (ms) | {} | {} |\n| Warm min to max (ms) | {} to {} | {} to {} |\n| Discovery context tokens, median | {} | {} |\n| Context tokens, min to max | {} to {} | {} to {} |\n| Input schema classification accuracy | {} | {} |\n| False accepts / false rejects | {} / {} | {} / {} |\n| Checked timed upstream calls | {} | {} |\n| Checked warmup upstream calls | {} | {} |\n| Discovery upstream calls | {} | {} |\n| Errors | 0 | 0 |\n\n## Paired trials\n\n| Trial | First side | Reify readiness | Reify mount ms | Browser readiness | Browser mount ms | Reify warm p50 ms | Browser warm p50 ms |\n| --- | --- | --- | ---: | --- | ---: | ---: | ---: |\n",
+            ms(r.warm_ns.p50), ms(b.warm_ns.p50),
+            ms(r.warm_ns.p95), ms(b.warm_ns.p95),
+            ms(r.warm_ns.min), ms(r.warm_ns.max), ms(b.warm_ns.min), ms(b.warm_ns.max),
+            r.discovery_context_tokens.p50, b.discovery_context_tokens.p50,
+            r.discovery_context_tokens.min, r.discovery_context_tokens.max,
+            b.discovery_context_tokens.min, b.discovery_context_tokens.max,
+            score(r), score(b),
+            r.schema_counts.false_positive, r.schema_counts.false_negative,
+            b.schema_counts.false_positive, b.schema_counts.false_negative,
+            r.checked_timed_calls, b.checked_timed_calls,
+            r.checked_warmup_calls, b.checked_warmup_calls,
+            r.discovery_api_calls, b.discovery_api_calls,
+        ));
         for trial in &self.trials {
             let rw = statistics(
                 &trial
@@ -330,11 +426,13 @@ impl Report {
                     .collect::<Vec<_>>(),
             )?;
             text.push_str(&format!(
-                "| {} | {} | {} | {} | {} | {} |\n",
+                "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
                 trial.iteration,
                 trial.order[0],
-                ms(trial.reify.cold_ns),
-                ms(trial.browser.cold_ns),
+                trial.reify.mount.readiness.label(),
+                ms(trial.reify.mount.elapsed_ns),
+                trial.browser.mount.readiness.label(),
+                ms(trial.browser.mount.elapsed_ns),
                 ms(rw.p50),
                 ms(bw.p50)
             ));
@@ -343,7 +441,7 @@ impl Report {
         for scope in &self.scopes {
             text.push_str(&format!("- {scope}\n"));
         }
-        text.push_str("\nJSON retains every raw sample, complete token input, hashes, schemas, labelled cases, classification outcomes, environment, and work counters. Any failed request, incorrect result, missing upstream work, or failed cleanup aborts the command without a successful report.\n");
+        text.push_str("\nJSON retains every raw sample, complete token input, hashes, schemas, labelled cases, classification outcomes, environment, browser acquisitions, and work counters. Oversized contexts and imperfect schema classifications remain measured quality results. Any failed request, incorrect result, missing upstream work, or failed cleanup aborts the command without a successful report.\n");
         Ok(text)
     }
 }
@@ -352,6 +450,206 @@ impl Report {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn measurement(elapsed_ns: u64, browser_work: ProbeDiagnostics) -> Measurement {
+        let tokenizer = tiktoken_rs::cl100k_base().unwrap();
+        let cases = super::super::fixture::labelled_inputs().unwrap();
+        Measurement::new(
+            Mount::new(elapsed_ns, browser_work),
+            vec![Sample {
+                query: "checked".into(),
+                elapsed_ns: 7,
+                response_blake3: "checked".into(),
+                response_bytes: 1,
+                completed_upstream_calls: 1,
+            }],
+            Context::new(
+                "test tools JSON",
+                json!([{
+                    "name":"search", "description":"extra context ".repeat(400), "inputSchema":{}
+                }])
+                .to_string(),
+                &tokenizer,
+            ),
+            json!({}),
+            &cases,
+            Work {
+                discovery_api_calls: 2,
+                warmup_api_calls: 1,
+                timed_api_calls: 1,
+                final_counts: Counts {
+                    pages: 2,
+                    api_requests: 4,
+                    api_successes: 4,
+                    api_errors: 0,
+                },
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn readiness_distributions_keep_counts_values_and_quantiles_separate() {
+        let trials: Vec<_> = [1000, 40, 10, 30, 20, 5]
+            .into_iter()
+            .enumerate()
+            .map(|(i, elapsed)| {
+                let work = match i {
+                    0 => ProbeDiagnostics {
+                        browser_launches: 1,
+                        browser_reuses: 1,
+                    },
+                    5 => ProbeDiagnostics::default(),
+                    _ => ProbeDiagnostics {
+                        browser_launches: 0,
+                        browser_reuses: 1,
+                    },
+                };
+                Trial {
+                    iteration: i as u16 + 1,
+                    order: ["reify", "browser"],
+                    reify: measurement(elapsed, work),
+                    browser: measurement(
+                        (i as u64 + 1) * 100,
+                        ProbeDiagnostics {
+                            browser_launches: 1,
+                            browser_reuses: 0,
+                        },
+                    ),
+                }
+            })
+            .collect();
+        assert_eq!(trials[0].reify.mount.readiness, Readiness::StartupInclusive);
+        let summary = Summary::from_trials(&trials).unwrap();
+        let startup = summary.reify.mount_ns.startup_inclusive.as_ref().unwrap();
+        assert_eq!(
+            (
+                startup.count,
+                startup.min,
+                startup.max,
+                startup.p50,
+                startup.p95
+            ),
+            (1, 1000, 1000, 1000, 1000)
+        );
+        let pooled = summary
+            .reify
+            .mount_ns
+            .pooled_browser_fresh_context
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (pooled.count, pooled.min, pooled.max, pooled.p50, pooled.p95),
+            (4, 10, 40, 20, 40)
+        );
+        assert_eq!(pooled.mean, 25.0);
+        let no_browser = summary.reify.mount_ns.no_browser.as_ref().unwrap();
+        assert_eq!((no_browser.count, no_browser.p50), (1, 5));
+        let baseline = summary.browser.mount_ns.startup_inclusive.as_ref().unwrap();
+        assert_eq!(
+            (
+                baseline.count,
+                baseline.min,
+                baseline.max,
+                baseline.p50,
+                baseline.p95
+            ),
+            (6, 100, 600, 300, 600)
+        );
+        assert!(
+            summary
+                .browser
+                .mount_ns
+                .pooled_browser_fresh_context
+                .is_none()
+        );
+        assert!(summary.browser.mount_ns.no_browser.is_none());
+        assert_eq!(summary.reify.warm_ns.count, 6);
+    }
+
+    #[test]
+    fn measurement_collection_retains_oversized_context_and_imperfect_quality_on_both_lanes() {
+        let trials = vec![Trial {
+            iteration: 1,
+            order: ["reify", "browser"],
+            reify: measurement(
+                17,
+                ProbeDiagnostics {
+                    browser_launches: 1,
+                    browser_reuses: 0,
+                },
+            ),
+            browser: measurement(
+                23,
+                ProbeDiagnostics {
+                    browser_launches: 1,
+                    browser_reuses: 0,
+                },
+            ),
+        }];
+        let expected_tokens = trials[0].reify.discovery_context.tokens;
+        assert!(expected_tokens >= 280);
+        let summary = Summary::from_trials(&trials).unwrap();
+        let report = Report {
+            format_version: 2,
+            status: "complete",
+            scenario: "catalog-v1",
+            fixture_blake3: "test".into(),
+            harness_blake3: "test".into(),
+            cargo_lock_blake3: "test".into(),
+            environment: Environment {
+                reify_version: "test",
+                started_at_utc: "test".into(),
+                os: "test",
+                architecture: "test",
+                logical_cpus: None,
+                debug_assertions: true,
+                chromium: "test".into(),
+                load_average_at_start: None,
+                load_average_at_end: None,
+            },
+            configuration: Configuration {
+                iterations: 1,
+                warm_calls: 1,
+                pace_ms: 0,
+                operation_timeout_ms: 1000,
+                warm_browser_pool_reuse: true,
+            },
+            scopes: Vec::new(),
+            schema_cases: super::super::fixture::labelled_inputs().unwrap(),
+            trials,
+            summary,
+        };
+        let json: Value = serde_json::from_str(&report.render(BenchFormat::Json).unwrap()).unwrap();
+        for lane in ["reify", "browser"] {
+            assert_eq!(
+                json["trials"][0][lane]["discovery_context"]["tokens"],
+                expected_tokens
+            );
+            assert_eq!(
+                json["trials"][0][lane]["schema_score"]["cases"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                20
+            );
+            assert_eq!(json["summary"][lane]["schema_accuracy"], 0.5);
+            assert_eq!(json["summary"][lane]["schema_counts"]["false_positive"], 10);
+            assert_eq!(
+                json["summary"][lane]["discovery_context_tokens"]["p50"],
+                expected_tokens
+            );
+        }
+        let markdown = report.render(BenchFormat::Markdown).unwrap();
+        assert!(markdown.contains("50.0% (10/20)"));
+        assert!(markdown.contains(&format!(
+            "| Discovery context tokens, median | {expected_tokens} | {expected_tokens} |"
+        )));
+        assert!(markdown.contains(
+            "| Pooled browser, fresh context | 0 | n/a | n/a | n/a | 0 | n/a | n/a | n/a |"
+        ));
+        assert!(!markdown.contains("Cold"));
+    }
     #[test]
     fn percentiles_are_nearest_rank_and_reject_empty_samples() {
         assert!(statistics(&[]).is_err());

@@ -9,7 +9,7 @@ pub mod watch;
 use crate::{Cli, CliError, Command, failure, ui};
 use reify_core::domain::Target;
 use reify_core::profiles::registry::ProfileCatalog;
-use reify_probe::ProbeEngine;
+use reify_probe::{ProbeDiagnostics, ProbeEngine};
 use reify_server::{AppBuilder, ReifyServer, ReifyTelemetry, store::CachedApp};
 use reify_synth::SynthEngine;
 use reify_telemetry::{CompileStage, SpanOperation};
@@ -35,6 +35,8 @@ pub struct CompileMetrics {
     pub profile: Option<String>,
     /// Time spent resolving and preparing the profile.
     pub profile_match_ms: f64,
+    /// Browser acquisitions observed by this compilation's probe, zero for profiles.
+    pub probe_diagnostics: ProbeDiagnostics,
 }
 fn profile_listing(catalog: &ProfileCatalog) -> String {
     let mut output = String::new();
@@ -167,6 +169,7 @@ impl AppBuilder for CliBuilder {
                         synthesis_ms: 0,
                         profile: Some(profile.into()),
                         profile_match_ms: started.elapsed().as_secs_f64() * 1000.0,
+                        probe_diagnostics: ProbeDiagnostics::default(),
                     });
                     return Ok(app);
                 }
@@ -191,7 +194,10 @@ impl AppBuilder for CliBuilder {
                     reify_core::ReifyError::ExecutionError("compiler stopped".into())
                 })?;
                 let started = Instant::now();
-                let capture = self.probe.probe(&target, self.timeout).await;
+                let capture = self
+                    .probe
+                    .probe_with_diagnostics(&target, self.timeout)
+                    .await;
                 if let Some(telemetry) = &telemetry {
                     telemetry.record_compile(
                         CompileStage::Capture,
@@ -199,7 +205,7 @@ impl AppBuilder for CliBuilder {
                         capture.is_ok(),
                     );
                 }
-                let captured = capture?;
+                let (captured, probe_diagnostics) = capture?;
                 let capture_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
                 let frames = captured.frames.len();
                 let synth = self.synth.clone();
@@ -259,6 +265,7 @@ impl AppBuilder for CliBuilder {
                     synthesis_ms,
                     profile: None,
                     profile_match_ms: 0.0,
+                    probe_diagnostics,
                 });
                 Ok(app)
             })
@@ -735,6 +742,28 @@ pub async fn shutdown_signal() {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn profile_compilation_reports_no_browser_work() {
+        let metrics = Arc::new(Mutex::new(None));
+        let builder = CliBuilder {
+            probe: Arc::new(ProbeEngine::with_chromium("/missing/chromium")),
+            synth: Arc::new(SynthEngine::new()),
+            timeout: Duration::from_secs(1),
+            metrics: metrics.clone(),
+            slots: Arc::new(tokio::sync::Semaphore::new(2)),
+            profiles_enabled: true,
+            community_profiles: Arc::default(),
+            render_search: false,
+        };
+        builder
+            .build(Target::new("https://news.ycombinator.com", None).unwrap())
+            .await
+            .unwrap();
+        let metrics = metrics.lock().unwrap().clone().unwrap();
+        assert!(metrics.profile.is_some());
+        assert_eq!(metrics.probe_diagnostics, ProbeDiagnostics::default());
+    }
 
     struct DelayedBuilder {
         delay: Duration,

@@ -25,7 +25,7 @@ pub mod process;
 pub mod protocol;
 pub mod ssr;
 mod websocket;
-pub use engine::{ProbeEngine, ProbeOutput, RenderedDocument};
+pub use engine::{ProbeDiagnostics, ProbeEngine, ProbeOutput, RenderedDocument};
 use reify_core::ReifyError;
 fn failure(context: &str, error: impl std::fmt::Display) -> ReifyError {
     ReifyError::ExecutionError(format!("{context}: {error}"))

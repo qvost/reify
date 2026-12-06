@@ -47,20 +47,34 @@ compilation admission, validation, preparation and store implementations.
 Embedded profiles are disabled; every trial has a new server and empty store.
 
 Each trial runs both sides, alternating which side runs first. Each side gets
-its own fixture and fresh Chromium profile. Physical browser cleanup finishes
-before the next side, and before Reify warm calls. One verified untimed warmup
-precedes each side's timed calls. All requests are sequential.
+its own fixture. Reify shares one serialized Chromium pool across trials, with
+a fresh incognito context per probe and a new server and empty application store
+per trial. The browser baseline launches Chromium with a fresh profile for every
+trial. Baseline browser owners drop after each trial, while the Reify pool stays
+alive through warm calls and later mounts. Physical reaping can overlap later
+work. After all trials, the pool drops and physical cleanup must finish before
+a successful report. One verified untimed warmup precedes each side's timed
+calls. All requests are sequential.
 
 | Measurement | Reify | Browser baseline |
 | --- | --- | --- |
-| Cold readiness | Real HTTP bootstrap `tools/call(reify, fresh=true)` through completed JSON response, including live capture, synthesis and mount | Chromium launch, CDP attachment, navigation, both initial fetches and verified DOM result |
+| Startup-inclusive mount readiness | Real HTTP bootstrap `tools/call(reify, fresh=true)` through completed JSON response, including actual browser launch, live capture, synthesis and mount | Chromium launch, CDP attachment, navigation, both initial fetches and verified DOM result |
+| Pooled-browser fresh-context mount readiness | The same bootstrap and compilation with a reused Chromium process and a new incognito context, without a browser launch | No samples. Every baseline trial launches Chromium |
+| No-browser mount readiness | Explicit category for a probe with no browser acquisitions, such as an SSR-only path. Not expected for `catalog-v1` | No samples |
 | Warm dispatch | HTTP `tools/call` with existing mount/client, schema validation, production cache/resilience/transport, full content read and equality check | CDP fills the actual form and calls `requestSubmit`, awaits its fetch/render, extracts all rows from DOM and checks equality |
 | Discovery context tokens | Compact actual `tools/list.result.tools` JSON, including the bootstrap tool | Rendered `document.body.outerHTML` with script/style/noscript nodes removed |
 | Input schema accuracy | Actual input schema returned by `tools/list` | Explicit baseline mapping live required text/search controls and select options to JSON Schema |
 
-These cold operations do different work. Empty application stores and fresh
-browser profiles do not imply cold OS caches, DNS, or a fresh Reify executable.
-No cold speed ratio is inferred. The contexts also convey different
+These readiness categories do different work. Reify records launches and reuse
+acquisitions for each actual probe call. The first pool acquisition launches
+Chromium. Later acquisitions normally reuse it, but idle expiry, recycling,
+process death, or failed CDP discovery can cause another launch. Any call with a
+launch is startup-inclusive, even if it first acquired a reused process. A call
+with reuse and no launch is pooled-browser fresh-context. Zero browser work has
+its own category. Classification uses these observations, never trial number or
+elapsed time. Empty application stores and fresh browser contexts do not imply
+cold OS caches, DNS, or a fresh Reify executable. OS caches remain warm between
+trials and harness invocations. No startup speed ratio is inferred. The contexts also convey different
 information; their token counts are not complete agent bills. This workload
 has no screenshots, vision/model calls, action planning, WAN traffic, TLS, QUIC,
 external DNS, authentication, mutations, or concurrent users. It cannot establish
@@ -72,7 +86,7 @@ Both warm sides include request construction, full parsing and exact result
 comparison; hashes and independent counter checks follow the timing boundary.
 Benchmark-owned cancellation guards wrap both local routers, and fixture counters
 add instrumentation costs. The raw samples retain those measured boundaries.
-The probe's observation windows remain part of cold mount cost. CDP commands
+The probe's observation windows remain part of mount cost. CDP commands
 retain their existing five-second limit; `--timeout` bounds each higher-level
 operation. Server compilation and upstream policies retain their own limits.
 
@@ -118,11 +132,41 @@ category enum. Missing constraints must appear as false accepts, rather than
 being hidden by testing only the traffic used for inference. Repeating the same
 corpus across trials does not add independent schema coverage. These scores
 measure input classification, not response schema induction or execution success.
+Contexts of 280 tokens or more and imperfect classifications remain measured
+quality results on both sides. They do not abort collection. Exact task output,
+selected operation, upstream work, protocol validity, timeouts, and cleanup
+remain strict execution checks.
+
+## Catalog report compatibility
+
+The corrected `catalog-v1` report uses `format_version: 2`. Consumers must check
+both `scenario` and `format_version`. Other benchmark suites keep their existing
+formats. Each measurement replaces version 1's `cold_ns` with `mount`, containing
+`elapsed_ns`, `readiness`, and `browser_work`. Browser work retains per-call
+`browser_launches` and `browser_reuses`, including CDP recovery acquisitions.
+Readiness is `startup_inclusive`, `pooled_browser_fresh_context`, or `no_browser`.
+
+Each lane summary replaces `cold_ns` with `mount_ns`, which has one optional
+statistics object per readiness value. An absent category is JSON `null` and
+appears as count zero with `n/a` quantiles in Markdown. Samples from different
+readiness categories never share a mount distribution. Warm API call statistics
+remain in `warm_ns`. Version 1 artifacts lack observed browser acquisitions and
+can combine startup and pooled mounts. They cannot be relabelled as version 2
+or split by trial index. Historical artifacts and numbers below retain their
+original format and interpretation.
+
+This remains a controlled CDP comparison. An actual Playwright MCP comparison
+and resource profiling are separate future work.
 
 ## Repetitions and interpretation
 
-Defaults are five independent cold trials per side and twenty warm calls per
-trial. Both sides pause 100 ms **outside** timing before each timed call. This
+Defaults are five paired trials and twenty warm calls per side per trial.
+Within one invocation, Reify normally contributes one startup-inclusive mount
+and four pooled-browser fresh-context mounts. The baseline contributes five
+startup-inclusive readiness samples. Later Reify mounts request the same pool,
+so they are not independent browser-start observations. Separate harness
+invocations provide independent initial process-start observations, while OS
+caches can stay warm. Both sides pause 100 ms **outside** timing before each timed call. This
 keeps offered load below the production origin policy's ten calls per second;
 the rate limit itself is not disabled. Set `--pace-ms 0` to include burst/queue
 behavior deliberately, and retain that setting with any numbers you publish.
@@ -138,9 +182,11 @@ per operation. Long trials still obey the production mount TTL and can fail if
 the mount expires; the harness never refreshes a supposedly warm sample silently.
 
 Summaries report count, mean, min/max, p50 and p95. Percentiles are nearest rank,
-`ceil(percentile × count) - 1` in sorted zero-based samples. Five cold samples
-cannot establish robust tails; cold p95 is the maximum. Warm samples from the
-same trial share a connection and mount, and are not independent cold runs.
+`ceil(percentile × count) - 1` in sorted zero-based samples. Mount statistics
+are separate for each readiness category and lane. A default invocation has only
+one Reify startup sample. Small groups cannot establish robust tails, and p95
+is the maximum for groups of fewer than twenty samples. Warm samples from the
+same trial share a connection and mount, and are not independent mount runs.
 JSON preserves trial order, per-trial samples, package version, OS/architecture,
 logical CPU count, debug assertions, Chromium version, available Linux load
 averages, and fixture/harness/lockfile hashes. Keep the command, host details and
@@ -153,12 +199,19 @@ sha256sum ./target/release/reify
 ```
 
 Use release builds and an otherwise quiet machine. Unset `RUST_LOG` to use the
-default warning filter; verbose logging can change measured costs. Record at least five trials
-and inspect their ranges before claiming a difference. Profile a separate run
+default warning filter; verbose logging can change measured costs. Collect at
+least five independent release experiments after competing builds stop, retain
+the per-readiness counts, and inspect the ranges before publishing performance
+numbers. Profile a separate run
 before attributing any difference to a subsystem; the benchmark itself does not
 prove a latency bottleneck or a causal performance gain.
 
 ## Sprint #2 verified release run
+
+The release measurements from this section onward are historical. Their original
+catalog format predates version 2. Where a run reused the Reify pool, its combined
+cold statistic can include different readiness states. The values below remain
+unchanged and do not constitute corrected version 2 evidence.
 
 On November 27, 2026 at 16:15:49 UTC, a Linux x86-64 host with 16 logical CPUs
 (Intel Core i7-13620H), kernel 7.3.4-arch1-1, and the powersave governor ran the

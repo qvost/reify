@@ -165,12 +165,15 @@ mod pool_tests {
         let temp = Temp::new();
         let pool = pool(temp.browser(), 2, Duration::from_secs(60));
         let first = pool.acquire().await.unwrap();
+        assert!(first.launched());
         let first_pid = first.process_id().unwrap();
         drop(first);
         let second = pool.acquire().await.unwrap();
+        assert!(!second.launched());
         assert_eq!(second.process_id(), Some(first_pid));
         drop(second);
         let third = pool.acquire().await.unwrap();
+        assert!(third.launched());
         let third_pid = third.process_id().unwrap();
         assert_ne!(third_pid, first_pid);
         drop(third);
@@ -192,12 +195,14 @@ mod pool_tests {
         wait_until_reaped(first_pid).await;
         let second = pool.acquire().await.unwrap();
         let second_pid = second.process_id().unwrap();
+        assert!(second.launched());
         assert_ne!(second_pid, first_pid);
         let mut second = second;
         second.context_opening();
         drop(second);
         let third = pool.acquire().await.unwrap();
         assert_ne!(third.process_id(), Some(second_pid));
+        assert!(third.launched());
         drop(third);
         drop(pool);
         tokio::task::spawn_blocking(|| wait_for_cleanup(Duration::from_secs(3)))
@@ -229,6 +234,7 @@ mod pool_tests {
         .await
         .unwrap();
         let replacement_pid = replacement.process_id().unwrap();
+        assert!(replacement.launched());
         drop(replacement);
         drop(pool);
         tokio::task::spawn_blocking(|| wait_for_cleanup(Duration::from_secs(3)))

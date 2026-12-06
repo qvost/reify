@@ -372,6 +372,7 @@ struct BrowserPoolState {
 
 pub(crate) struct BrowserLease {
     state: OwnedMutexGuard<BrowserPoolState>,
+    launched: bool,
     max_probes: NonZeroUsize,
     idle_ttl: Duration,
     idle_changed: Arc<Notify>,
@@ -463,7 +464,8 @@ impl BrowserPool {
             state.probes = 0;
             state.idle_since = None;
         }
-        if state.process.is_none() {
+        let launched = state.process.is_none();
+        if launched {
             state.process = Some(
                 ChromiumProcess::launch_pooled_in(self.inner.binary.clone(), OWNERS.clone())
                     .await?,
@@ -472,6 +474,7 @@ impl BrowserPool {
         state.idle_since = None;
         Ok(BrowserLease {
             state,
+            launched,
             max_probes: self.inner.max_probes,
             idle_ttl: self.inner.idle_ttl,
             idle_changed: self.inner.idle_changed.clone(),
@@ -482,6 +485,10 @@ impl BrowserPool {
 }
 
 impl BrowserLease {
+    pub(crate) fn launched(&self) -> bool {
+        self.launched
+    }
+
     pub(crate) fn endpoint(&self) -> Result<&Url, ReifyError> {
         self.state
             .process

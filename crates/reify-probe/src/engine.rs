@@ -138,6 +138,23 @@ pub struct RenderedDocument {
     /// Sanitized outer HTML bounded to `MAX_RENDERED_HTML` UTF-8 bytes.
     pub html: Arc<str>,
 }
+/// Browser work attributable to one probe call, including connection recovery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ProbeDiagnostics {
+    /// Successful browser launches acquired by this call, pooled or unpooled.
+    pub browser_launches: u32,
+    /// Acquisitions of an existing pooled process, even if connection later fails.
+    pub browser_reuses: u32,
+}
+impl ProbeDiagnostics {
+    fn record_acquisition(&mut self, launched: bool) {
+        if launched {
+            self.browser_launches += 1;
+        } else {
+            self.browser_reuses += 1;
+        }
+    }
+}
 /// Result of one isolated navigation and network observation window.
 pub struct ProbeOutput {
     /// Candidate high-value internal links from the landing document.
@@ -230,6 +247,17 @@ impl ProbeEngine {
         target: &Target,
         timeout: Duration,
     ) -> Result<ProbeOutput, ReifyError> {
+        self.probe_with_diagnostics(target, timeout)
+            .await
+            .map(|(output, _)| output)
+    }
+    /// Probe with per-call browser acquisitions. SSR-only probes report zero work.
+    /// Counts include both acquisitions when a failed CDP connection is replaced.
+    pub async fn probe_with_diagnostics(
+        &self,
+        target: &Target,
+        timeout: Duration,
+    ) -> Result<(ProbeOutput, ProbeDiagnostics), ReifyError> {
         if let Some(bridge) = reify_bridge::BridgeClient::from_env_for_tenant(&self.tenant)? {
             let started = Instant::now();
             let initial_auth = tokio::time::timeout(timeout, bridge.auth_for(&target.url))
@@ -242,11 +270,11 @@ impl ProbeEngine {
             let remaining = timeout
                 .checked_sub(started.elapsed())
                 .ok_or_else(|| failure("probe", "deadline exceeded"))?;
-            let mut output = configured
+            let (mut output, diagnostics) = configured
                 .probe_with_ssr(target, remaining, configured.ssr.probe(target))
                 .await?;
             output.duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-            return Ok(output);
+            return Ok((output, diagnostics));
         }
         self.probe_with_ssr(target, timeout, self.ssr.probe(target))
             .await
@@ -256,7 +284,7 @@ impl ProbeEngine {
         target: &Target,
         timeout: Duration,
         fast_path: impl std::future::Future<Output = Option<ProbeOutput>>,
-    ) -> Result<ProbeOutput, ReifyError> {
+    ) -> Result<(ProbeOutput, ProbeDiagnostics), ReifyError> {
         if timeout.is_zero() {
             return Err(failure("probe", "deadline exceeded"));
         }
@@ -267,15 +295,16 @@ impl ProbeEngine {
         )?;
         let started = Instant::now();
         tokio::time::timeout(timeout, async {
+            let mut diagnostics = ProbeDiagnostics::default();
             let budget = (timeout / 4).min(Duration::from_millis(500));
             let mut output = if self.initial_auth.is_some()
                 || crate::mutation::requested(target.goal.as_deref())
             {
-                self.run(target).await?
+                self.run(target, &mut diagnostics).await?
             } else {
                 match tokio::time::timeout(budget, fast_path).await {
                     Ok(Some(output)) => output,
-                    _ => self.run(target).await?,
+                    _ => self.run(target, &mut diagnostics).await?,
                 }
             };
             if output.site_type() == SiteType::StaticDocument
@@ -303,22 +332,32 @@ impl ProbeEngine {
                 };
             }
             output.duration_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-            Ok(output)
+            Ok((output, diagnostics))
         })
         .await
         .map_err(|_| failure("probe", "deadline exceeded"))?
     }
-    async fn run(&self, target: &Target) -> Result<ProbeOutput, ReifyError> {
+    async fn run(
+        &self,
+        target: &Target,
+        diagnostics: &mut ProbeDiagnostics,
+    ) -> Result<ProbeOutput, ReifyError> {
         let started = Instant::now();
         let mut lease = match &self.pool {
-            Some(pool) => Some(pool.acquire().await?),
+            Some(pool) => {
+                let lease = pool.acquire().await?;
+                diagnostics.record_acquisition(lease.launched());
+                Some(lease)
+            }
             None => None,
         };
         let process = if lease.is_none() {
-            Some(match &self.binary {
+            let process = match &self.binary {
                 Some(binary) => ChromiumProcess::launch(binary).await?,
                 None => ChromiumProcess::discover_and_launch().await?,
-            })
+            };
+            diagnostics.record_acquisition(true);
+            Some(process)
         } else {
             None
         };
@@ -341,6 +380,7 @@ impl ProbeEngine {
                 .as_ref()
                 .ok_or_else(|| failure("browser pool", "missing pool during recovery"))?;
             let replacement = pool.acquire().await?;
+            diagnostics.record_acquisition(replacement.launched());
             let replacement_port = replacement
                 .endpoint()?
                 .port()
@@ -1948,6 +1988,46 @@ mod ssr_tests {
         atomic::{AtomicBool, Ordering},
     };
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failed_cdp_recovery_accounts_for_each_acquisition_in_this_call() {
+        use std::os::unix::fs::PermissionsExt;
+        // The fake browser stays alive but announces a closed endpoint, forcing
+        // the existing CDP recovery path without changing production behavior.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let directory = std::env::temp_dir().join(format!("reify-diagnostics-{}", Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let binary = directory.join("chromium");
+        std::fs::write(&binary, format!("#!/bin/sh\necho 'DevTools listening on ws://127.0.0.1:{port}/devtools/browser/test' >&2\ntrap '' TERM\nwhile :; do sleep 1; done\n")).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let target = Target::new("http://127.0.0.1/probe", Some("search".into())).unwrap();
+        for seed_pool in [false, true] {
+            let engine = ProbeEngine::with_chromium(&binary)
+                .with_pool(NonZeroUsize::new(100).unwrap(), Duration::from_secs(60));
+            if seed_pool {
+                drop(engine.pool.as_ref().unwrap().acquire().await.unwrap());
+            }
+            let mut diagnostics = ProbeDiagnostics::default();
+            let result = tokio::time::timeout(
+                Duration::from_secs(6),
+                engine.run(&target, &mut diagnostics),
+            )
+            .await
+            .unwrap();
+            assert!(result.is_err());
+            assert_eq!(diagnostics.browser_launches, if seed_pool { 1 } else { 2 });
+            assert_eq!(diagnostics.browser_reuses, u32::from(seed_pool));
+            drop(engine);
+        }
+        tokio::task::spawn_blocking(|| crate::process::wait_for_cleanup(Duration::from_secs(3)))
+            .await
+            .unwrap()
+            .unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[tokio::test]
     async fn ssr_hit_returns_state_without_ever_starting_chromium() {
         let engine = ProbeEngine::with_chromium("/missing/reify-test-chromium");
@@ -1974,7 +2054,7 @@ mod ssr_tests {
             rendered_document: None,
             duration_ms: u64::MAX,
         }));
-        let output = engine
+        let (output, diagnostics) = engine
             .probe_with_ssr(&target, Duration::from_secs(1), ready)
             .await
             .unwrap();
@@ -1982,6 +2062,7 @@ mod ssr_tests {
         assert_eq!(output.final_url, target.url);
         assert_eq!(output.page_title.as_deref(), Some("Items"));
         assert!(output.duration_ms < u64::MAX);
+        assert_eq!(diagnostics, ProbeDiagnostics::default());
     }
     #[tokio::test]
     async fn ssr_misses_and_timeouts_fall_back_and_cancel_the_http_future() {

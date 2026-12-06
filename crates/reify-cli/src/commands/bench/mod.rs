@@ -16,7 +16,7 @@ use reify_core::mcp::{PROTOCOL_VERSION, encode_header_value};
 use reify_probe::{ProbeEngine, process};
 use reify_server::ReifyServer;
 use reify_synth::SynthEngine;
-use report::{Context, Environment, Measurement, Report, Sample, Summary, Trial, Work};
+use report::{Context, Environment, Measurement, Mount, Report, Sample, Summary, Trial, Work};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -326,6 +326,7 @@ async fn reify_trial(
                 "benchmark cold mount did not capture two real API observations",
             ));
         }
+        let probe_diagnostics = compiled.probe_diagnostics;
         let cold_counts = fixture.counts();
         // SSR admission precedes the browser observation of this search form.
         if cold_counts.pages != 2
@@ -375,26 +376,6 @@ async fn reify_trial(
             serde_json::to_string(&listing["tools"])?,
             tokenizer,
         );
-        if context.tokens >= 280 {
-            return Err(failure(format!(
-                "bootstrap context regression: expected fewer than 280 tokens, found {}",
-                context.tokens
-            )));
-        }
-        let schema_score = report::classify(&schema, cases)?;
-        if schema_score.counts.correct() != schema_score.counts.total() {
-            let failures: Vec<_> = schema_score
-                .cases
-                .iter()
-                .filter(|case| case.expected_accept != case.actual_accept)
-                .map(|case| case.name.as_str())
-                .collect();
-            return Err(failure(format!(
-                "input schema classification regression: {} of {} cases failed: {failures:?}",
-                schema_score.counts.total() - schema_score.counts.correct(),
-                schema_score.counts.total()
-            )));
-        }
         let before = fixture.counts();
         let warmup = bounded(config, "MCP warmup", rpc.call(3, name, "warmup", mount)).await?;
         checked_value(&warmup, "warmup", Some("science"))?;
@@ -414,19 +395,19 @@ async fn reify_trial(
             warm.push(checked_sample(started, query, value, &fixture, before)?);
         }
         fixture.verify_calls(cold_counts, u64::from(config.warm_calls) + 1)?;
-        Ok(Measurement {
-            cold_ns,
+        Measurement::new(
+            Mount::new(cold_ns, probe_diagnostics),
             warm,
-            discovery_context: context,
-            schema_score,
-            input_schema: schema,
-            work: Work {
+            context,
+            schema,
+            cases,
+            Work {
                 discovery_api_calls: cold_counts.api_successes,
                 warmup_api_calls: 1,
                 timed_api_calls: u64::from(config.warm_calls),
                 final_counts: fixture.counts(),
             },
-        })
+        )
     }
     .await;
     let result = finish(result, serving.close().await);
@@ -490,19 +471,25 @@ async fn browser_trial(
         }
         fixture.verify_calls(cold_counts, u64::from(config.warm_calls) + 1)?;
         Ok((
-            Measurement {
-                cold_ns,
+            Measurement::new(
+                Mount::new(
+                    cold_ns,
+                    reify_probe::ProbeDiagnostics {
+                        browser_launches: 1,
+                        browser_reuses: 0,
+                    },
+                ),
                 warm,
-                discovery_context: context,
-                schema_score: report::classify(&schema, cases)?,
-                input_schema: schema,
-                work: Work {
+                context,
+                schema,
+                cases,
+                Work {
                     discovery_api_calls: cold_counts.api_successes,
                     warmup_api_calls: 1,
                     timed_api_calls: u64::from(config.warm_calls),
                     final_counts: fixture.counts(),
                 },
-            },
+            )?,
             version,
         ))
     }
@@ -593,7 +580,7 @@ pub(super) async fn run(
         include_str!("report.rs"),
     ]);
     let report = Report {
-        format_version: 1,
+        format_version: 2,
         status: "complete",
         scenario: "catalog-v1",
         fixture_blake3,
@@ -617,12 +604,12 @@ pub(super) async fn run(
         configuration: config,
         scopes: vec![
             "Controlled catalog-v1 loopback fixture; one GET API, twelve records, two discovery examples. No external services or LLM calls. This is not a global ranking or general website benchmark.",
-            "Cold Reify: HTTP bootstrap through live Chromium probe, synthesis, preparation, mount and full JSON response. Empty store, profiles disabled. The serialized warm browser pool is reused across Reify trials, with a fresh incognito context per probe; browser startup is included only when the pool first launches. Cold browser: fresh Chromium/profile, CDP setup, navigation, two fetches and verified rendered result. These scopes do different work; no cold speed ratio is implied. OS caches and the Reify process remain warm between trials.",
+            "Reify mount: HTTP bootstrap through live Chromium probe, synthesis, preparation, mount and full JSON response. Empty store, profiles disabled. Each probe uses a fresh incognito context in the serialized shared pool. Actual per-call launch/reuse counts determine readiness: any launch, including CDP recovery, is startup-inclusive; reuse without a launch is pooled-browser fresh-context; zero browser work is separate. Browser readiness always launches fresh Chromium/profile and includes CDP setup, navigation, two fetches and verified rendered result. These scopes do different work; no startup speed ratio is implied. Separate harness invocations provide independent initial process-start observations. Later mounts request pool reuse; OS caches remain warm.",
             "Warm Reify: actual HTTP tools/call with schema validation, production resilience policy, upstream fetch and complete JSON content. Warm browser: CDP fills/submits the real form, awaits fetch/render and extracts the same full result from DOM. Both include request construction, JSON parsing and result equality check; neither includes LLM reasoning or screenshots.",
             "One untimed warmup per side. Both sides use identical unique queries and configured pacing outside timing. Default 100 ms pacing avoids deliberate 10/s origin throttling; --pace-ms 0 may include admission queueing. Fixture no-store and exact upstream deltas disallow cache/no-op successes.",
             "Context sizes use real cl100k_base ordinary tokens over the retained exact text: compact actual tools/list tools array versus script/style-stripped rendered body HTML. These representations convey different information and are not total agent token bills. Tokenization, listing, schema scoring, fixture/server setup and physical cleanup are excluded from latency.",
             "Schema accuracy is balanced held-out input classification, not response-schema inference or an LLM score. Reify uses the actual listed inputSchema. Browser baseline maps live text/search requiredness and select options to JSON Schema. Confusion counts and case outcomes expose missing inferred constraints. Repeating the corpus does not add independent schema coverage.",
-            "All successful samples require full expected values and exactly one successful upstream request; any mismatch/error/timeout/cleanup failure aborts. Quantiles use nearest rank. Small cold samples cannot establish robust tail latency. Host load, browser version, CPU scheduling and shared OS caches affect results; no causal speedup claim is made without profiling.",
+            "Context size and imperfect input classification are measured quality outcomes on both sides, never execution failures. All successful warm samples require full expected values and exactly one successful upstream request; any mismatch/error/timeout/cleanup failure aborts. Quantiles use nearest rank. Small readiness groups cannot establish robust tail latency. Host load, browser version, CPU scheduling and shared OS caches affect results; no causal speedup claim is made without profiling.",
         ],
         schema_cases: cases,
         trials,

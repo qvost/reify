@@ -12,6 +12,9 @@ use std::path::PathBuf;
 use std::{collections::HashMap, time::Duration};
 use url::Url;
 
+// Global cleanup requires both browser-owning tests to have dropped their owners.
+static MANAGED_BROWSER_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn url(s: &str) -> Url {
     Url::parse(s).unwrap()
 }
@@ -325,6 +328,7 @@ async fn socket_correlates_out_of_order_replies_and_reports_disconnect() {
 #[cfg(unix)]
 #[tokio::test]
 async fn process_drop_reaps_and_cleans_profile() {
+    let _browser_guard = MANAGED_BROWSER_TEST.lock().await;
     let dir = Temp::new();
     let binary = dir.0.join("chrome");
     let record = dir.0.join("record");
@@ -427,7 +431,7 @@ async fn cookie_probe_page(
             .map(str::to_owned),
     );
     let mut response = axum::response::Html(
-        "<!doctype html><html><head><title>Probe</title></head><body>ready</body></html>",
+        "<!doctype html><html><head><title>Probe</title></head><body>ready<script>fetch('/api/ready')</script></body></html>",
     )
     .into_response();
     response.headers_mut().insert(
@@ -441,6 +445,7 @@ async fn cookie_probe_page(
 async fn warm_pool_isolates_cookies_and_reports_cold_and_reused_probe_latency() {
     use std::num::NonZeroUsize;
 
+    let _browser_guard = MANAGED_BROWSER_TEST.lock().await;
     let binary = match process::discover() {
         Ok(binary) => binary,
         Err(error) => {
@@ -455,6 +460,10 @@ async fn warm_pool_isolates_cookies_and_reports_cold_and_reused_probe_latency() 
     let state = CookieIsolationState::default();
     let router = axum::Router::new()
         .route("/probe", axum::routing::get(cookie_probe_page))
+        .route(
+            "/api/ready",
+            axum::routing::get(|| async { axum::Json(json!({"ready":true})) }),
+        )
         .with_state(state.clone());
     let (shutdown, stop) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
@@ -469,14 +478,26 @@ async fn warm_pool_isolates_cookies_and_reports_cold_and_reused_probe_latency() 
         reify_core::domain::Target::new(&format!("http://{address}/probe"), Some("search".into()))
             .unwrap();
     let timeout = Duration::from_secs(15);
-    let cold = reify_probe::ProbeEngine::with_chromium(binary.clone())
-        .probe(&target, timeout)
+    let (cold, cold_diagnostics) = reify_probe::ProbeEngine::with_chromium(binary.clone())
+        .probe_with_diagnostics(&target, timeout)
         .await
         .unwrap();
     let pooled = reify_probe::ProbeEngine::with_chromium(binary)
         .with_pool(NonZeroUsize::new(100).unwrap(), Duration::from_secs(60));
-    let first_pooled = pooled.probe(&target, timeout).await.unwrap();
-    let reused = pooled.probe(&target, timeout).await.unwrap();
+    let (first_pooled, first_diagnostics) = pooled
+        .probe_with_diagnostics(&target, timeout)
+        .await
+        .unwrap();
+    let (reused, reused_diagnostics) = pooled
+        .probe_with_diagnostics(&target, timeout)
+        .await
+        .unwrap();
+    assert_eq!(cold_diagnostics.browser_launches, 1);
+    assert_eq!(cold_diagnostics.browser_reuses, 0);
+    assert_eq!(first_diagnostics.browser_launches, 1);
+    assert_eq!(first_diagnostics.browser_reuses, 0);
+    assert_eq!(reused_diagnostics.browser_launches, 0);
+    assert_eq!(reused_diagnostics.browser_reuses, 1);
     eprintln!(
         "browser probe latency ms: cold process={}, pooled first={}, pooled reused={}",
         cold.duration_ms, first_pooled.duration_ms, reused.duration_ms
@@ -484,12 +505,13 @@ async fn warm_pool_isolates_cookies_and_reports_cold_and_reused_probe_latency() 
 
     {
         let requests = state.requests.lock().unwrap();
-        assert_eq!(requests.len(), 3);
-        assert!(
-            requests[2]
+        // Each call first tries cookie-free SSR, then navigates in Chromium.
+        assert_eq!(requests.len(), 6);
+        assert!(requests.iter().all(|cookie| {
+            cookie
                 .as_deref()
                 .is_none_or(|cookie| !cookie.contains("probe_marker=first"))
-        );
+        }));
     }
     drop(pooled);
     tokio::task::spawn_blocking(|| process::wait_for_cleanup(Duration::from_secs(3)))
