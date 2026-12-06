@@ -232,6 +232,21 @@ responses become empty text. Upstream failures are tool-level `isError` results;
 transport/configuration failures are sanitized tool failures. Core's wire projection
 publishes internal JSON blocks as portable text blocks. Anonymous GET responses with explicit upstream cache policy can be reused by the response cache described below.
 
+Known upstream HTTP failures include a namespaced diagnostic in JSON and terminal
+SSE tool results:
+
+```json
+{"_meta":{"reify/upstream":{"httpStatus":429,"category":"rate_limited"}}}
+```
+
+`httpStatus` is an integer from 100 through 599, excluding 2xx responses. `category`
+is `authentication` for 401/403, `rate_limited` for 429, `not_found` for 404/410, and
+`http_error` for other statuses. Existing metadata and fixed error text remain.
+The diagnostic includes no upstream body, headers, URLs, or credentials. Unknown
+statuses, successful responses, and HTTP 200 schema failures omit it. Numeric
+status records the observed response. It does not establish whether a public
+failure is environmental or reproducible.
+
 ## HTTP response cache
 
 Each upstream proxy owns a concurrent Moka TinyLFU cache with a 64 MiB weighted

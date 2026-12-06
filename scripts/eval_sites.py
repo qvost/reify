@@ -327,6 +327,23 @@ def blocked_reason(text):
     return None
 
 
+def upstream_http_status(value):
+    meta = value.get("_meta")
+    if not isinstance(meta, dict):
+        return None
+    diagnostic = meta.get("reify/upstream")
+    if not isinstance(diagnostic, dict):
+        return None
+    status = diagnostic.get("httpStatus")
+    if type(status) is not int or not 100 <= status <= 599 or 200 <= status < 300:
+        return None
+    category = {
+        401: "authentication", 403: "authentication", 429: "rate_limited",
+        404: "not_found", 410: "not_found",
+    }.get(status, "http_error")
+    return status if diagnostic.get("category") == category else None
+
+
 def decoded(captured):
     if captured.reason:
         return None, "BLOCKED", captured.reason
@@ -340,7 +357,16 @@ def decoded(captured):
     if "isError" in value and type(value["isError"]) is not bool:
         return None, "FAIL", "invalid_mcp_result"
     if value.get("isError") is True or "error" in value or captured.returncode != 0:
-        reason = blocked_reason(json.dumps(value) + captured.stderr.decode("utf-8", errors="replace"))
+        status = upstream_http_status(value)
+        if status is not None:
+            reason = {
+                401: "upstream_access_denied", 403: "upstream_access_denied",
+                429: "upstream_rate_limited",
+            }.get(status)
+        else:
+            # Metadata is not legacy diagnostic text, including malformed values.
+            legacy = {key: item for key, item in value.items() if key != "_meta"}
+            reason = blocked_reason(json.dumps(legacy) + captured.stderr.decode("utf-8", errors="replace"))
         return value, "BLOCKED" if reason else "FAIL", reason or "tool_error"
     return value, None, None
 

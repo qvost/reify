@@ -204,6 +204,7 @@ impl ToolSseStream {
             result["structuredContent"] = structured;
         }
         result["_meta"]["reify/cache"] = json!(self.cache_status);
+        attach_upstream_diagnostic(&mut result, self.status);
         let (body, _) = rpc_body(self.id.clone(), Ok(result));
         crate::wire::sse_message(&body)
     }
@@ -741,7 +742,7 @@ pub(crate) async fn handle(
                             if let Some(status) = execution_failure_status(&failure) {
                                 observe_drift(&state, key, cached, status, &[]).await;
                             }
-                            return tool_failure_sse(id, safe_execution_failure_message(&failure));
+                            return execution_failure(id, &failure, true);
                         }
                     };
                     let cache_status = upstream.cache_status.as_str();
@@ -799,11 +800,7 @@ pub(crate) async fn handle(
                         if let Some(status) = execution_failure_status(&failure) {
                             observe_drift(&state, key, cached, status, &[]).await;
                         }
-                        return if stream_response {
-                            tool_failure_sse(id, safe_execution_failure_message(&failure))
-                        } else {
-                            tool_failure(id, safe_execution_failure_message(&failure))
-                        };
+                        return execution_failure(id, &failure, stream_response);
                     }
                 };
                 validate_and_observe_output(&state, key, cached, &mut upstream, renderer).await;
@@ -824,6 +821,7 @@ pub(crate) async fn handle(
                     result["structuredContent"] = structured;
                 }
                 result["_meta"]["reify/cache"] = json!(cache_status);
+                attach_upstream_diagnostic(&mut result, upstream.status);
                 if stream_response {
                     let (body, _) = rpc_body(id, Ok(result));
                     return cache_header(
@@ -960,6 +958,34 @@ pub(crate) fn execution_failure_status(error: &ReifyError) -> Option<u16> {
     http::StatusCode::from_u16(status)
         .ok()
         .map(|status| status.as_u16())
+}
+
+fn attach_upstream_diagnostic(result: &mut Value, status: u16) {
+    let category = match status {
+        401 | 403 => "authentication",
+        429 => "rate_limited",
+        404 | 410 => "not_found",
+        100..=199 | 300..=599 => "http_error",
+        _ => return,
+    };
+    result["_meta"]["reify/upstream"] = json!({"httpStatus":status,"category":category});
+}
+
+fn execution_failure(id: Value, failure: &ReifyError, sse: bool) -> Response {
+    let mut result = tool_failure_result(safe_execution_failure_message(failure));
+    if let Some(status) = execution_failure_status(failure) {
+        attach_upstream_diagnostic(&mut result, status);
+    }
+    if sse {
+        let (body, scope) = rpc_body(id, Ok(result));
+        crate::wire::sse_response(
+            stream::iter([crate::wire::sse_message(&body)]),
+            Duration::ZERO,
+            scope,
+        )
+    } else {
+        response(StatusCode::OK, id, Ok(result), Duration::ZERO)
+    }
 }
 
 fn safe_failure_message(error: &ReifyError) -> Option<&'static str> {
@@ -1143,6 +1169,34 @@ mod tests {
     };
     use std::{future::Future, pin::Pin};
     use tokio::sync::mpsc;
+
+    #[test]
+    fn upstream_diagnostics_preserve_metadata_and_omit_success_or_unknown_status() {
+        let original = json!({"_meta":{"reify/cache":"MISS","fixture/retained":true}});
+        for (status, category) in [
+            (401, "authentication"),
+            (403, "authentication"),
+            (429, "rate_limited"),
+            (404, "not_found"),
+            (410, "not_found"),
+            (302, "http_error"),
+            (500, "http_error"),
+        ] {
+            let mut result = original.clone();
+            attach_upstream_diagnostic(&mut result, status);
+            assert_eq!(result["_meta"]["reify/cache"], "MISS");
+            assert_eq!(result["_meta"]["fixture/retained"], true);
+            assert_eq!(
+                result["_meta"]["reify/upstream"],
+                json!({"httpStatus":status,"category":category})
+            );
+        }
+        for status in [0, 99, 200, 204, 299, 600, 1000] {
+            let mut result = original.clone();
+            attach_upstream_diagnostic(&mut result, status);
+            assert_eq!(result, original);
+        }
+    }
 
     #[tokio::test]
     async fn validation_hints_follow_validator_numeric_semantics() {

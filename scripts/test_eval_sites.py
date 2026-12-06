@@ -267,6 +267,99 @@ class EvaluationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "compacted"):
             evaluation.assert_result(task(), {"content": [{"type": "text", "text": "Reify compacted arrays"}]})
 
+    def test_validated_upstream_status_classifies_only_known_blocks(self):
+        for status, category, reason in (
+            (401, "authentication", "upstream_access_denied"),
+            (403, "authentication", "upstream_access_denied"),
+            (429, "rate_limited", "upstream_rate_limited"),
+        ):
+            for failure, returncode in (({"isError": True}, 0), ({"error": {}}, 0), ({}, 1)):
+                value = {
+                    **failure, "resultType": "complete",
+                    "content": [{"type": "text", "text": "Upstream HTTP error response."}],
+                    "_meta": {"reify/cache": "MISS", "reify/upstream": {
+                        "httpStatus": status, "category": category,
+                    }},
+                }
+                with self.subTest(status=status, failure=failure, returncode=returncode):
+                    captured = evaluation.Capture(returncode, json.dumps(value).encode(), b"", None, {})
+                    self.assertEqual(evaluation.decoded(captured), (value, "BLOCKED", reason))
+
+    def test_validated_other_http_failures_override_legacy_block_text(self):
+        for status in (100, 199, 300, 302, 400, 404, 410, 418, 422, 500, 503, 599):
+            category = "not_found" if status in (404, 410) else "http_error"
+            value = {
+                "isError": True, "content": [{"type": "text", "text": "upstream HTTP 403"}],
+                "_meta": {"reify/upstream": {"httpStatus": status, "category": category}},
+            }
+            with self.subTest(status=status):
+                captured = evaluation.Capture(0, json.dumps(value).encode(), b"upstream HTTP 429", None, {})
+                self.assertEqual(evaluation.decoded(captured), (value, "FAIL", "tool_error"))
+
+    def test_malformed_upstream_metadata_cannot_fabricate_a_block_or_pass(self):
+        invalid_diagnostics = [
+            None, True, False, 403, "upstream HTTP 403", ["upstream HTTP 429"], {},
+            {"httpStatus": 403}, {"category": "authentication"},
+            {"httpStatus": 429, "category": "authentication"},
+            {"httpStatus": 403, "category": "rate_limited"},
+            {"httpStatus": 404, "category": "http_error"},
+            {"httpStatus": 500, "category": "authentication"},
+            {"httpStatus": 403, "category": "upstream HTTP 429"},
+            {"httpStatus": 403, "category": {"httpStatus": 429}},
+            {"httpStatus": 403, "category": ["authentication"]},
+            {"httpStatus": 403, "category": True},
+            *({"httpStatus": status, "category": "authentication"} for status in (
+                "401", "403", True, False, 401.0, 403.0, 403.5, None,
+                -1, 0, 99, 200, 204, 299, 600, 1000, [], {}, "upstream HTTP 403",
+            )),
+            *({"httpStatus": status, "category": "http_error"} for status in (
+                -1, 0, 99, 200, 204, 299, 600, 1000, True, False,
+            )),
+        ]
+        invalid_meta = [None, True, 403, "upstream HTTP 403", ["upstream HTTP 429"],
+                        {}, {"reify/upstream/httpStatus": 403},
+                        *({"reify/upstream": diagnostic} for diagnostic in invalid_diagnostics)]
+        for meta in invalid_meta:
+            value = {"isError": True, "content": [{"type": "text", "text": "Unknown failure."}], "_meta": meta}
+            with self.subTest(meta=meta):
+                self.assertIsNone(evaluation.upstream_http_status(value))
+                captured = evaluation.Capture(0, json.dumps(value).encode(), b"", None, {})
+                self.assertEqual(evaluation.decoded(captured), (value, "FAIL", "tool_error"))
+
+    def test_diagnostics_preserve_failure_flags_capture_limits_and_legacy_fallback(self):
+        value = {**result(), "_meta": {"reify/upstream": {"httpStatus": 429, "category": "rate_limited"}}}
+        raw = json.dumps(value).encode()
+        self.assertEqual(evaluation.decoded(evaluation.Capture(0, raw, b"", None, {})), (value, None, None))
+        for reason in ("output_limit", "process_deadline", "inherited_pipe_deadline"):
+            self.assertEqual(evaluation.decoded(evaluation.Capture(0, raw, b"", reason, {})), (None, "BLOCKED", reason))
+        value["isError"] = "true"
+        self.assertEqual(evaluation.decoded(evaluation.Capture(
+            0, json.dumps(value).encode(), b"", None, {}))[1:], ("FAIL", "invalid_mcp_result"))
+        value = {"isError": True, "_meta": {"reify/upstream": "upstream HTTP 429"},
+                 "content": [{"type": "text", "text": "upstream HTTP 403"}]}
+        self.assertEqual(evaluation.decoded(evaluation.Capture(
+            0, json.dumps(value).encode(), b"", None, {}))[1:], ("BLOCKED", "upstream_access_denied"))
+        value["content"] = []
+        self.assertEqual(evaluation.decoded(evaluation.Capture(
+            1, json.dumps(value).encode(), b"request timed out", None, {}))[1:], ("BLOCKED", "upstream_deadline"))
+
+    def test_structured_upstream_failures_are_classified_during_evaluation(self):
+        for status, category, expected, reason in (
+            (401, "authentication", "BLOCKED", "upstream_access_denied"),
+            (403, "authentication", "BLOCKED", "upstream_access_denied"),
+            (429, "rate_limited", "BLOCKED", "upstream_rate_limited"),
+            (500, "http_error", "FAIL", "tool_error"),
+            ("429", "rate_limited", "FAIL", "tool_error"),
+        ):
+            response = {"isError": True, "resultType": "complete",
+                        "content": [{"type": "text", "text": "Upstream HTTP error response."}],
+                        "_meta": {"reify/upstream": {"httpStatus": status, "category": category}}}
+            script = self.fake_cli(response=response)
+            with self.subTest(status=status), self.run_fake(script):
+                outcome = evaluation.evaluate_task(Path(sys.executable), task(), 5)
+                self.assertEqual((outcome["status"], outcome["reason"]), (expected, reason))
+                self.assertEqual(set(outcome["phases"]), {"listing", "execution"})
+
     def test_two_real_subprocess_phases_use_isolated_environment(self):
         script = self.fake_cli()
         with patch.dict(os.environ, {
