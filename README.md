@@ -94,8 +94,9 @@ The v0.2 discovery controls are opt-in:
   Cross-origin requests use a separate HTTP client without page cookies,
   Authorization, CSRF, or API-key headers. The flag does not permit mutations.
 - `--render-search` renders a public HTML search response when its results need
-  client-side JavaScript. Rendering has a twelve-second cap; large searches can
-  return the original search page.
+  client-side JavaScript. Rendering has a twelve-second cap. An observed search
+  that still contains an unfinished JavaScript shell returns an MCP tool error
+  and a nonzero CLI exit status. Any retained partial page is marked untrusted.
 
 For example, discover and run the Python documentation search:
 

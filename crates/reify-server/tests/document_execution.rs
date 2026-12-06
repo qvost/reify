@@ -529,7 +529,7 @@ async fn csr_empty_shell_uses_rendered_fallback_while_ssr_and_subpaths_do_not() 
 
 const SEARCH_SHELL: &str = "<main><h1>Search</h1><div id='search-results'></div></main><script src='/searchtools.js'></script>";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum RenderOutcome {
     Success,
     Delayed,
@@ -538,6 +538,15 @@ enum RenderOutcome {
     CrossQuery,
     Challenge,
     Timeout,
+    Unavailable,
+    Failure,
+    Shell,
+    Oversized,
+    ShortResults,
+    NoResults,
+    PendingResults,
+    PendingSummary,
+    CompletedSummary,
 }
 struct SearchRenderer {
     calls: AtomicUsize,
@@ -591,15 +600,31 @@ impl reify_server::AppBuilder for SearchRenderer {
                 }
                 RenderOutcome::CrossQuery => url.set_query(Some("q=different")),
                 RenderOutcome::Timeout => return std::future::pending().await,
+                RenderOutcome::Unavailable => return Ok(None),
+                RenderOutcome::Failure => {
+                    return Err(reify_core::ReifyError::ExecutionError(
+                        "fixture renderer failed at https://private.invalid/?token=private".into(),
+                    ));
+                }
                 _ => {}
             }
-            let html = if matches!(self.outcome, RenderOutcome::Challenge) {
-                "<title>Just a moment</title><script>window._cf_chl_opt={}</script>".into()
-            } else {
-                format!(
+            let html = match self.outcome {
+                RenderOutcome::Challenge => {
+                    "<title>Just a moment</title><script>window._cf_chl_opt={}</script>".into()
+                }
+                RenderOutcome::Shell => SEARCH_SHELL.into(),
+                RenderOutcome::Oversized => "x".repeat(512 * 1024 + 1),
+                RenderOutcome::ShortResults => {
+                    "<main><h2>Search results</h2><a href='/rust'>Rust reference</a></main>".into()
+                }
+                RenderOutcome::NoResults => "<main><p>No results.</p></main>".into(),
+                RenderOutcome::PendingResults => "<main><h2>Search results</h2><div id='search-results' aria-busy='true'><a href='/rust'>Rust reference</a></div></main>".into(),
+                RenderOutcome::PendingSummary => "<main><h2>Search results</h2><div id='search-results'><p class='search-summary'></p><a href='/rust'>Rust reference</a></div></main>".into(),
+                RenderOutcome::CompletedSummary => "<main><h2>Search results</h2><p>Search finished, found 1 page.</p><a href='/ownership'>Ownership</a><p>Rust makes memory safety guarantees.</p></main>".into(),
+                _ => format!(
                     "<main><h1>Search</h1><article><h2>Rust results</h2><p>{}</p><a href='/rust'>Rust reference</a></article></main>",
                     "Rendered documentation results. ".repeat(10)
-                )
+                ),
             };
             Ok(Some(reify_probe::RenderedDocument {
                 url,
@@ -609,10 +634,18 @@ impl reify_server::AppBuilder for SearchRenderer {
     }
 }
 async fn search_call(server: &ReifyServer, token: &str, accept: &str) -> serde_json::Value {
+    search_call_with_query(server, token, accept, "rust").await
+}
+async fn search_call_with_query(
+    server: &ReifyServer,
+    token: &str,
+    accept: &str,
+    query: &str,
+) -> serde_json::Value {
     let response = server.router().oneshot(Request::post("/mcp")
         .header("content-type","application/json").header("accept",accept)
         .header("mcp-protocol-version",PROTOCOL_VERSION).header("mcp-method","tools/call").header("mcp-name","search_docs")
-        .body(Body::from(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_docs","arguments":{"query":"rust"},"_meta":{"reify/mount":token,"io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,"io.modelcontextprotocol/clientCapabilities":{}}}}).to_string())).unwrap()).await.unwrap();
+        .body(Body::from(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_docs","arguments":{"query":query},"_meta":{"reify/mount":token,"io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,"io.modelcontextprotocol/clientCapabilities":{}}}}).to_string())).unwrap()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
     let text = std::str::from_utf8(&bytes).unwrap();
@@ -712,6 +745,54 @@ async fn observed_search_renders_thin_html_and_rejects_unsafe_or_unrelated_fallb
         ),
         (
             ToolKind::DocumentReader,
+            true,
+            AuthContext::default(),
+            RenderOutcome::Unavailable,
+            false,
+            1,
+        ),
+        (
+            ToolKind::DocumentReader,
+            true,
+            AuthContext::default(),
+            RenderOutcome::Failure,
+            false,
+            1,
+        ),
+        (
+            ToolKind::DocumentReader,
+            true,
+            AuthContext::default(),
+            RenderOutcome::Shell,
+            false,
+            1,
+        ),
+        (
+            ToolKind::DocumentReader,
+            true,
+            AuthContext::default(),
+            RenderOutcome::Oversized,
+            false,
+            1,
+        ),
+        (
+            ToolKind::DocumentReader,
+            true,
+            AuthContext::default(),
+            RenderOutcome::PendingResults,
+            false,
+            1,
+        ),
+        (
+            ToolKind::DocumentReader,
+            true,
+            AuthContext::default(),
+            RenderOutcome::PendingSummary,
+            false,
+            1,
+        ),
+        (
+            ToolKind::DocumentReader,
             false,
             AuthContext::default(),
             RenderOutcome::Success,
@@ -754,7 +835,32 @@ async fn observed_search_renders_thin_html_and_rejects_unsafe_or_unrelated_fallb
             let (server, token) =
                 search_mount(&base, builder.clone(), kind, observed, auth.clone()).await;
             let result = search_call(&server, &token, accept).await;
-            assert_eq!(result["isError"], false, "{result}");
+            let incomplete = expected_calls > 0 && !rendered;
+            assert_eq!(result["isError"], incomplete, "{outcome:?}: {result}");
+            if incomplete {
+                assert!(
+                    result["content"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Search results are incomplete"),
+                    "{result}"
+                );
+                assert!(
+                    result["content"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("--render-search"),
+                    "{result}"
+                );
+                assert!(
+                    result["content"][1]["text"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("<untrusted-upstream-content>"),
+                    "{result}"
+                );
+                assert!(!result.to_string().contains("private"), "{result}");
+            }
             assert_eq!(
                 result
                     .to_string()
@@ -767,6 +873,139 @@ async fn observed_search_renders_thin_html_and_rejects_unsafe_or_unrelated_fallb
     }
     upstream.abort();
 }
+
+#[tokio::test]
+async fn observed_search_accepts_completed_short_and_zero_match_rendered_results() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let upstream = tokio::spawn(async move {
+        axum::serve(listener, Router::new().route("/search.html", get(|| async {
+            Html("<main><h1>Search</h1><div id='search-results'></div><p>Enable JavaScript to search the documentation index for matching pages.</p></main><script src='/searchtools.js'></script>")
+        }))).await.unwrap()
+    });
+    for (outcome, expected) in [
+        (RenderOutcome::ShortResults, "Rust reference"),
+        (RenderOutcome::NoResults, "No results."),
+    ] {
+        for accept in ["application/json", "text/event-stream"] {
+            let builder = Arc::new(SearchRenderer {
+                calls: AtomicUsize::new(0),
+                outcome,
+            });
+            let (server, token) = search_mount(
+                &base,
+                builder.clone(),
+                reify_core::domain::ToolKind::DocumentReader,
+                true,
+                Default::default(),
+            )
+            .await;
+            let result = search_call(&server, &token, accept).await;
+            assert_eq!(result["isError"], false, "{outcome:?}: {result}");
+            assert!(result.to_string().contains(expected), "{result}");
+            assert!(
+                !result.to_string().contains("Enable JavaScript"),
+                "{result}"
+            );
+            assert_eq!(builder.calls.load(Ordering::SeqCst), 1);
+        }
+    }
+    upstream.abort();
+}
+
+#[tokio::test]
+async fn observed_search_shell_links_and_zero_match_mentions_are_not_results() {
+    for body in [
+        "<main><h1>Search</h1><a href='/'>Home</a><a href='/help'>Rust help</a><a href='/privacy'>Privacy</a><div id='search-results'></div></main><script src='/searchtools.js'></script>",
+        "<main><h1>Search results</h1><a href='/help'>Help</a><div id='search-results'></div></main><script src='/searchtools.js'></script>",
+        "<main><h1>Search</h1><p>If no results appear, enable JavaScript.</p><div id='search-results'></div></main><script>const message='No results.';</script>",
+        "<main><h1>Search</h1><p>No results? Read the search help.</p><div id='search-results'></div></main>",
+        "<main><h1>Search results</h1><nav><a href='/rust'>Rust guide</a></nav><div id='search-results'></div></main>",
+        "<main><h2>Search results</h2><div id='search-results' aria-busy='true'><a href='/rust'>Rust reference</a></div></main><script src='/searchtools.js'></script>",
+        "<main><h2>Search results</h2><div id='search-results'><p class='search-summary'></p><a href='/rust'>Rust reference</a></div></main><script src='/searchtools.js'></script>",
+        "<main><h2>Search results</h2><div id='search-results' aria-busy='true'><p>Search finished, found 1 page.</p><a href='/rust'>Rust reference</a></div></main><script src='/searchtools.js'></script>",
+        "<main><h2>Search results</h2><div id='search-results' aria-busy='true'><p>No results.</p></div></main><script src='/searchtools.js'></script>",
+        "<main><h2>Search results</h2><div id='search-results' aria-busy='true'><p>Incremental documentation results. Incremental documentation results. Incremental documentation results. Incremental documentation results. Incremental documentation results. Incremental documentation results. Incremental documentation results.</p></div></main><script src='/searchtools.js'></script>",
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let upstream = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().route("/search.html", get(move || async move { Html(body) })),
+            )
+            .await
+            .unwrap()
+        });
+        let builder = Arc::new(SearchRenderer {
+            calls: AtomicUsize::new(0),
+            outcome: RenderOutcome::Unavailable,
+        });
+        let (server, token) = search_mount(
+            &base,
+            builder.clone(),
+            reify_core::domain::ToolKind::DocumentReader,
+            true,
+            Default::default(),
+        )
+        .await;
+        for accept in ["application/json", "text/event-stream"] {
+            let result = search_call(&server, &token, accept).await;
+            assert_eq!(result["isError"], true, "{result}");
+            assert!(
+                result["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("Search results are incomplete."),
+                "{result}"
+            );
+        }
+        assert_eq!(builder.calls.load(Ordering::SeqCst), 2);
+        upstream.abort();
+    }
+}
+
+#[tokio::test]
+async fn observed_search_explicit_completion_does_not_require_query_in_result_title() {
+    for rendered in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let upstream = tokio::spawn(async move {
+            axum::serve(listener, Router::new().route("/search.html", get(move || async move {
+                Html(if rendered { SEARCH_SHELL } else {
+                    "<main><h2>Search results</h2><p>Search finished, found 1 page.</p><a href='/ownership'>Ownership</a><p>Rust makes memory safety guarantees.</p></main><script src='/searchtools.js'></script>"
+                })
+            }))).await.unwrap()
+        });
+        let builder = Arc::new(SearchRenderer {
+            calls: AtomicUsize::new(0),
+            outcome: RenderOutcome::CompletedSummary,
+        });
+        let (server, token) = search_mount(
+            &base,
+            builder.clone(),
+            reify_core::domain::ToolKind::DocumentReader,
+            true,
+            Default::default(),
+        )
+        .await;
+        for accept in ["application/json", "text/event-stream"] {
+            let result = search_call_with_query(&server, &token, accept, "memory safety").await;
+            assert_eq!(result["isError"], false, "{result}");
+            assert!(result.to_string().contains("Ownership"), "{result}");
+            assert!(
+                result.to_string().contains("memory safety guarantees"),
+                "{result}"
+            );
+        }
+        assert_eq!(
+            builder.calls.load(Ordering::SeqCst),
+            if rendered { 2 } else { 0 }
+        );
+        upstream.abort();
+    }
+}
+
 #[tokio::test]
 async fn observed_search_render_hook_is_canceled_after_twelve_seconds() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -799,7 +1038,8 @@ async fn observed_search_render_hook_is_canceled_after_twelve_seconds() {
     .await
     .unwrap();
     assert!(start.elapsed() >= std::time::Duration::from_secs(12));
-    assert_eq!(result["isError"], false);
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(result.to_string().contains("Search results are incomplete"));
     assert_eq!(builder.calls.load(Ordering::SeqCst), 1);
     upstream.abort();
 }
@@ -808,6 +1048,18 @@ async fn search_does_not_render_non_html_or_substantive_http_content_and_preserv
 {
     for (status, mime, body, expected_error) in [
         (200, "application/json", SEARCH_SHELL, false),
+        (
+            200,
+            "text/html",
+            "<main><h1>Search results</h1><div id='search-results'><a href='/rust'>Rust reference</a></div></main><script src='/searchtools.js'></script>",
+            false,
+        ),
+        (
+            200,
+            "text/html",
+            "<main><h1>Search</h1><div id='search-results'>No matching documents.</div></main><script src='/searchtools.js'></script>",
+            false,
+        ),
         (
             200,
             "text/html",
@@ -1048,4 +1300,161 @@ async fn chromium_search_renderer_waits_for_delayed_index_and_sphinx_completion(
         assert_eq!(reads.load(Ordering::SeqCst), 1);
         upstream.abort();
     }
+}
+
+#[tokio::test]
+#[ignore = "opt-in Chromium execution; set REIFY_RENDER_SEARCH=1"]
+async fn chromium_search_renderer_accepts_completed_compact_results_and_zero_matches() {
+    for (content, expected) in [
+        (
+            "<h2>Search results</h2><a href='/rust'>Rust reference</a>",
+            "Rust reference",
+        ),
+        ("<p>No results.</p>", "No results."),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let script = format!(
+            "window.addEventListener('load',()=>{{document.querySelector('main').innerHTML={};}});",
+            serde_json::to_string(content).unwrap()
+        );
+        let upstream = tokio::spawn(async move {
+            axum::serve(listener, Router::new()
+                .route("/search.html", get(|| async {
+                    Html("<main><h1>Search</h1><div id='search-results'></div><p>Enable JavaScript to search the documentation index for matching pages.</p></main><script src='/searchtools.js'></script>")
+                }))
+                .route("/searchtools.js", get(move || {let script=script.clone();async move {([("content-type","application/javascript")],script)}}))
+            ).await.unwrap()
+        });
+        let builder = Arc::new(SearchRenderer {
+            calls: AtomicUsize::new(0),
+            outcome: RenderOutcome::Chromium,
+        });
+        let (server, token) = search_mount(
+            &base,
+            builder.clone(),
+            reify_core::domain::ToolKind::DocumentReader,
+            true,
+            Default::default(),
+        )
+        .await;
+        let result = search_call(&server, &token, "application/json").await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert!(result.to_string().contains(expected), "{result}");
+        assert!(
+            !result.to_string().contains("Enable JavaScript"),
+            "{result}"
+        );
+        assert_eq!(builder.calls.load(Ordering::SeqCst), 1);
+        upstream.abort();
+    }
+}
+
+#[tokio::test]
+#[ignore = "opt-in Chromium execution; set REIFY_RENDER_SEARCH=1"]
+async fn chromium_search_renderer_waits_for_pending_incremental_results_to_finish() {
+    for busy_attribute in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let body = format!(
+            "<main><h2>Search results</h2><div id='search-results' {}>{}<a href='/rust'>Rust early partial</a></div></main><script src='/searchtools.js'></script>",
+            if busy_attribute {
+                "aria-busy='true'"
+            } else {
+                ""
+            },
+            if busy_attribute {
+                ""
+            } else {
+                "<p class='search-summary'></p>"
+            }
+        );
+        let upstream = tokio::spawn(async move {
+            axum::serve(listener, Router::new()
+                .route("/search.html", get(move || {let body=body.clone();async move {Html(body)}}))
+                .route("/searchtools.js", get(|| async {([("content-type","application/javascript")],
+                    "window.addEventListener('load',()=>setTimeout(()=>{const out=document.querySelector('#search-results');out.setAttribute('aria-busy','false');out.innerHTML='<p class=\"search-summary\">Search finished, found 1 page.</p><a href=\"/rust\">Rust complete reference</a>';},700));") }))
+            ).await.unwrap()
+        });
+        let builder = Arc::new(SearchRenderer {
+            calls: AtomicUsize::new(0),
+            outcome: RenderOutcome::Chromium,
+        });
+        let (server, token) = search_mount(
+            &base,
+            builder.clone(),
+            reify_core::domain::ToolKind::DocumentReader,
+            true,
+            Default::default(),
+        )
+        .await;
+        let result = search_call(&server, &token, "application/json").await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert!(
+            result.to_string().contains("Rust complete reference"),
+            "{result}"
+        );
+        assert!(
+            !result.to_string().contains("Rust early partial"),
+            "{result}"
+        );
+        assert_eq!(builder.calls.load(Ordering::SeqCst), 1);
+        upstream.abort();
+    }
+}
+
+#[tokio::test]
+#[ignore = "opt-in Chromium execution; set REIFY_RENDER_SEARCH=1"]
+async fn chromium_search_resource_limit_returns_an_incomplete_tool_error() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let observed = reads.clone();
+    let upstream = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new()
+                .route("/search.html", get(|| async { Html(SEARCH_SHELL) }))
+                .route(
+                    "/searchtools.js",
+                    get(move |headers: http::HeaderMap| {
+                        let observed = observed.clone();
+                        async move {
+                            assert!(!headers.contains_key("cookie"));
+                            assert!(!headers.contains_key("authorization"));
+                            observed.fetch_add(1, Ordering::SeqCst);
+                            (
+                                [("content-type", "application/javascript")],
+                                " ".repeat(4 * 1024 * 1024 + 1),
+                            )
+                        }
+                    }),
+                ),
+        )
+        .await
+        .unwrap()
+    });
+    let builder = Arc::new(SearchRenderer {
+        calls: AtomicUsize::new(0),
+        outcome: RenderOutcome::Chromium,
+    });
+    let (server, token) = search_mount(
+        &base,
+        builder.clone(),
+        reify_core::domain::ToolKind::DocumentReader,
+        true,
+        Default::default(),
+    )
+    .await;
+    let start = std::time::Instant::now();
+    let result = search_call(&server, &token, "application/json").await;
+    assert_eq!(result["isError"], true, "{result}");
+    assert!(
+        result.to_string().contains("Search results are incomplete"),
+        "{result}"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(8));
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert_eq!(builder.calls.load(Ordering::SeqCst), 1);
+    upstream.abort();
 }

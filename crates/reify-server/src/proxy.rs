@@ -34,6 +34,7 @@ use std::{
 };
 
 const BRIDGE_GUIDANCE: &str = "Upstream authentication or browser verification is required. Open the site in your browser, complete sign-in or verification yourself, then run reify bridge with the same REIFY_BRIDGE_TOKEN and reify the target again. See crates/reify-bridge/README.md.";
+const INCOMPLETE_SEARCH_GUIDANCE: &str = "Search results are incomplete. Reify received a page that requires JavaScript but could not verify completed results. Enable --render-search if it is disabled, or retry the search.";
 
 /// Exact-origin epochs fence in-flight fills without discarding other origins.
 /// Both representations and origin metadata retain fixed capacity limits.
@@ -730,7 +731,7 @@ impl UpstreamProxy {
         if let Some(message) = read_error {
             return Ok(body_failure(status, message));
         }
-        let rendered_fallback = if status == 200
+        let pending_search = if status == 200
             && anonymous
             && tool.execution_mode == ToolKind::DocumentReader
             && response_headers
@@ -746,6 +747,12 @@ impl UpstreamProxy {
             && observed_search(tool, url)
             && thin_search_shell(&bytes, url)?
         {
+            Some((context, url))
+        } else {
+            None
+        };
+        let search_shell = pending_search.is_some();
+        let rendered_fallback = if let Some((context, url)) = pending_search {
             tokio::time::timeout(
                 crate::server::SEARCH_RENDER_BUDGET,
                 context.builder.render_document(
@@ -783,7 +790,36 @@ impl UpstreamProxy {
                 .map(str::to_owned);
 
             tokio::task::spawn_blocking(move || -> Result<ProxyResponse, ReifyError> {
-                let document = select_document(&bytes, &url, rendered_fallback.as_ref())?;
+                let document = if search_shell {
+                    let rendered = rendered_fallback
+                        .as_ref()
+                        .filter(|rendered| {
+                            rendered.html.len() <= 512 * 1024
+                                && rendered.url.origin() == url.origin()
+                                && rendered_urls_match(&rendered.url, &url)
+                                && !is_challenge_html(200, &rendered.html)
+                        })
+                        .map(|rendered| Document::parse(rendered.html.as_bytes(), &url))
+                        .transpose()?;
+                    if let Some(document) =
+                        rendered.filter(|document| search_content_complete(document, &url))
+                    {
+                        document
+                    } else {
+                        let raw = Document::parse(&bytes, &url)?;
+                        let mut response = body_failure(status, INCOMPLETE_SEARCH_GUIDANCE);
+                        let partial = untrusted_extraction_block(&raw.markdown(None));
+                        if !partial.is_empty() {
+                            response
+                                .result
+                                .content
+                                .push(ContentBlock::Text { text: partial });
+                        }
+                        return Ok(response);
+                    }
+                } else {
+                    select_document(&bytes, &url, rendered_fallback.as_ref())?
+                };
                 let block = match kind {
                     ToolKind::DocumentReader => ContentBlock::Text {
                         text: untrusted_extraction_block(&document.markdown(section.as_deref())),
@@ -1658,7 +1694,82 @@ fn observed_search(tool: &CompiledTool, url: &url::Url) -> bool {
 }
 fn thin_search_shell(bytes: &[u8], url: &url::Url) -> Result<bool, ReifyError> {
     Ok(csr_markers(&String::from_utf8_lossy(bytes))
-        && Document::parse(bytes, url)?.markdown(None).trim().len() < 200)
+        && !search_content_complete(&Document::parse(bytes, url)?, url))
+}
+
+/// Preserve compact search results, including an explicit completed search with no matches.
+pub(crate) fn search_content_complete(document: &Document, url: &url::Url) -> bool {
+    if document.search_pending() {
+        return false;
+    }
+    let markdown = document.markdown(None);
+    let text = markdown.trim();
+    text.len() >= 200
+        || text.lines().any(|line| {
+            let line = line.trim_start_matches('#').trim().to_ascii_lowercase();
+            [
+                "no results",
+                "no matching documents",
+                "did not match any documents",
+                "your search did not match any documents",
+            ]
+            .iter()
+            .any(|marker| {
+                line.strip_prefix(marker).is_some_and(|suffix| {
+                    suffix.is_empty()
+                        || suffix.starts_with('.')
+                        || suffix.starts_with('!')
+                        || suffix.starts_with(" found")
+                        || suffix.starts_with(" for ")
+                        || suffix.starts_with(" were found")
+                })
+            })
+        })
+        || short_search_result(document, url)
+}
+
+fn short_search_result(document: &Document, url: &url::Url) -> bool {
+    let query = url.query_pairs().find_map(|(name, value)| {
+        matches!(
+            name.as_ref(),
+            "q" | "query" | "search" | "term" | "keyword" | "keywords"
+        )
+        .then(|| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+    });
+    ["Search results", "Results"].iter().any(|heading| {
+        let results = document.markdown(Some(heading));
+        let finished = results.lines().any(completed_search_summary);
+        !results.is_empty()
+            && document.links().iter().any(|link| {
+                let destination = link
+                    .href
+                    .as_str()
+                    .replace('(', "%28")
+                    .replace(')', "%29")
+                    .replace('|', "%7C");
+                (finished
+                    || query
+                        .as_ref()
+                        .is_some_and(|query| link.title.to_ascii_lowercase().contains(query)))
+                    && (link.href.origin() != url.origin() || link.href.path() != url.path())
+                    && results.contains(&format!("]({destination})"))
+            })
+    })
+}
+
+fn completed_search_summary(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    let Some(summary) = lower.strip_prefix("search finished, found ") else {
+        return false;
+    };
+    let Some((count, noun)) = summary.split_once(' ') else {
+        return false;
+    };
+    !count.is_empty()
+        && count.bytes().all(|byte| byte.is_ascii_digit())
+        && count.parse::<u64>().is_ok_and(|count| count > 0)
+        && matches!(noun, "page." | "pages." | "page" | "pages")
 }
 
 fn untrusted_extraction_block(text: &str) -> String {

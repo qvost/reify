@@ -19,6 +19,7 @@ use url::Url;
 struct StateData {
     requests: Arc<Mutex<Vec<(HeaderMap, Value)>>>,
     mount_error: bool,
+    tool_result: Option<Value>,
 }
 struct Fixture {
     endpoint: Url,
@@ -32,13 +33,16 @@ impl Drop for Fixture {
 }
 impl Fixture {
     async fn start(mount_error: bool) -> Self {
+        Self::with_state(StateData {
+            mount_error,
+            ..Default::default()
+        })
+        .await
+    }
+    async fn with_state(state: StateData) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint =
             Url::parse(&format!("http://{}/mcp", listener.local_addr().unwrap())).unwrap();
-        let state = StateData {
-            mount_error,
-            ..Default::default()
-        };
         let router = Router::new()
             .route("/mcp", post(reply))
             .with_state(state.clone());
@@ -70,6 +74,8 @@ async fn reply(
         }
     } else if request["method"] == "tools/list" {
         json!({"tools":[{"name":"read_items"}]})
+    } else if let Some(result) = &state.tool_result {
+        result.clone()
     } else {
         json!({"isError":false,"content":[{"type":"text","text":"café"}]})
     };
@@ -202,5 +208,48 @@ fn local_list_uses_embedded_tools_and_fresh_surfaces_the_actual_browser_failure(
         String::from_utf8_lossy(&output.stderr).contains("spawn Chromium"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn remote_incomplete_search_is_printed_and_exits_unsuccessfully() {
+    let fixture = Fixture::with_state(StateData {
+        tool_result: Some(json!({
+            "isError":true,
+            "content":[{"type":"text","text":"Search results are incomplete. Enable --render-search if it is disabled, or retry the search."}]
+        })),
+        ..Default::default()
+    }).await;
+    let endpoint = fixture.endpoint.to_string();
+    let output = tokio::task::spawn_blocking(move || {
+        binary()
+            .args([
+                "call",
+                "https://example.com/search",
+                "search_docs",
+                "{\"query\":\"rust\"}",
+                "--gateway",
+                &endpoint,
+                "--mount",
+                "existing-mount",
+            ])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["isError"], true);
+    assert!(
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("--render-search")
     );
 }

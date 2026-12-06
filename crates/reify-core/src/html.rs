@@ -21,6 +21,8 @@ struct Rules {
     body: Selector,
     main: Selector,
     article: Selector,
+    search_results: Selector,
+    search_summary: Selector,
     email: Regex,
     phone: Regex,
     punctuation: Regex,
@@ -39,6 +41,8 @@ impl Rules {
             body: selector("body")?,
             main: selector("main, [role='main']")?,
             article: selector("article")?,
+            search_results: selector("#search-results")?,
+            search_summary: selector(".search-summary")?,
             email: pattern(r"^[^\s@<>]+@[^\s@<>.]+(?:\.[^\s@<>.]+)+$")?,
             phone: pattern(r"(?:\+?[0-9]|\([0-9])[0-9(). \-]{5,24}[0-9]")?,
             punctuation: pattern(r"\s+([,.!?;:])")?,
@@ -283,6 +287,25 @@ impl Document {
             }
         }
         out.text.trim_end().to_owned()
+    }
+
+    /// Detect explicit pending state in a visible search result container.
+    pub fn search_pending(&self) -> bool {
+        let visible = |element: ElementRef<'_>| {
+            !hidden(element)
+                && !element.ancestors().any(|node| {
+                    hidden_node(node) || ElementRef::wrap(node).is_some_and(boilerplate)
+                })
+        };
+        self.html.select(&self.rules.search_results).any(|results| {
+            visible(results)
+                && (results
+                    .attr("aria-busy")
+                    .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
+                    || results
+                        .select(&self.rules.search_summary)
+                        .any(|summary| visible(summary) && !has_visible_text(summary)))
+        })
     }
 
     /// Discover unique HTTP(S) destinations, including navigation and footer links.
@@ -1211,6 +1234,56 @@ fn is_block(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_pending_requires_visible_search_state() {
+        let url = Url::parse("https://example.com/search?q=rust").unwrap();
+        for (html, pending) in [
+            (
+                "<main><div id='search-results' aria-busy='true'><a href='/rust'>Rust</a></div></main>",
+                true,
+            ),
+            (
+                "<main><div id='search-results'><p class='search-summary'> </p><a href='/rust'>Rust</a></div></main>",
+                true,
+            ),
+            (
+                "<main><div id='search-results'><p class='search-summary'><span hidden>Finished</span></p></div></main>",
+                true,
+            ),
+            (
+                "<main><div id='search-results' aria-busy='false'><p class='search-summary'>Search finished, found 1 page.</p></div></main>",
+                false,
+            ),
+            (
+                "<main><div id='search-results' hidden aria-busy='true'></div></main>",
+                false,
+            ),
+            (
+                "<main hidden><div id='search-results' aria-busy='true'></div></main>",
+                false,
+            ),
+            (
+                "<nav><div id='search-results' aria-busy='true'></div></nav>",
+                false,
+            ),
+            (
+                "<main><div id='search-results'><p class='search-summary' hidden></p><a href='/rust'>Rust</a></div></main>",
+                false,
+            ),
+            (
+                "<main><p class='search-summary'></p><div aria-busy='true'>Other work</div></main>",
+                false,
+            ),
+            (
+                "<script>const html=\"<div id='search-results' aria-busy='true'></div>\";</script>",
+                false,
+            ),
+        ] {
+            let document = Document::parse(html.as_bytes(), &url).unwrap();
+            assert_eq!(document.search_pending(), pending, "{html}");
+        }
+    }
 
     #[test]
     fn semantic_markdown_sections_navigation_and_contacts() {
