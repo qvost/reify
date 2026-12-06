@@ -43,8 +43,8 @@ configuration paths, protocol details, and troubleshooting.
 
 The [distribution guide](DISTRIBUTION.md) covers release archives for Linux,
 macOS, and Windows, checksum verification, the generated Homebrew formula,
-and containers. The workflows build these assets when a matching version tag
-is released. Until a release is published, use the source installation above.
+and containers. Download CLI archives from [GitHub Releases](https://github.com/qvost/reify/releases)
+or use the source installation above.
 Native Python and TypeScript packages have [separate build instructions](bindings/README.md).
 The release workflow also builds Python `abi3` wheels and native Node packages
 for five targets, records them in `bindings.json`, and checks their SHA-256

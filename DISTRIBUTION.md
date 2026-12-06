@@ -36,9 +36,9 @@ when operating-system policy rejects an unsigned download.
 ## Install a release archive
 
 Open the repository's [GitHub releases](https://github.com/qvost/reify/releases)
-and select a published version. These workflows define future assets. They do
-not imply that a tag, release, Homebrew tap, or container image has already been
-published.
+and select a published version. CLI archives and native binding packages are
+release assets. Homebrew tap and container registry publication require separate
+configuration.
 
 Each archive is named `reify-<version>-<target>.<extension>`. For version 0.2.0,
 the Linux x86-64 archive is `reify-0.2.0-x86_64-unknown-linux-musl.tar.gz`.

@@ -214,6 +214,7 @@ browser, public endpoint, test framework dependency, or fallback implementation
 is involved. Rust conformance tests compare results directly with core/synth;
 real pending bodies exercise close/cancellation/admission ownership.
 
-This iteration verifies Linux x64 with CPython 3.14 and Node 20.20.2/24.12.0.
-Cross-platform binaries, registry publication, and automated release delivery
-are milestone 6 work. No PyPI or npm package has been published by this slice.
+These local checks cover Linux x64 with CPython 3.14 and Node 24.12.0.
+The release workflow builds packages for five native targets and attaches them
+to GitHub Releases. See the [distribution guide](../DISTRIBUTION.md) for artifact
+selection and checksums. It does not publish to PyPI or npm.
