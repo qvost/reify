@@ -183,6 +183,23 @@ These local observations do not establish a general speedup. The separate proces
 sample did not isolate the warm latency limiter, so a causal performance claim
 remains inconclusive.
 
+## Check completion on public sites
+
+The [public-site evaluator](SITE_EVALUATION.md) checks named read-only tasks
+through an explicit CLI executable. It checks the expected tool, discovery mode,
+and useful result data. Profile execution and fresh discovery have separate
+totals. An incomplete result or document fallback cannot pass an API-search task.
+
+```sh
+python3 scripts/eval_sites.py --binary ./target/debug/reify --list
+python3 scripts/eval_sites.py --binary ./target/debug/reify --allow-network \
+	--output-dir /tmp/reify-sites-run
+```
+
+The output directory must be new. Reports retain assertions, failure reasons,
+revision and binary digests without saving raw upstream content. Public-site
+outcomes describe the observed run and can change with upstream behavior.
+
 ## Use streaming, workflows, and community profiles
 
 The implemented capabilities have separate contracts and executable examples:
@@ -257,6 +274,7 @@ cargo clippy --workspace --all-targets --offline -- -D warnings
 cargo fmt --all -- --check
 python3 scripts/test_panic_guards.py
 python3 scripts/test_dist.py
+python3 scripts/test_eval_sites.py
 ```
 
 Tests include local HTTP, TLS, QUIC, and malformed-input fixtures. Some browser

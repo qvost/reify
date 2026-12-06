@@ -1,0 +1,608 @@
+{
+  "schema_version": 1,
+  "description": "Public read-only task completion. One attempt per task in manifest order. Profile and fresh results are separate. No performance ranking.",
+  "diagnostic_gaps": [
+    {
+      "id": "vite-search",
+      "reason": "Fresh discovery previously returned only document tools. The live search may use cross-origin POST; no inspected operation contract is frozen, so this is unscored and is not a pass."
+    },
+    {
+      "id": "example-document",
+      "reason": "The installed-binary smoke failed its old heading contract. A bounded source inspection found no H1 and the service now discourages testing or monitoring reliance. The historical failure remains retained; this changed source contract is unscored."
+    }
+  ],
+  "tasks": [
+    {
+      "id": "hn-search",
+      "mode": "profile",
+      "url": "https://news.ycombinator.com",
+      "goal": "search stories",
+      "tool": "search_stories",
+      "arguments": {
+        "q": "rust",
+        "tags": "story",
+        "page": 0
+      },
+      "select": [
+        "query",
+        "page",
+        "hits.title",
+        "hits.objectID"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/query",
+          "value": "rust"
+        },
+        {
+          "kind": "json_equals",
+          "path": "/page",
+          "value": 0
+        },
+        {
+          "kind": "json_min_length",
+          "path": "/hits",
+          "minimum": 1
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/hits/0/title"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/hits/0/objectID"
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "github-repo",
+      "mode": "profile",
+      "url": "https://github.com",
+      "goal": "repository metadata",
+      "tool": "get_repository",
+      "arguments": {
+        "owner": "rust-lang",
+        "repo": "rust"
+      },
+      "select": [
+        "full_name",
+        "html_url",
+        "description"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/full_name",
+          "value": "rust-lang/rust"
+        },
+        {
+          "kind": "json_equals",
+          "path": "/html_url",
+          "value": "https://github.com/rust-lang/rust"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/description"
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "dummyjson-search",
+      "mode": "profile",
+      "url": "https://dummyjson.com",
+      "goal": "search products",
+      "tool": "search_products",
+      "arguments": {
+        "q": "phone"
+      },
+      "select": [
+        "products.id",
+        "products.title",
+        "products.description",
+        "total"
+      ],
+      "assertions": [
+        {
+          "kind": "json_min_length",
+          "path": "/products",
+          "minimum": 1
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/products/0/title"
+        },
+        {
+          "kind": "json_contains_any",
+          "paths": [
+            "/products/0/title",
+            "/products/0/description"
+          ],
+          "value": "phone"
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "crates-serde",
+      "mode": "profile",
+      "url": "https://crates.io",
+      "goal": "get crate details",
+      "tool": "get_crate",
+      "arguments": {
+        "name": "serde"
+      },
+      "select": [
+        "crate.id",
+        "crate.description",
+        "crate.max_version"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/crate/id",
+          "value": "serde"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/crate/description"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/crate/max_version"
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "npm-react",
+      "mode": "profile",
+      "url": "https://npmjs.com",
+      "goal": "package metadata",
+      "tool": "get_package",
+      "arguments": {
+        "package": "react"
+      },
+      "select": [
+        "name",
+        "dist-tags.latest",
+        "description"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/name",
+          "value": "react"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/dist-tags/latest"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/description"
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "pypi-requests",
+      "mode": "profile",
+      "url": "https://pypi.org",
+      "goal": "python package metadata",
+      "tool": "get_package_info",
+      "arguments": {
+        "project": "requests"
+      },
+      "select": [
+        "info.name",
+        "info.version",
+        "info.summary"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/info/name",
+          "value": "requests"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/info/version"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/info/summary"
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "jsonplaceholder-post",
+      "mode": "profile",
+      "url": "https://jsonplaceholder.typicode.com",
+      "goal": "get post details",
+      "tool": "get_post",
+      "arguments": {
+        "id": 1
+      },
+      "select": [
+        "id",
+        "title",
+        "body"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/id",
+          "value": 1
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/title"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/body"
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "pokemon-pikachu",
+      "mode": "profile",
+      "url": "https://pokeapi.co",
+      "goal": "get pokemon details",
+      "tool": "get_pokemon",
+      "arguments": {
+        "name_or_id": "pikachu"
+      },
+      "select": [
+        "id",
+        "name",
+        "types.slot"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/id",
+          "value": 25
+        },
+        {
+          "kind": "json_equals",
+          "path": "/name",
+          "value": "pikachu"
+        },
+        {
+          "kind": "json_min_length",
+          "path": "/types",
+          "minimum": 1
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "wikidata-search",
+      "mode": "profile",
+      "url": "https://wikidata.org",
+      "goal": "search entities",
+      "tool": "search_entities",
+      "arguments": {
+        "search": "Rust"
+      },
+      "select": [
+        "search.id",
+        "search.label",
+        "searchinfo.search"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/searchinfo/search",
+          "value": "Rust"
+        },
+        {
+          "kind": "json_min_length",
+          "path": "/search",
+          "minimum": 1
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/search/0/id"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/search/0/label"
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "openlibrary-search",
+      "mode": "profile",
+      "url": "https://openlibrary.org",
+      "goal": "search works",
+      "tool": "search_works",
+      "arguments": {
+        "q": "pride and prejudice"
+      },
+      "select": [
+        "docs.key",
+        "docs.title",
+        "numFound"
+      ],
+      "assertions": [
+        {
+          "kind": "json_min_length",
+          "path": "/docs",
+          "minimum": 1
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/docs/0/key"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/docs/0/title"
+        },
+        {
+          "kind": "json_contains",
+          "path": "/docs/0/title",
+          "value": "pride and prejudice"
+        }
+      ],
+      "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references in crates/reify-core/src/profiles/README.md"
+    },
+    {
+      "id": "httpbin-document",
+      "mode": "fresh",
+      "url": "https://httpbin.org/html",
+      "goal": "read page",
+      "tool": "read_document",
+      "arguments": {},
+      "assertions": [
+        {
+          "kind": "text_contains",
+          "value": "Herman Melville - Moby-Dick"
+        },
+        {
+          "kind": "text_contains",
+          "value": "portable forge"
+        }
+      ],
+      "contract": "Bounded raw semantic HTML inspection observed this heading and prose. Source SHA-256 3f324f9914742e62cf082861ba03b207282dba781c3349bee9d7c1b5ef8e0bfe. Public domain static document task, not an API-discovery claim."
+    },
+    {
+      "id": "python-asyncio-document",
+      "mode": "fresh",
+      "url": "https://docs.python.org/3/library/asyncio.html",
+      "goal": "read page",
+      "tool": "read_document",
+      "arguments": {},
+      "assertions": [
+        {
+          "kind": "text_contains",
+          "value": "asyncio"
+        },
+        {
+          "kind": "text_contains",
+          "value": "concurrent"
+        },
+        {
+          "kind": "links",
+          "prefix": "https://docs.python.org/3/",
+          "minimum": 1
+        }
+      ],
+      "contract": "Static document task. Expected page identity and content, not an API-discovery claim."
+    },
+    {
+      "id": "rust-book-document",
+      "mode": "fresh",
+      "url": "https://doc.rust-lang.org/book/ch00-00-introduction.html",
+      "goal": "read page",
+      "tool": "read_document",
+      "arguments": {},
+      "assertions": [
+        {
+          "kind": "text_contains",
+          "value": "Introduction"
+        },
+        {
+          "kind": "text_contains",
+          "value": "Rust programming language"
+        },
+        {
+          "kind": "links",
+          "prefix": "https://doc.rust-lang.org/book/",
+          "minimum": 1
+        }
+      ],
+      "contract": "Static document task. Expected page identity and content, not an API-discovery claim."
+    },
+    {
+      "id": "mdn-array-document",
+      "mode": "fresh",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array",
+      "goal": "read page",
+      "tool": "read_document",
+      "arguments": {},
+      "assertions": [
+        {
+          "kind": "text_contains",
+          "value": "Array"
+        },
+        {
+          "kind": "text_contains",
+          "value": "JavaScript"
+        },
+        {
+          "kind": "links",
+          "prefix": "https://developer.mozilla.org/",
+          "minimum": 1
+        }
+      ],
+      "contract": "Static document task. Expected page identity and content, not an API-discovery claim."
+    },
+    {
+      "id": "ietf-http-document",
+      "mode": "fresh",
+      "url": "https://www.rfc-editor.org/rfc/rfc9110.html",
+      "goal": "read page",
+      "tool": "read_document",
+      "arguments": {},
+      "assertions": [
+        {
+          "kind": "text_contains",
+          "value": "RFC 9110"
+        },
+        {
+          "kind": "text_contains",
+          "value": "HTTP Semantics"
+        }
+      ],
+      "contract": "Static document task. Expected page identity and content, not an API-discovery claim."
+    },
+    {
+      "id": "nuxt-document",
+      "mode": "fresh",
+      "url": "https://nuxt.com/docs/4.x/getting-started/introduction",
+      "goal": "read page",
+      "tool": "read_document",
+      "arguments": {},
+      "assertions": [
+        {
+          "kind": "text_contains",
+          "value": "Nuxt"
+        },
+        {
+          "kind": "text_contains",
+          "value": "Vue"
+        }
+      ],
+      "contract": "Static document task. Expected page identity and content, not an API-discovery claim."
+    },
+    {
+      "id": "mdn-promise-document",
+      "mode": "fresh",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise",
+      "goal": "read page",
+      "tool": "read_document",
+      "arguments": {},
+      "assertions": [
+        {
+          "kind": "text_contains",
+          "value": "Promise"
+        },
+        {
+          "kind": "text_contains",
+          "value": "asynchronous"
+        },
+        {
+          "kind": "links",
+          "prefix": "https://developer.mozilla.org/",
+          "minimum": 1
+        }
+      ],
+      "contract": "Static document task. Expected page identity and content, not an API-discovery claim."
+    },
+    {
+      "id": "python-search-rust",
+      "mode": "fresh",
+      "url": "https://docs.python.org/3/",
+      "goal": "search Python documentation",
+      "tool": "search_3_html",
+      "arguments": {
+        "q": "rust"
+      },
+      "render_search": true,
+      "assertions": [
+        {
+          "kind": "text_contains",
+          "value": "Search finished"
+        },
+        {
+          "kind": "text_contains",
+          "value": "rust",
+          "heading": "Search Results"
+        },
+        {
+          "kind": "links",
+          "prefix": "https://docs.python.org/3/",
+          "heading": "Search Results",
+          "minimum": 1
+        }
+      ],
+      "contract": "BENCHMARKS.md:874 records this observed search contract and links its separately retained audit evidence."
+    },
+    {
+      "id": "python-search-asyncio",
+      "mode": "fresh",
+      "url": "https://docs.python.org/3/",
+      "goal": "search Python documentation",
+      "tool": "search_3_html",
+      "arguments": {
+        "q": "asyncio"
+      },
+      "render_search": true,
+      "assertions": [
+        {
+          "kind": "text_contains",
+          "value": "Search finished"
+        },
+        {
+          "kind": "text_contains",
+          "value": "asyncio",
+          "heading": "Search Results"
+        },
+        {
+          "kind": "links",
+          "prefix": "https://docs.python.org/3/",
+          "heading": "Search Results",
+          "minimum": 1
+        }
+      ],
+      "contract": "BENCHMARKS.md:874 records this exact query returning only a search shell. Keep the completed-summary and relevant-link requirements."
+    },
+    {
+      "id": "algolia-search",
+      "mode": "fresh",
+      "url": "https://hn.algolia.com/",
+      "goal": "search stories",
+      "endpoint": "https://hn.algolia.com/api/v1/search",
+      "arguments": {
+        "query": "rust"
+      },
+      "allowed_api_hosts": [
+        "hn.algolia.com"
+      ],
+      "select": [
+        "query",
+        "hits.title",
+        "hits.objectID"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/query",
+          "value": "rust"
+        },
+        {
+          "kind": "json_min_length",
+          "path": "/hits",
+          "minimum": 1
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/hits/0/title"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/hits/0/objectID"
+        }
+      ],
+      "contract": "Hacker News profile in crates/reify-core/src/profiles/catalog.rs names this GET endpoint and q-to-query mapping. Fresh discovery must expose that operation; document fallback is a failed task."
+    }
+  ]
+}

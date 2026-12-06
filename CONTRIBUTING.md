@@ -110,6 +110,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 python3 scripts/test_panic_guards.py
 python3 scripts/test_dist.py
+python3 scripts/test_eval_sites.py
 git diff --check
 ```
 
@@ -118,6 +119,10 @@ marked ignored require separate opt-in runs. Never claim those tests ran as part
 of the default suite. For profile changes, also run `scripts/verify-profiles.sh`.
 For binding changes, run `scripts/verify-bindings.sh`; Cargo alone does not test
 the installed language packages. Run each changed example's documented test too.
+For extension changes, run the mocked and real Chrome checks in the
+[extension guide](extension/README.md#verify). The
+[public-site evaluator](SITE_EVALUATION.md) is a separate opt-in diagnostic;
+its offline fixture tests do not make public requests.
 
 Use `ReifyError` for library failures. Do not add `unwrap`, `expect`, or panic
 paths to production library code. Preserve credential redaction, tenant isolation,
