@@ -434,6 +434,9 @@ pub async fn render_search_document_with_policy(
 
 /// Build an embedded service plan without starting Chromium or accessing a network.
 pub fn prewarmed_app(target: Target) -> Result<Option<(&'static str, CachedApp)>, ReifyError> {
+    if target.is_document_goal() {
+        return Ok(None);
+    }
     crate::store::warm_profiles()?;
     let Some((profile, tools)) = reify_core::profiles::for_target(&target)? else {
         return Ok(None);
@@ -453,6 +456,9 @@ pub fn prewarmed_app(target: Target) -> Result<Option<(&'static str, CachedApp)>
 /// Resolve an authenticated community plan without network or filesystem work.
 /// Exact-domain selection rechecks expiry and caps the ordinary mount TTL.
 pub fn community_app(target: Target, catalog: &ProfileCatalog) -> Option<(&str, CachedApp)> {
+    if target.is_document_goal() {
+        return None;
+    }
     let started = Instant::now();
     let now = chrono::Utc::now();
     let (profile, tools) = catalog.for_target(&target, now)?;
@@ -513,14 +519,14 @@ impl State {
         }
         let domain_key = CacheKey::from_target(&target);
         let document_key = CacheKey::from_document(&target);
-        if !fresh && let Some(mount) = self.cached_mount(document_key, domain_key).await {
+        if !fresh && let Some(mount) = self.cached_mount(&target, document_key, domain_key).await {
             if let Some(telemetry) = &self.telemetry {
                 telemetry.record_mount_cache(MountCacheOutcome::Hit);
             }
             return Ok(mount);
         }
         let _compilation = self.admission.enter(domain_key).await?;
-        if !fresh && let Some(mount) = self.cached_mount(document_key, domain_key).await {
+        if !fresh && let Some(mount) = self.cached_mount(&target, document_key, domain_key).await {
             if let Some(telemetry) = &self.telemetry {
                 telemetry.record_mount_cache(MountCacheOutcome::Hit);
             }
@@ -594,10 +600,20 @@ impl State {
     }
     async fn cached_mount(
         &self,
+        target: &Target,
         document_key: CacheKey,
         domain_key: CacheKey,
     ) -> Option<MountedGeneration> {
         let (key, entry) = self.store.first_fresh([document_key, domain_key]).await?;
+        if target.is_document_goal()
+            && entry
+                .app()
+                .tools
+                .iter()
+                .any(|tool| !tool.execution_mode.is_document())
+        {
+            return None;
+        }
         Some(MountedGeneration {
             key,
             token: self.tokens.issue(key),

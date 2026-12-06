@@ -338,6 +338,100 @@ async fn clean_api_capture_skips_the_rendered_dom_layout_walk() {
 }
 
 #[tokio::test]
+async fn explicit_document_goal_keeps_prose_without_search_or_graphql_introspection() {
+    let Some(fixture) = Fixture::new(
+        r#"<main><h1>Async reference</h1><p>Tasks run concurrently using an event loop.</p></main>
+        <form action="/search"><label>Search <input type="search" name="q"></label></form>
+        <script>fetch('/api/stories');fetch('/graphql?initial=1')</script>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    let Some(output) = fixture.probe(Some("read page")).await else {
+        return;
+    };
+    assert_eq!(output.final_url.as_str().trim_end_matches('/'), fixture.url);
+    assert_eq!(output.frames.len(), 2);
+    assert!(output.frames.iter().all(|frame| frame.method == "GET"));
+    let rendered = output
+        .rendered_document
+        .as_ref()
+        .expect("a document goal retains bounded DOM even with API captures");
+    assert_eq!(rendered.url, output.final_url);
+    assert!(rendered.html.contains("Async reference"));
+    assert!(
+        rendered
+            .html
+            .contains("Tasks run concurrently using an event loop.")
+    );
+    let requests = fixture.requests.lock().unwrap();
+    assert!(requests.iter().any(|path| path == "/api/stories"));
+    assert!(requests.iter().any(|path| path == "/graphql?initial=1"));
+    assert!(
+        requests
+            .iter()
+            .all(|path| !path.starts_with("/search") && path != "/graphql")
+    );
+    drop(requests);
+
+    let target = Target::new(&fixture.url, Some("read page".into())).unwrap();
+    let compiled = reify_synth::SynthEngine::new()
+        .synthesize_for_page(&target, &output.frames, &output.auth, &output.final_url)
+        .unwrap();
+    assert_eq!(compiled.primary_tool_name, "read_document");
+    assert_eq!(
+        compiled.tools[0].execution.upstream_url_template,
+        output.final_url.as_str()
+    );
+}
+
+#[tokio::test]
+async fn document_goal_handling_preserves_api_absent_and_search_goals() {
+    let Some(fixture) = Fixture::new(
+        r#"<main><h1>Async reference</h1><p>Tasks run concurrently using an event loop.</p></main>
+        <form action="/search"><label>Search <input type="search" name="q"></label></form>
+        <script>fetch('/api/stories')</script>"#
+            .into(),
+    )
+    .await
+    else {
+        return;
+    };
+    for goal in [None, Some("stories")] {
+        let Some(output) = fixture.probe(goal).await else {
+            return;
+        };
+        assert_eq!(output.final_url.as_str().trim_end_matches('/'), fixture.url);
+        assert_eq!(output.frames.len(), 1);
+        assert_eq!(output.frames[0].url.path(), "/api/stories");
+        assert!(output.rendered_document.is_none());
+    }
+    assert!(
+        fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|path| !path.starts_with("/search"))
+    );
+
+    let Some(output) = fixture.probe(Some("search stories")).await else {
+        return;
+    };
+    assert_eq!(output.final_url.path(), "/search");
+    assert_eq!(output.final_url.query(), Some("q=stories"));
+    assert!(
+        output
+            .frames
+            .iter()
+            .any(|frame| frame.url.path() == "/search"
+                && frame.response_headers.contains_key("x-reify-form-controls"))
+    );
+}
+
+#[tokio::test]
 async fn graphql_search_posts_are_captured_but_handler_mutations_never_reach_the_server() {
     let Some(fixture) = Fixture::new(r#"<input type="search" oninput="fetch('/graphql',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:'query Books($q: String) { books(q: $q) { ...Book } } fragment Book on Book { id }',variables:{q:this.value}})});fetch('/graphql?unsafe=mutation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:'mutation { touch }'})})">"#.into()).await else { return };
     let Some(output) = fixture.probe(Some("search books")).await else {

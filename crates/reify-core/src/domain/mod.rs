@@ -59,6 +59,14 @@ pub fn normalize_goal(goal: &str) -> String {
     }
 }
 impl Target {
+    /// Explicitly read the current document without activating discovery controls.
+    pub fn is_document_goal(&self) -> bool {
+        matches!(
+            self.goal.as_deref(),
+            Some("read page" | "read document" | "read webpage" | "inspect page")
+        )
+    }
+
     /// Validate an absolute HTTP(S) URL, remove fragments, empty queries, and
     /// non-root trailing slashes. Nonempty queries and encoded slashes survive.
     pub fn new(url: &str, goal: Option<String>) -> Result<Self, ReifyError> {
@@ -478,5 +486,36 @@ impl<'de> Deserialize<'de> for CompiledTool {
             execution: wire.execution,
             is_mutation,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Target;
+
+    #[test]
+    fn document_goals_match_only_explicit_normalized_phrases() {
+        for goal in [
+            "Read  PAGE",
+            "read\tdocument",
+            "read webpage",
+            "  inspect page  ",
+        ] {
+            let target = Target::new("https://example.com/docs", Some(goal.into())).unwrap();
+            assert!(target.is_document_goal(), "{goal}");
+        }
+        for goal in [
+            None,
+            Some(""),
+            Some("read accounts"),
+            Some("read documents"),
+            Some("search page"),
+            Some("search Python documentation"),
+            Some("page metadata"),
+            Some("read page and delete account"),
+        ] {
+            let target = Target::new("https://example.com/docs", goal.map(str::to_owned)).unwrap();
+            assert!(!target.is_document_goal(), "{goal:?}");
+        }
     }
 }

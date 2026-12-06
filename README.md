@@ -76,7 +76,7 @@ or grant API access. See the [embedded profile catalog](crates/reify-core/src/pr
 Install Chrome or Chromium separately and select its executable when necessary:
 
 ```sh
-reify --chromium /absolute/path/to/chromium --fresh https://example.com 'read pages'
+reify --chromium /absolute/path/to/chromium --fresh https://example.com 'read page'
 reify --chromium /absolute/path/to/chromium probe https://example.com > capture.json
 ```
 
@@ -85,6 +85,12 @@ profile selection and invokes live discovery. Discovery can read server-rendered
 documents, observe API exchanges, or infer tools from browser interactions.
 Sites with unsupported protocols, anti-automation measures, or unobserved
 operations may not produce a usable tool.
+
+The goals `read page`, `read document`, `read webpage`, and
+`inspect page` preserve the requested document. Browser discovery skips active
+page controls for these goals, and incidental API traffic cannot replace the
+document reader. API profiles and cached API plans cannot override these goals;
+valid cached document readers remain reusable.
 
 The v0.2 discovery controls are opt-in:
 

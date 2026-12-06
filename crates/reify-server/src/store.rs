@@ -80,6 +80,14 @@ impl CachedApp {
 pub(crate) fn load_local_profile(cache: &LocalProfileCache, target: Target) -> Option<CachedApp> {
     let started = Instant::now();
     let profile = cache.load(&target)?;
+    if target.is_document_goal()
+        && profile
+            .tools
+            .iter()
+            .any(|tool| !tool.execution_mode.is_document())
+    {
+        return None;
+    }
     let app = CachedApp {
         target,
         tools: profile.tools,

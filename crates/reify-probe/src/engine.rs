@@ -545,13 +545,14 @@ impl ProbeEngine {
                 capture.next += 1;
             }
         }
+        let document_goal = target.is_document_goal();
         let needs_action = capture.completed.is_empty()
             || action::is_interactive(target.goal.as_deref())
             || target
                 .goal
                 .as_deref()
                 .is_some_and(|goal| !capture.matches_goal(goal));
-        if needs_action || !capture.graphql_endpoints().is_empty() {
+        if !document_goal && (needs_action || !capture.graphql_endpoints().is_empty()) {
             let page = cdp
                 .command(
                     "Runtime.evaluate",
@@ -704,7 +705,7 @@ impl ProbeEngine {
                                 .map_or("", String::as_str),
                         ))
         });
-        let expression = if has_api {
+        let expression = if has_api && !document_goal {
             "(()=>({url:location.href,title:document.title,links:Array.from(document.querySelectorAll('a[href]')).slice(0,512).map(a=>a.href)}))()"
         } else {
             RENDERED_DOM_SNAPSHOT

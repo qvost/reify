@@ -58,17 +58,83 @@ fn empty_capture_compiles_typed_document_tools() {
 
 #[test]
 fn document_tools_do_not_follow_cross_origin_navigation_targets() {
-    let target = Target::new("https://example.com/blog", None).unwrap();
     let redirect = Url::parse("https://attacker.example/collect").unwrap();
-    let output = SynthEngine::new()
-        .synthesize_for_page(&target, &[], &AuthContext::default(), &redirect)
-        .unwrap();
-    assert!(
-        output
-            .tools
-            .iter()
-            .all(|tool| { tool.execution.upstream_url_template == target.url.as_str() })
-    );
+    for goal in [None, Some("read page".into())] {
+        let target = Target::new("https://example.com/blog", goal).unwrap();
+        let output = SynthEngine::new()
+            .synthesize_for_page(&target, &[], &AuthContext::default(), &redirect)
+            .unwrap();
+        assert!(
+            output
+                .tools
+                .iter()
+                .all(|tool| { tool.execution.upstream_url_template == target.url.as_str() })
+        );
+    }
+}
+
+#[test]
+fn explicit_document_goals_keep_readers_despite_incidental_api_capture() {
+    let api_url = Url::parse("https://example.com/api/pages").unwrap();
+    let frame = CapturedFrame {
+        id: Uuid::new_v4(),
+        url: api_url.clone(),
+        method: "GET".into(),
+        request_headers: HashMap::new(),
+        request_body: None,
+        status_code: 200,
+        response_headers: HashMap::from([("content-type".into(), "application/json".into())]),
+        response_body: Some(json!({"page": {"title": "Async reference"}})),
+        timestamp: Utc::now(),
+        resource_type: ResourceType::Fetch,
+    };
+    let final_url = Url::parse("https://example.com/docs/asyncio/").unwrap();
+    let documents = [Url::parse("https://example.com/docs/tasks/").unwrap()];
+    for goal in ["read page", "read document", "read webpage", "inspect page"] {
+        let target = Target::new(final_url.as_str(), Some(goal.into())).unwrap();
+        let output = SynthEngine::new()
+            .synthesize_with_documents(
+                &target,
+                std::slice::from_ref(&frame),
+                &AuthContext::default(),
+                &final_url,
+                &documents,
+            )
+            .unwrap();
+        assert_eq!(output.primary_tool_name, "read_document", "{goal}");
+        assert_eq!(output.tools.len(), 5);
+        assert_eq!(
+            output.tools[0].execution.upstream_url_template,
+            final_url.as_str()
+        );
+        assert_eq!(
+            output.tools[4].execution.upstream_url_template,
+            documents[0].as_str()
+        );
+        assert!(
+            output
+                .tools
+                .iter()
+                .all(|tool| tool.execution_mode != ToolKind::WireRpc)
+        );
+    }
+    for goal in [None, Some("pages"), Some("search page")] {
+        let target = Target::new(final_url.as_str(), goal.map(str::to_owned)).unwrap();
+        let output = SynthEngine::new()
+            .synthesize_for_page(
+                &target,
+                std::slice::from_ref(&frame),
+                &AuthContext::default(),
+                &final_url,
+            )
+            .unwrap();
+        assert_eq!(output.tools.len(), 1);
+        assert_eq!(output.tools[0].execution_mode, ToolKind::WireRpc);
+        assert_eq!(
+            output.tools[0].execution.upstream_url_template,
+            api_url.as_str()
+        );
+    }
 }
 
 #[test]

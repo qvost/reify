@@ -27,8 +27,8 @@ impl SynthEngine {
     pub fn new() -> Self {
         Self
     }
-    /// Synthesize tools for the target, using semantic document tools when there
-    /// are no relevant captures.
+    /// Synthesize tools for the target, using semantic document tools for explicit
+    /// document goals or when there are no relevant captures.
     pub fn synthesize(
         &self,
         target: &Target,
@@ -89,6 +89,12 @@ impl SynthEngine {
             target.goal.clone(),
             target.allowed_api_hosts.clone(),
         )?;
+        // Page readers must not be replaced by incidental API traffic.
+        let frames = if scope.is_document_goal() {
+            &[]
+        } else {
+            frames
+        };
         let discovered = crate::graphql::discover(frames, &scope.url, &scope.allowed_api_hosts)?;
         let openapi = crate::openapi::discover(
             frames,
