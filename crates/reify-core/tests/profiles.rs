@@ -1,4 +1,5 @@
 use reify_core::profiles::{self, PROFILES};
+use serde_json::json;
 use url::Url;
 
 #[test]
@@ -70,7 +71,7 @@ fn every_requested_domain_alias_and_wikipedia_subdomain_is_indexed() {
             .iter()
             .map(|profile| profile.tools.len())
             .sum::<usize>(),
-        39
+        40
     );
 }
 
@@ -112,4 +113,114 @@ fn all_catalog_tools_compile_to_valid_typed_plans() {
         profiles::signature(&hn.tools[0]),
         "search_stories(q: string, tags?: string, page?: integer)"
     );
+}
+
+fn npm_version_tool() -> reify_core::domain::CompiledTool {
+    let profile = profiles::lookup_str("https://npmjs.com", None).unwrap();
+    let tool = profiles::compile_tools(profile, None)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.definition.name == "get_package_version");
+    assert!(
+        tool.is_some(),
+        "npm profile must expose get_package_version"
+    );
+    tool.unwrap()
+}
+
+#[test]
+fn npm_version_goal_preserves_metadata_and_search_selection() {
+    let profile = profiles::lookup_str("https://npmjs.com", None).unwrap();
+    for (goal, expected) in [
+        ("get package version manifest", vec!["get_package_version"]),
+        // Preserve the existing tie from search's package/packages keywords.
+        ("package metadata", vec!["search_packages", "get_package"]),
+        ("search packages", vec!["search_packages"]),
+    ] {
+        let tools = profiles::compile_tools(profile, Some(goal))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            tools
+                .iter()
+                .map(|tool| tool.definition.name.as_str())
+                .collect::<Vec<_>>(),
+            expected,
+            "goal: {goal}"
+        );
+    }
+}
+
+#[test]
+fn npm_version_manifest_has_a_distinct_endpoint_and_latest_default() {
+    let profile = profiles::lookup_str("https://npmjs.com", None).unwrap();
+    let tool = npm_version_tool();
+    assert_eq!(tool.execution.http_method, "GET");
+    assert_eq!(
+        tool.execution.upstream_url_template,
+        "https://registry.npmjs.org/{package}/{version}"
+    );
+    assert_eq!(
+        tool.execution.path_parameter_defaults,
+        [("version".to_owned(), "latest".to_owned())].into()
+    );
+    assert!(tool.execution.query_param_mappings.is_empty());
+    assert!(tool.execution.body_template.is_none());
+    assert!(tool.execution.required_auth_keys.is_empty());
+    assert!(!tool.is_mutation);
+    assert!(tool.definition.output_schema.is_none());
+    let manifest = profile
+        .tools
+        .iter()
+        .find(|tool| tool.name == "get_package_version")
+        .unwrap();
+    assert_eq!(manifest.path_parameters, ["package", "version"]);
+    assert_eq!(
+        profiles::signature(manifest),
+        "get_package_version(package: string, version?: string)"
+    );
+    let metadata = profiles::compile_tools(profile, Some("package metadata"))
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.definition.name == "get_package")
+        .unwrap();
+    assert_eq!(metadata.definition.name, "get_package");
+    assert_eq!(metadata.execution.http_method, "GET");
+    assert_eq!(
+        metadata.execution.upstream_url_template,
+        "https://registry.npmjs.org/{package}"
+    );
+    assert!(metadata.execution.path_parameter_defaults.is_empty());
+}
+
+#[test]
+fn npm_version_manifest_requires_package_and_accepts_optional_string_selectors() {
+    let tool = npm_version_tool();
+    let schema = &tool.definition.input_schema;
+    assert_eq!(schema["required"], json!(["package"]));
+    assert_eq!(schema["properties"]["package"]["type"], "string");
+    assert_eq!(schema["properties"]["version"]["type"], "string");
+    assert_eq!(schema["additionalProperties"], false);
+    let validator = jsonschema::validator_for(schema).unwrap();
+    for arguments in [
+        json!({"package":"react"}),
+        json!({"package":"react", "version":"19.0.0"}),
+        json!({"package":"react", "version":"next"}),
+        json!({"package":"@scope/widget"}),
+        json!({"package":"@scope/widget", "version":"19.0.0-rc.1+build.7"}),
+    ] {
+        assert!(validator.is_valid(&arguments), "{arguments}");
+    }
+    for arguments in [
+        json!({}),
+        json!({"version":"latest"}),
+        json!({"package":42}),
+        json!({"package":"react", "version":19}),
+        json!({"package":"react", "version":null}),
+        json!({"package":"react", "unexpected":true}),
+    ] {
+        assert!(!validator.is_valid(&arguments), "{arguments}");
+    }
 }

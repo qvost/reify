@@ -88,11 +88,11 @@ class EvaluationTests(unittest.TestCase):
 
         return patch.object(evaluation, "capture", side_effect=redirected)
 
-    def test_frozen_suite_has_twenty_tasks_and_keeps_known_search_gap(self):
+    def test_frozen_suite_has_twenty_one_tasks_and_keeps_known_search_gap(self):
         manifest, digest = evaluation.load_manifest(evaluation.DEFAULT_MANIFEST)
-        self.assertEqual(len(manifest["tasks"]), 20)
+        self.assertEqual(len(manifest["tasks"]), 21)
         self.assertEqual({mode: sum(t["mode"] == mode for t in manifest["tasks"])
-                          for mode in ("profile", "fresh")}, {"profile": 10, "fresh": 10})
+                          for mode in ("profile", "fresh")}, {"profile": 11, "fresh": 10})
         self.assertEqual(digest, hashlib.sha256(evaluation.DEFAULT_MANIFEST.read_bytes()).hexdigest())
         tasks = {t["id"]: t for t in manifest["tasks"]}
         self.assertEqual(tasks["python-search-asyncio"]["arguments"], {"q": "asyncio"})
@@ -102,6 +102,58 @@ class EvaluationTests(unittest.TestCase):
         self.assertNotIn("example-document", tasks)
         self.assertIn("httpbin-document", tasks)
         self.assertIn("example-document", {gap["id"] for gap in manifest["diagnostic_gaps"]})
+
+    def test_npm_metadata_task_keeps_the_full_package_contract(self):
+        manifest, _ = evaluation.load_manifest(evaluation.DEFAULT_MANIFEST)
+        selected = next(t for t in manifest["tasks"] if t["id"] == "npm-react")
+        self.assertEqual(selected, {
+            "id": "npm-react", "mode": "profile", "url": "https://npmjs.com",
+            "goal": "package metadata", "tool": "get_package",
+            "arguments": {"package": "react"},
+            "select": ["name", "dist-tags.latest", "description"],
+            "assertions": [
+                {"kind": "json_equals", "path": "/name", "value": "react"},
+                {"kind": "json_nonempty", "path": "/dist-tags/latest"},
+                {"kind": "json_nonempty", "path": "/description"},
+            ],
+            "contract": "crates/reify-core/src/profiles/catalog.rs and its upstream references "
+                        "in crates/reify-core/src/profiles/README.md",
+        })
+        self.assertTrue(all(c["passed"] for c in evaluation.assert_result(selected, result({
+            "name": "react", "dist-tags": {"latest": "19.0.0"}, "description": "React fixture.",
+        }))))
+        self.assertFalse(all(c["passed"] for c in evaluation.assert_result(selected, result({
+            "name": "react", "version": "19.0.0", "description": "React fixture.",
+        }))))
+
+    def test_npm_version_manifest_task_uses_latest_and_its_own_contract(self):
+        manifest, _ = evaluation.load_manifest(evaluation.DEFAULT_MANIFEST)
+        selected = next(t for t in manifest["tasks"] if t["id"] == "npm-react-version-manifest")
+        self.assertEqual(selected, {
+            "id": "npm-react-version-manifest", "mode": "profile", "url": "https://npmjs.com",
+            "goal": "get package version manifest", "tool": "get_package_version",
+            "arguments": {"package": "react"},
+            "select": ["name", "version", "description"],
+            "assertions": [
+                {"kind": "json_equals", "path": "/name", "value": "react"},
+                {"kind": "json_nonempty", "path": "/version"},
+                {"kind": "json_nonempty", "path": "/description"},
+            ],
+            "contract": "npm registry package endpoints and Version object at "
+                        "https://github.com/npm/registry/blob/main/docs/REGISTRY-API.md#package-endpoints. "
+                        "GET /{package}/{version} returns one manifest. Omitted version uses the latest "
+                        "distribution tag. This React task requires description, which other manifests may omit.",
+        })
+        payload = {"name": "react", "version": "19.0.0", "description": "React fixture."}
+        self.assertTrue(all(c["passed"] for c in evaluation.assert_result(selected, result(payload))))
+        for incomplete in (
+            {"name": "react", "dist-tags": {"latest": "19.0.0"}, "description": "React fixture."},
+            {"name": "react", "version": "19.0.0"},
+            {**payload, "name": "unrelated"},
+            {**payload, "description": " "},
+        ):
+            with self.subTest(payload=incomplete):
+                self.assertFalse(all(c["passed"] for c in evaluation.assert_result(selected, result(incomplete))))
 
     def test_manifest_rejects_private_targets_credentials_and_missing_assertions(self):
         for url in ("http://example.com", "https://127.0.0.1/", "https://user:secret@example.com/",

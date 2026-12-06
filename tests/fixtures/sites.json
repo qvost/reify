@@ -603,6 +603,37 @@
         }
       ],
       "contract": "Hacker News profile in crates/reify-core/src/profiles/catalog.rs names this GET endpoint and q-to-query mapping. Fresh discovery must expose that operation; document fallback is a failed task."
+    },
+    {
+      "id": "npm-react-version-manifest",
+      "mode": "profile",
+      "url": "https://npmjs.com",
+      "goal": "get package version manifest",
+      "tool": "get_package_version",
+      "arguments": {
+        "package": "react"
+      },
+      "select": [
+        "name",
+        "version",
+        "description"
+      ],
+      "assertions": [
+        {
+          "kind": "json_equals",
+          "path": "/name",
+          "value": "react"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/version"
+        },
+        {
+          "kind": "json_nonempty",
+          "path": "/description"
+        }
+      ],
+      "contract": "npm registry package endpoints and Version object at https://github.com/npm/registry/blob/main/docs/REGISTRY-API.md#package-endpoints. GET /{package}/{version} returns one manifest. Omitted version uses the latest distribution tag. This React task requires description, which other manifests may omit."
     }
   ]
 }

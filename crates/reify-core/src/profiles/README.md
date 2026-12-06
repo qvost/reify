@@ -1,6 +1,6 @@
 # Pre-warmed wire profiles
 
-The embedded catalog contains 25 services and 39 read operations. Profiles are
+The embedded catalog contains 25 services and 40 read operations. Profiles are
 curated request plans, with `prewarmed` provenance; they are not browser captures
 or stored authenticated sessions. No network requests occur during selection or
 mounting, and no credentials ship in the catalog.
@@ -75,7 +75,7 @@ The catalog follows these upstream API references:
 | Hacker News | `news.ycombinator.com` (`hn.algolia.com`) | `GET /api/v1/search` (`q`, `tags`, `page`); `GET /v0/item/{id}.json` |
 | JSONPlaceholder | `jsonplaceholder.typicode.com` | `GET /posts` (`userId`); `GET /posts/{id}` |
 | Linear | `linear.app` (`api.linear.app`) | `POST /graphql` (issue search, team listing) |
-| npm Registry | `npmjs.com` (`registry.npmjs.org`, `registry.npmjs.com`) | `GET /-/v1/search` (`text`, `size`); `GET /{package}` |
+| npm Registry | `npmjs.com` (`registry.npmjs.org`, `registry.npmjs.com`) | `GET /-/v1/search` (`text`, `size`); `GET /{package}`; `GET /{package}/{version}` |
 | Open-Elevation | `open-elevation.com` (`api.open-elevation.com`) | `GET /api/v1/lookup` (`locations`) |
 | Open Library | `openlibrary.org` | `GET /search.json` (`q`) |
 | Open-Meteo | `open-meteo.com` (`api.open-meteo.com`) | `GET /v1/forecast` (`latitude`, `longitude`, `current_weather`) |
@@ -93,6 +93,13 @@ The paths in the table are relative to the matching API origin; inputs in
 parentheses are typed query parameters. The three supplemental profiles are
 GitLab, Open Library, and Stack Exchange.
 
+For npm, `get_package` returns full package metadata. The goal
+`get package version manifest` selects `get_package_version`, which requests one
+version manifest. Its optional `version` accepts a version or distribution tag
+and defaults to `latest`. This tag does not guarantee the highest semantic version
+or newest publication. A manifest may omit `description`. The existing response
+limits apply to both operations.
+
 - Hacker News: [Algolia search](https://hn.algolia.com/api) and
   [official item API](https://github.com/HackerNews/API).
 - GitHub: [search](https://docs.github.com/en/rest/search),
@@ -109,7 +116,7 @@ GitLab, Open Library, and Stack Exchange.
 - Stripe: [customers](https://docs.stripe.com/api/customers/list) and
   [charges](https://docs.stripe.com/api/charges/list).
 - Crates.io: [API data access](https://crates.io/data-access).
-- npm: [registry API](https://github.com/npm/registry/blob/master/docs/REGISTRY-API.md).
+- npm: [registry package endpoints and version objects](https://github.com/npm/registry/blob/main/docs/REGISTRY-API.md#package-endpoints).
 - PyPI: [JSON API](https://docs.pypi.org/api/json/).
 - arXiv: [API user manual](https://info.arxiv.org/help/api/user-manual.html).
 - CoinGecko: [API reference](https://docs.coingecko.com/reference/introduction).

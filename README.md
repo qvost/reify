@@ -5,7 +5,7 @@
 Most web agents burn tens of thousands of tokens clicking through rendered HTML. Reify inspects network traffic, hydration state, OpenAPI specs, and GraphQL schemas to synthesize strict JSON-Schema MCP tools, then executes them directly over bounded HTTP/2 and HTTP/3 from a local Rust gateway.
 
 **How discovery works (3 tiers):**
-1. **Instant embedded profiles:** 25 curated profiles (39 read operations) mount with zero browser or network overhead.
+1. **Instant embedded profiles:** 25 curated profiles (40 read operations) mount with zero browser or network overhead.
 2. **Zero-browser SSR & schema synthesis:** Extracts Next.js, Nuxt, and Remix hydration payloads plus same-origin OpenAPI 3.x / Swagger 2.0 specs without launching a browser.
 3. **Managed Chromium CDP capture:** Falls back to headless Chromium for debounced SPA inputs, GraphQL, SSE, WebSockets, shadow DOM, and multi-step `workflow_*` macro synthesis.
 

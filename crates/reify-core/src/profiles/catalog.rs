@@ -104,6 +104,15 @@ const NPM_SEARCH: &[PrewarmedParameter] = &[
     ),
 ];
 const NPM_PACKAGE: &[PrewarmedParameter] = &[p("package", "string", "npm package name.", true)];
+const NPM_PACKAGE_VERSION: &[PrewarmedParameter] = &[
+    p("package", "string", "npm package name.", true),
+    p(
+        "version",
+        "string",
+        "Version or distribution tag. Defaults to latest.",
+        false,
+    ),
+];
 const PYPI_PROJECT: &[PrewarmedParameter] = &[p("project", "string", "PyPI project name.", true)];
 const ARXIV_QUERY: &[PrewarmedParameter] = &[
     p("search_query", "string", "arXiv query expression.", true),
@@ -605,6 +614,21 @@ const NPM_TOOLS: &[PrewarmedTool] = &[
         parameters: NPM_PACKAGE,
         body_template: None,
         path_defaults: &[],
+        required_auth_keys: &[],
+    },
+    PrewarmedTool {
+        name: "get_package_version",
+        description: "Fetch one npm package version manifest.",
+        method: "GET",
+        endpoint: "https://registry.npmjs.org/{package}/{version}",
+        path_parameters: &["package", "version"],
+        query_parameters: &[],
+        keywords: &[
+            "get", "package", "npm", "version", "manifest", "latest", "tag", "release",
+        ],
+        parameters: NPM_PACKAGE_VERSION,
+        body_template: None,
+        path_defaults: &[("version", "latest")],
         required_auth_keys: &[],
     },
 ];
