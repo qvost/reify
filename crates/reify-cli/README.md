@@ -48,7 +48,7 @@ to create a configuration even when discovery finds no installation.
 | --- | --- | --- |
 | Cursor | `~/.cursor/mcp.json`, or an existing XDG `Cursor` configuration directory | `.cursor/mcp.json` |
 | Claude Code | `~/.claude.json`, or existing `~/.claude/config.json` | `.mcp.json` |
-| Windsurf | `~/.codeium/windsurf/mcp_config.json` | `.codeium/windsurf/mcp_config.json` |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` | User scope only |
 | OpenCode v2 | `$XDG_CONFIG_HOME/opencode/opencode.json` (defaults to `~/.config/opencode/opencode.json`) | `opencode.json` |
 
 ```sh
@@ -74,6 +74,10 @@ summary. Tokens route within that server instance and expire when it exits.
 `--bearer-token <token>` supplies gateway authentication when tenant tokens are
 configured. Dry runs redact both values. An unscoped configuration lists the
 root `reify` tool; compiled tools require the returned mount token on later calls.
+
+The Windsurf entry uses `mcpServers.reify.serverUrl` in its legacy user
+configuration. `--local` is rejected because that path is not a workspace
+configuration. The installer does not configure renamed Devin installations.
 
 ## Compile and mount
 

@@ -141,8 +141,8 @@ fn creates_each_agents_requested_schema_with_custom_endpoint() {
         (
             "windsurf",
             ".codeium/windsurf/mcp_config.json",
-            vec!["mcp", "servers"],
-            json!({"type":"remote","url":"http://localhost:9090/mcp","protocol":"2026-07-28"}),
+            vec!["mcpServers"],
+            json!({"serverUrl":"http://localhost:9090/mcp"}),
         ),
         (
             "opencode",
@@ -237,7 +237,7 @@ fn dry_run_previews_edits_without_any_filesystem_changes_or_credential_output() 
     assert!(output.contains("http://127.0.0.1:8080/mcp"));
     assert!(!output.contains("never-print-this"));
     fixture.success(&["--agent", "claude", "--dry-run"]);
-    fixture.success(&["--agent", "windsurf", "--local", "--dry-run"]);
+    fixture.success(&["--agent", "windsurf", "--dry-run"]);
     assert_eq!(snapshot(&fixture.root), original);
 }
 
@@ -294,13 +294,18 @@ fn desktop_application_configuration_is_discovered_without_a_cli_executable() {
 }
 
 #[test]
-fn local_discovery_never_installs_or_uninstalls_user_scoped_desktop_configuration() {
+fn local_discovery_preserves_user_scoped_desktop_and_windsurf_configuration() {
     let fixture = Fixture::new();
     let path = fixture.write(
         ".config/Claude/claude_desktop_config.json",
         json!({"mcpServers":{"reify":{"url":"http://existing/mcp"}}}),
     );
     let original = fs::read(&path).unwrap();
+    let windsurf = fixture.write(
+        ".codeium/windsurf/mcp_config.json",
+        json!({"mcpServers":{"reify":{"serverUrl":"http://existing/mcp"}}}),
+    );
+    let windsurf_original = fs::read(&windsurf).unwrap();
     fs::create_dir_all(fixture.home.join(".cursor")).unwrap();
     for scope in ["--local", "--global=false"] {
         fixture.success(&[scope]);
@@ -308,6 +313,10 @@ fn local_discovery_never_installs_or_uninstalls_user_scoped_desktop_configuratio
         assert!(!fixture.home.join(".cursor/mcp.json").exists());
         fixture.success(&[scope, "--uninstall"]);
         assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(&windsurf).unwrap(), windsurf_original);
+        let output = fixture.run(&["--agent", "windsurf", scope]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("user-scoped"));
     }
 }
 
@@ -411,7 +420,6 @@ fn local_and_global_false_install_only_in_the_workspace() {
     for (agent, scope, relative) in [
         ("cursor", "--local", ".cursor/mcp.json"),
         ("claude", "--global=false", ".mcp.json"),
-        ("windsurf", "--local", ".codeium/windsurf/mcp_config.json"),
         ("opencode", "--local", "opencode.json"),
     ] {
         fixture.success(&["--agent", agent, scope]);

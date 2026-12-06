@@ -174,7 +174,7 @@ fn binary_on_path(name: &str) -> bool {
 
 fn server_path(agent: InstallAgent) -> &'static [&'static str] {
     match agent {
-        InstallAgent::Windsurf | InstallAgent::Opencode => &["mcp", "servers"],
+        InstallAgent::Opencode => &["mcp", "servers"],
         _ => &["mcpServers"],
     }
 }
@@ -182,6 +182,7 @@ fn server_path(agent: InstallAgent) -> &'static [&'static str] {
 fn entry(agent: InstallAgent, endpoint: &str, options: &InstallArgs, redact: bool) -> Value {
     let mut entry = match agent {
         InstallAgent::Cursor => json!({"url":endpoint}),
+        InstallAgent::Windsurf => json!({"serverUrl":endpoint}),
         InstallAgent::Claude | InstallAgent::ClaudeDesktop => {
             json!({"type":"http", "url":endpoint})
         }
@@ -395,6 +396,11 @@ pub fn run(options: &InstallArgs, color: bool) -> Result<(), CliError> {
             "Claude Desktop configuration is user scoped; omit --local",
         ));
     }
+    if options.agent == InstallAgent::Windsurf && (!options.global || options.local) {
+        return Err(failure(
+            "Windsurf reads user-scoped MCP configuration; omit --local and use --global",
+        ));
+    }
     let environment = Environment::discover()?;
     let endpoint = if let Ok(ip) = options.host.parse() {
         super::gateway::endpoint(std::net::SocketAddr::new(ip, options.port))
@@ -405,7 +411,9 @@ pub fn run(options: &InstallArgs, color: bool) -> Result<(), CliError> {
     let agents: Vec<_> = if options.agent == InstallAgent::All {
         AGENTS
             .into_iter()
-            .filter(|agent| global || *agent != InstallAgent::ClaudeDesktop)
+            .filter(|agent| {
+                global || !matches!(agent, InstallAgent::ClaudeDesktop | InstallAgent::Windsurf)
+            })
             .filter(|agent| environment.detected(*agent))
             .collect()
     } else {

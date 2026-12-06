@@ -32,7 +32,8 @@ reify install --agent claude --local --dry-run
 reify install --agent claude --local
 ```
 
-Replace `claude` with `cursor`, `windsurf`, or `opencode` for those agents.
+Replace `claude` with `cursor` or `opencode` for those agents. Windsurf uses
+user-scoped configuration. Run `reify install --agent windsurf --global`.
 `install` updates the client configuration. Start the gateway separately with
 `reify serve`. The gateway supports MCP revisions `2026-07-28`, `2025-11-25`,
 `2025-06-18`, and `2025-03-26`. The latest revision requires its routing metadata;
