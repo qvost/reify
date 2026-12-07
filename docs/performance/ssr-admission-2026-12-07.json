@@ -1,0 +1,1243 @@
+{
+  "experiment": "ssr-admission-01",
+  "decision": "Do not integrate early-admission candidate",
+  "baseline_revision": "b74b9df76ab4c7f50df9318de096aaed6193683b",
+  "scope": "private scan; public ProbeEngine -> synthesis -> render -> GET -> Markdown, excludes MCP/server proxy",
+  "accepted_manifest_sha256": "8a96dec78ba71e28fe1857fddff8da642b0d3b75d231500f451e9c0168668b67",
+  "measurement_manifest_sha256": "009d4afe838e3db04dfa6cb4dddd433afc07d7cedf16d71bc7567194824c90a1",
+  "raw_summary_sha256": "7c407c7df9479cfa7f2f944e7a5357737cde10c04e9429dbf217d37e80bdbc25",
+  "fixture_sha256": {
+    "accepted-512k.html": "9a6fe1e8d84d94dd5d638fbcd4c655629da2be1382881f242334d19ae7a1505b",
+    "early-32k.html": "54e1122d3fc606cca6faa3abf637d9fce7b0cbd24346dafa9b499bd1408bc78a",
+    "early-512k.html": "daebe8ad50a7d813bbf5e2fde320525c1adef2ba56b57e495ec6642472bafb5c",
+    "late-hydration-512k.html": "422f6bbbcb396ae8e84a72dec907d30ded193f0222776d566e131dc7b6c67b6d",
+    "late-rejected-512k.html": "eb1dad4aeb2168d6f15b657441df193c01856250656c31b3423526e1b435ae70"
+  },
+  "browser": {
+    "path": "/home/qvost/.cache/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell",
+    "sha256": "4fa61f0ba0b4f89b7bec242c32ca16d3bccf69dbfef0651924a9ba8fede5f9d6"
+  },
+  "runner_sha256": "8f98a1aa950df2a8f893d133c342a3279a0712fd27830f1010eeff51bbad42f0",
+  "sides": {
+    "A": {
+      "binary": "/home/qvost/.local/share/reify-performance/ssr-admission-check-v1/A/target/release/deps/reify_probe-a641ca68e95e6412",
+      "receipt": {
+        "binary_sha256": "b83106ea08c176230cfea85b0b8604d6ecc16ced0d6a5e16a8586f481b5deb28",
+        "build_command": [
+          "/usr/bin/cargo",
+          "test",
+          "--release",
+          "--offline",
+          "--locked",
+          "-p",
+          "reify-probe",
+          "--lib",
+          "--no-run",
+          "--message-format=json-render-diagnostics"
+        ],
+        "build_environment": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_NET_OFFLINE": "true",
+          "CARGO_TARGET_DIR": "/home/qvost/.local/share/reify-performance/ssr-admission-check-v1/A/target",
+          "HOME": "/home/qvost",
+          "LD_LIBRARY_PATH": "/opt/t3code-bin/usr/lib",
+          "PATH": "/home/qvost/.local/share/fnm/node-versions/v20.20.2/installation/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-path:/home/qvost/google-cloud-sdk/bin:/home/qvost/.cargo/bin:/home/qvost/.local/bin:/run/user/1000/fnm_multishells/1220892_1796658562190/bin:/home/qvost/.local/share/fnm:/home/qvost/.codex/tmp/arg0-linux/codex-arg0ngf6Ws:/home/qvost/.local/share/fnm/node-versions/v20.20.2/installation/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-path:/run/user/1000/fnm_multishells/2064_1796613600257/bin:/home/qvost/google-cloud-sdk/bin:/home/qvost/.cargo/bin:/home/qvost/.local/bin:/run/user/1000/fnm_multishells/1706_1796613599315/bin:/home/qvost/.local/share/fnm:/opt/t3code-bin:/opt/t3code-bin/usr/sbin:/usr/local/sbin:/usr/local/bin:/usr/bin:/var/lib/flatpak/exports/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl",
+          "RUSTC": "/usr/bin/rustc"
+        },
+        "build_log": "/home/qvost/.local/share/reify-performance/ssr-admission-check-v1/build-attempt-02/A/build.log",
+        "build_log_sha256": "192a01ee4b7f8f4dbd1c28ae6abc5ae1a8feb479b2004e5194a261715dc4a432",
+        "cargo_vv": "cargo 1.99.1 (5f94df478 2026-08-27) (Arch Linux rust 1:1.99.1-4)\nrelease: 1.99.1\ncommit-hash: 5f94df4789f005f9a352888e8355ffc645b7ed0e\ncommit-date: 2026-08-27\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.7 (sys:0.21.0 system)\nlibcurl: 8.23.0 (sys:0.4.90+curl-8.21.0 system ssl:OpenSSL/4.1.0)\nos: Arch Linux [64-bit]\n",
+        "exit_status": 0,
+        "profile": "release",
+        "rustc_vv": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Arch Linux rust 1:1.99.1-4)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.5\n",
+        "tools": {
+          "cargo": {
+            "path": "/usr/bin/cargo",
+            "sha256": "d1b9dc59610b1b9c85d8f549e98b38439e245f34304669c5ddae7318c5d41061"
+          },
+          "rustc": {
+            "path": "/usr/bin/rustc",
+            "sha256": "3b588c38b5778de8795f6e833adf4ca1864946498ea266d045f0d629826f1a04"
+          }
+        },
+        "source_inventory": {
+          "files": 381,
+          "unchanged": true,
+          "canonical_json_sha256": "0c2faebd7851b9d38fe0c8d4a3fb2f009df1c0c6344041fa3830e13679ffcfad"
+        }
+      },
+      "root": "/home/qvost/.local/share/reify-performance/ssr-admission-check-v1/A/source"
+    },
+    "B": {
+      "binary": "/home/qvost/.local/share/reify-performance/ssr-admission-check-v1/B/target/release/deps/reify_probe-a641ca68e95e6412",
+      "receipt": {
+        "binary_sha256": "e0ec02b24d6342ca3239d3330f7a0e64d88b93d1c966f5de90403d791f7fc428",
+        "build_command": [
+          "/usr/bin/cargo",
+          "test",
+          "--release",
+          "--offline",
+          "--locked",
+          "-p",
+          "reify-probe",
+          "--lib",
+          "--no-run",
+          "--message-format=json-render-diagnostics"
+        ],
+        "build_environment": {
+          "CARGO_BUILD_JOBS": "2",
+          "CARGO_NET_OFFLINE": "true",
+          "CARGO_TARGET_DIR": "/home/qvost/.local/share/reify-performance/ssr-admission-check-v1/B/target",
+          "HOME": "/home/qvost",
+          "LD_LIBRARY_PATH": "/opt/t3code-bin/usr/lib",
+          "PATH": "/home/qvost/.local/share/fnm/node-versions/v20.20.2/installation/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-path:/home/qvost/google-cloud-sdk/bin:/home/qvost/.cargo/bin:/home/qvost/.local/bin:/run/user/1000/fnm_multishells/1220892_1796658562190/bin:/home/qvost/.local/share/fnm:/home/qvost/.codex/tmp/arg0-linux/codex-arg0ngf6Ws:/home/qvost/.local/share/fnm/node-versions/v20.20.2/installation/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-path:/run/user/1000/fnm_multishells/2064_1796613600257/bin:/home/qvost/google-cloud-sdk/bin:/home/qvost/.cargo/bin:/home/qvost/.local/bin:/run/user/1000/fnm_multishells/1706_1796613599315/bin:/home/qvost/.local/share/fnm:/opt/t3code-bin:/opt/t3code-bin/usr/sbin:/usr/local/sbin:/usr/local/bin:/usr/bin:/var/lib/flatpak/exports/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl",
+          "RUSTC": "/usr/bin/rustc"
+        },
+        "build_log": "/home/qvost/.local/share/reify-performance/ssr-admission-check-v1/build-attempt-02/B/build.log",
+        "build_log_sha256": "a5ef643832f52c13615d2306488b6bbe8a23f7d410a8304521a18c116cf47911",
+        "cargo_vv": "cargo 1.99.1 (5f94df478 2026-08-27) (Arch Linux rust 1:1.99.1-4)\nrelease: 1.99.1\ncommit-hash: 5f94df4789f005f9a352888e8355ffc645b7ed0e\ncommit-date: 2026-08-27\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.7 (sys:0.21.0 system)\nlibcurl: 8.23.0 (sys:0.4.90+curl-8.21.0 system ssl:OpenSSL/4.1.0)\nos: Arch Linux [64-bit]\n",
+        "exit_status": 0,
+        "profile": "release",
+        "rustc_vv": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Arch Linux rust 1:1.99.1-4)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.5\n",
+        "tools": {
+          "cargo": {
+            "path": "/usr/bin/cargo",
+            "sha256": "d1b9dc59610b1b9c85d8f549e98b38439e245f34304669c5ddae7318c5d41061"
+          },
+          "rustc": {
+            "path": "/usr/bin/rustc",
+            "sha256": "3b588c38b5778de8795f6e833adf4ca1864946498ea266d045f0d629826f1a04"
+          }
+        },
+        "source_inventory": {
+          "files": 381,
+          "unchanged": true,
+          "canonical_json_sha256": "675f00ea5e62303c93b73f169e42494336f50baefef28c6ac2744c255d82f484"
+        }
+      },
+      "root": "/home/qvost/.local/share/reify-performance/ssr-admission-check-v1/B/source"
+    }
+  },
+  "results": {
+    "samples": [
+      {
+        "case": "early-32k",
+        "elapsed_ns": 161060,
+        "iterations": 16,
+        "ns_per_operation": 10066.25,
+        "pair": 0,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 1125263,
+        "iterations": 16,
+        "ns_per_operation": 70328.9375,
+        "pair": 0,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 1058123,
+        "iterations": 16,
+        "ns_per_operation": 66132.6875,
+        "pair": 0,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 6964575,
+        "iterations": 16,
+        "ns_per_operation": 435285.9375,
+        "pair": 0,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1050446,
+        "iterations": 16,
+        "ns_per_operation": 65652.875,
+        "pair": 0,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 11042,
+        "iterations": 16,
+        "ns_per_operation": 690.125,
+        "pair": 0,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 2365,
+        "iterations": 16,
+        "ns_per_operation": 147.8125,
+        "pair": 0,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 2061336,
+        "iterations": 16,
+        "ns_per_operation": 128833.5,
+        "pair": 0,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 10225339,
+        "iterations": 16,
+        "ns_per_operation": 639083.6875,
+        "pair": 0,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1153798,
+        "iterations": 16,
+        "ns_per_operation": 72112.375,
+        "pair": 0,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 11494,
+        "iterations": 16,
+        "ns_per_operation": 718.375,
+        "pair": 1,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 2855,
+        "iterations": 16,
+        "ns_per_operation": 178.4375,
+        "pair": 1,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 2088966,
+        "iterations": 16,
+        "ns_per_operation": 130560.375,
+        "pair": 1,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 7289111,
+        "iterations": 16,
+        "ns_per_operation": 455569.4375,
+        "pair": 1,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1130324,
+        "iterations": 16,
+        "ns_per_operation": 70645.25,
+        "pair": 1,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 171661,
+        "iterations": 16,
+        "ns_per_operation": 10728.8125,
+        "pair": 1,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 2131566,
+        "iterations": 16,
+        "ns_per_operation": 133222.875,
+        "pair": 1,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 1782075,
+        "iterations": 16,
+        "ns_per_operation": 111379.6875,
+        "pair": 1,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 7700699,
+        "iterations": 16,
+        "ns_per_operation": 481293.6875,
+        "pair": 1,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1172674,
+        "iterations": 16,
+        "ns_per_operation": 73292.125,
+        "pair": 1,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 164449,
+        "iterations": 16,
+        "ns_per_operation": 10278.0625,
+        "pair": 2,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 1139376,
+        "iterations": 16,
+        "ns_per_operation": 71211.0,
+        "pair": 2,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 1101977,
+        "iterations": 16,
+        "ns_per_operation": 68873.5625,
+        "pair": 2,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 7320082,
+        "iterations": 16,
+        "ns_per_operation": 457505.125,
+        "pair": 2,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1333625,
+        "iterations": 16,
+        "ns_per_operation": 83351.5625,
+        "pair": 2,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 8691,
+        "iterations": 16,
+        "ns_per_operation": 543.1875,
+        "pair": 2,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 2532,
+        "iterations": 16,
+        "ns_per_operation": 158.25,
+        "pair": 2,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 2090907,
+        "iterations": 16,
+        "ns_per_operation": 130681.6875,
+        "pair": 2,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 8720411,
+        "iterations": 16,
+        "ns_per_operation": 545025.6875,
+        "pair": 2,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1172219,
+        "iterations": 16,
+        "ns_per_operation": 73263.6875,
+        "pair": 2,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 10652,
+        "iterations": 16,
+        "ns_per_operation": 665.75,
+        "pair": 3,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 2221,
+        "iterations": 16,
+        "ns_per_operation": 138.8125,
+        "pair": 3,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 1830816,
+        "iterations": 16,
+        "ns_per_operation": 114426.0,
+        "pair": 3,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 7484279,
+        "iterations": 16,
+        "ns_per_operation": 467767.4375,
+        "pair": 3,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1319965,
+        "iterations": 16,
+        "ns_per_operation": 82497.8125,
+        "pair": 3,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 172049,
+        "iterations": 16,
+        "ns_per_operation": 10753.0625,
+        "pair": 3,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 1179472,
+        "iterations": 16,
+        "ns_per_operation": 73717.0,
+        "pair": 3,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 1180446,
+        "iterations": 16,
+        "ns_per_operation": 73777.875,
+        "pair": 3,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 7312663,
+        "iterations": 16,
+        "ns_per_operation": 457041.4375,
+        "pair": 3,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1207544,
+        "iterations": 16,
+        "ns_per_operation": 75471.5,
+        "pair": 3,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 170541,
+        "iterations": 16,
+        "ns_per_operation": 10658.8125,
+        "pair": 4,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 2211305,
+        "iterations": 16,
+        "ns_per_operation": 138206.5625,
+        "pair": 4,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 1327632,
+        "iterations": 16,
+        "ns_per_operation": 82977.0,
+        "pair": 4,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 7731924,
+        "iterations": 16,
+        "ns_per_operation": 483245.25,
+        "pair": 4,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1164245,
+        "iterations": 16,
+        "ns_per_operation": 72765.3125,
+        "pair": 4,
+        "scope": "component",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 11105,
+        "iterations": 16,
+        "ns_per_operation": 694.0625,
+        "pair": 4,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 2502,
+        "iterations": 16,
+        "ns_per_operation": 156.375,
+        "pair": 4,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 2163313,
+        "iterations": 16,
+        "ns_per_operation": 135207.0625,
+        "pair": 4,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 7681427,
+        "iterations": 16,
+        "ns_per_operation": 480089.1875,
+        "pair": 4,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 1166778,
+        "iterations": 16,
+        "ns_per_operation": 72923.625,
+        "pair": 4,
+        "scope": "component",
+        "side": "B"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 275449739,
+        "iterations": 1,
+        "ns_per_operation": 275449739.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 273301683,
+        "iterations": 1,
+        "ns_per_operation": 273301683.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 3762216,
+        "iterations": 1,
+        "ns_per_operation": 3762216.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 4119520,
+        "iterations": 1,
+        "ns_per_operation": 4119520.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 277233793,
+        "iterations": 1,
+        "ns_per_operation": 277233793.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 266835086,
+        "iterations": 1,
+        "ns_per_operation": 266835086.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 279402866,
+        "iterations": 1,
+        "ns_per_operation": 279402866.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 3629529,
+        "iterations": 1,
+        "ns_per_operation": 3629529.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 2489436,
+        "iterations": 1,
+        "ns_per_operation": 2489436.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 272319791,
+        "iterations": 1,
+        "ns_per_operation": 272319791.0,
+        "pair": 0,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 271450455,
+        "iterations": 1,
+        "ns_per_operation": 271450455.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 269681830,
+        "iterations": 1,
+        "ns_per_operation": 269681830.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 2756791,
+        "iterations": 1,
+        "ns_per_operation": 2756791.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 2479734,
+        "iterations": 1,
+        "ns_per_operation": 2479734.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 272714458,
+        "iterations": 1,
+        "ns_per_operation": 272714458.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 264408340,
+        "iterations": 1,
+        "ns_per_operation": 264408340.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 269670376,
+        "iterations": 1,
+        "ns_per_operation": 269670376.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 3596664,
+        "iterations": 1,
+        "ns_per_operation": 3596664.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 3592466,
+        "iterations": 1,
+        "ns_per_operation": 3592466.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 274109922,
+        "iterations": 1,
+        "ns_per_operation": 274109922.0,
+        "pair": 1,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 273022209,
+        "iterations": 1,
+        "ns_per_operation": 273022209.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 269008147,
+        "iterations": 1,
+        "ns_per_operation": 269008147.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 4686264,
+        "iterations": 1,
+        "ns_per_operation": 4686264.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 4184034,
+        "iterations": 1,
+        "ns_per_operation": 4184034.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 272841246,
+        "iterations": 1,
+        "ns_per_operation": 272841246.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 267778894,
+        "iterations": 1,
+        "ns_per_operation": 267778894.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 272357910,
+        "iterations": 1,
+        "ns_per_operation": 272357910.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 4151647,
+        "iterations": 1,
+        "ns_per_operation": 4151647.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 2912533,
+        "iterations": 1,
+        "ns_per_operation": 2912533.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 269112780,
+        "iterations": 1,
+        "ns_per_operation": 269112780.0,
+        "pair": 2,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 268247567,
+        "iterations": 1,
+        "ns_per_operation": 268247567.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 273791089,
+        "iterations": 1,
+        "ns_per_operation": 273791089.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 3913372,
+        "iterations": 1,
+        "ns_per_operation": 3913372.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 3340921,
+        "iterations": 1,
+        "ns_per_operation": 3340921.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 270990678,
+        "iterations": 1,
+        "ns_per_operation": 270990678.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 267908085,
+        "iterations": 1,
+        "ns_per_operation": 267908085.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 281219984,
+        "iterations": 1,
+        "ns_per_operation": 281219984.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 6846356,
+        "iterations": 1,
+        "ns_per_operation": 6846356.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 5389265,
+        "iterations": 1,
+        "ns_per_operation": 5389265.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 273461646,
+        "iterations": 1,
+        "ns_per_operation": 273461646.0,
+        "pair": 3,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 266361090,
+        "iterations": 1,
+        "ns_per_operation": 266361090.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 276529537,
+        "iterations": 1,
+        "ns_per_operation": 276529537.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 4510136,
+        "iterations": 1,
+        "ns_per_operation": 4510136.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 4369643,
+        "iterations": 1,
+        "ns_per_operation": 4369643.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 262604282,
+        "iterations": 1,
+        "ns_per_operation": 262604282.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "A"
+      },
+      {
+        "case": "early-32k",
+        "elapsed_ns": 256631542,
+        "iterations": 1,
+        "ns_per_operation": 256631542.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "early-512k",
+        "elapsed_ns": 267416076,
+        "iterations": 1,
+        "ns_per_operation": 267416076.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "accepted-512k",
+        "elapsed_ns": 3513541,
+        "iterations": 1,
+        "ns_per_operation": 3513541.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-hydration-512k",
+        "elapsed_ns": 3795439,
+        "iterations": 1,
+        "ns_per_operation": 3795439.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "B"
+      },
+      {
+        "case": "late-rejected-512k",
+        "elapsed_ns": 261060121,
+        "iterations": 1,
+        "ns_per_operation": 261060121.0,
+        "pair": 4,
+        "scope": "complete",
+        "side": "B"
+      }
+    ],
+    "summary": [
+      {
+        "case": "accepted-512k",
+        "max": 6846356.0,
+        "median": 4510136.0,
+        "min": 3596664.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "A",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "accepted-512k",
+        "max": 4151647.0,
+        "median": 3629529.0,
+        "min": 2756791.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "B",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "early-32k",
+        "max": 275449739.0,
+        "median": 267908085.0,
+        "min": 264408340.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "A",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "early-32k",
+        "max": 271450455.0,
+        "median": 267778894.0,
+        "min": 256631542.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "B",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "early-512k",
+        "max": 281219984.0,
+        "median": 273301683.0,
+        "min": 269008147.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "A",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "early-512k",
+        "max": 279402866.0,
+        "median": 272357910.0,
+        "min": 267416076.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "B",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "late-hydration-512k",
+        "max": 5389265.0,
+        "median": 4184034.0,
+        "min": 3592466.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "A",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "late-hydration-512k",
+        "max": 3795439.0,
+        "median": 2912533.0,
+        "min": 2479734.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "B",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "late-rejected-512k",
+        "max": 277233793.0,
+        "median": 273461646.0,
+        "min": 262604282.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "A",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "late-rejected-512k",
+        "max": 272714458.0,
+        "median": 270990678.0,
+        "min": 261060121.0,
+        "runs": 5,
+        "scope": "complete",
+        "side": "B",
+        "unit": "ns per complete useful operation"
+      },
+      {
+        "case": "accepted-512k",
+        "max": 111379.6875,
+        "median": 73777.875,
+        "min": 66132.6875,
+        "runs": 5,
+        "scope": "component",
+        "side": "A",
+        "unit": "ns per scan, batch mean"
+      },
+      {
+        "case": "accepted-512k",
+        "max": 135207.0625,
+        "median": 130560.375,
+        "min": 114426.0,
+        "runs": 5,
+        "scope": "component",
+        "side": "B",
+        "unit": "ns per scan, batch mean"
+      },
+      {
+        "case": "early-32k",
+        "max": 10753.0625,
+        "median": 10658.8125,
+        "min": 10066.25,
+        "runs": 5,
+        "scope": "component",
+        "side": "A",
+        "unit": "ns per scan, batch mean"
+      },
+      {
+        "case": "early-32k",
+        "max": 718.375,
+        "median": 690.125,
+        "min": 543.1875,
+        "runs": 5,
+        "scope": "component",
+        "side": "B",
+        "unit": "ns per scan, batch mean"
+      },
+      {
+        "case": "early-512k",
+        "max": 138206.5625,
+        "median": 73717.0,
+        "min": 70328.9375,
+        "runs": 5,
+        "scope": "component",
+        "side": "A",
+        "unit": "ns per scan, batch mean"
+      },
+      {
+        "case": "early-512k",
+        "max": 178.4375,
+        "median": 156.375,
+        "min": 138.8125,
+        "runs": 5,
+        "scope": "component",
+        "side": "B",
+        "unit": "ns per scan, batch mean"
+      },
+      {
+        "case": "late-hydration-512k",
+        "max": 483245.25,
+        "median": 457505.125,
+        "min": 435285.9375,
+        "runs": 5,
+        "scope": "component",
+        "side": "A",
+        "unit": "ns per scan, batch mean"
+      },
+      {
+        "case": "late-hydration-512k",
+        "max": 639083.6875,
+        "median": 480089.1875,
+        "min": 455569.4375,
+        "runs": 5,
+        "scope": "component",
+        "side": "B",
+        "unit": "ns per scan, batch mean"
+      },
+      {
+        "case": "late-rejected-512k",
+        "max": 83351.5625,
+        "median": 73292.125,
+        "min": 65652.875,
+        "runs": 5,
+        "scope": "component",
+        "side": "A",
+        "unit": "ns per scan, batch mean"
+      },
+      {
+        "case": "late-rejected-512k",
+        "max": 82497.8125,
+        "median": 72923.625,
+        "min": 70645.25,
+        "runs": 5,
+        "scope": "component",
+        "side": "B",
+        "unit": "ns per scan, batch mean"
+      }
+    ]
+  },
+  "limits": [
+    "Optimized release test executables, with test counters and unwind behavior, not abort-profile CLI.",
+    "Component includes state destruction. Production retains accepted states.",
+    "Fixed within-process case order changes preceding parsing/allocator history between A and B.",
+    "Single current-thread fixture/runtime, no scheduler or isolated stage profile.",
+    "Complete public API composition excludes MCP/server.",
+    "No causal explanation established for accepted component regression or complete control differences."
+  ],
+  "correctness": {
+    "case_evaluations": 100,
+    "processes": 20,
+    "failures": 0,
+    "complete_cleanup_checks": 50,
+    "fresh_browser_launches": 30,
+    "no_browser_controls": 20
+  }
+}
