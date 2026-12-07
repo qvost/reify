@@ -3,7 +3,7 @@
   "date": "2026-12-07",
   "scope": "Loopback actual HTTP MCP complete calls, concurrency one; five alternating blocks, ten warm calls per block and arm.",
   "baseline_commit": "b74b9df76ab4c7f50df9318de096aaed6193683b",
-  "baseline_binary_sha256": "487657a54c1da77593488f6c624b70b3fa1b98f0ef69fadf4a3d8f0a865",
+  "baseline_binary_sha256": "487657a54c1da77593488f6c624b70b3fa1b98f0ef69fadf4b09f4a3d8f0a865",
   "candidate_binary_sha256": "18c22cce294793e1577141744cc275b82096ac2d3ef5a772f61222c7f067f8a4",
   "accepted_manifest_sha256": "089395b66f0f4786f65d101ab6e681809ef55aed5824dee73f1b03741c380eb5",
   "validation_sessions": 8,
