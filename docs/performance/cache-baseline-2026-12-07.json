@@ -1,0 +1,2078 @@
+{
+  "scope": "baseline functional work counts, not latency",
+  "build_source_revision": "d6c55348641e255bdef24ebec7833fc0539c9e2b",
+  "binary_sha256": "551998a0fdefd3d50764e08cb9572862d4d5d46ffbe4e59647e2bec517c303bb",
+  "phases": [
+    {
+      "manifest_path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/manifest.json",
+      "manifest_sha256": "300f223d9c97b7b19304a9f6ef69f193c39285c45f4a9d357bccae2abea583fa",
+      "slots": [
+        {
+          "case": "cold",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "cold",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1289676,
+              "start_ticks": "4811890",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1289676,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-1/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "32fa757e9cf6d840997297331db9994c47f9301b31b649fa502248b8aa5052de",
+            "bytes": 3919,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-1/stdout.json",
+            "sha256": "9c787d0d41fe9fb7dd690eac3869c59d744dc941f33e387fb785bb807b0ecd3f"
+          }
+        },
+        {
+          "case": "cold",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "cold",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1289678,
+              "start_ticks": "4811892",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1289678,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-2/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "c19f238f58b04c79d8701c1de8a3d83578ae6f7727f679339b2a131349e9272c",
+            "bytes": 3918,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-2/stdout.json",
+            "sha256": "c95a3bccaca68cbc501639f9d43d7816cd66872430a3c26593b42ff8fb7667b9"
+          }
+        },
+        {
+          "case": "cold",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "cold",
+            "8",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 8,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1289680,
+              "start_ticks": "4811899",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1289680,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-3/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "392651a64dcf31bbdde93a8fc464d999a67e66547ca51827ca00aa9123306d17",
+            "bytes": 18907,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-3/stdout.json",
+            "sha256": "ac4118abe0f935a20ac12f6ec25dbcd28f1e00300804d9eaef38accd72a3b04c"
+          }
+        },
+        {
+          "case": "cold",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "cold",
+            "8",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 8,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1289682,
+              "start_ticks": "4811901",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1289682,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-4/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "8e7b898357b13dbf6fa665624760b235ddfb8f318696016bb3a7841a2cf74290",
+            "bytes": 18906,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-4/stdout.json",
+            "sha256": "f128d103c1d887c9c457235c01e267db572fc1fb5626691febe74ac0e3e1f0d9"
+          }
+        },
+        {
+          "case": "fresh",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "fresh",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1289684,
+              "start_ticks": "4811908",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1289684,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-5/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "16b70d3c8b14baa3195597041020a45e324ba7ce6ae98c411e8fadb6861c6d69",
+            "bytes": 3919,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-5/stdout.json",
+            "sha256": "fbc2d59723a8e316a58af9276ba29c4378adf513fd35fc9d569103a0acf55dfb"
+          }
+        },
+        {
+          "case": "fresh",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "fresh",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1289686,
+              "start_ticks": "4811910",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1289686,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-6/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "725bdb08c9b93d955ed8236beafefe08d9fc60b2fd530b96088e75dbb5c4a865",
+            "bytes": 3918,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-6/stdout.json",
+            "sha256": "981c050e0ee8a164beac2319c74d5a25c701e3050fcf36b5beba710cd4e00ca4"
+          }
+        },
+        {
+          "case": "fresh",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "fresh",
+            "8",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1289688,
+              "start_ticks": "4811917",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1289688,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-7/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "b78f91a362ab9ca35f13880915f5a085f5bc4cad3b5b1b00e4a5d16f20581828",
+            "bytes": 18899,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-7/stdout.json",
+            "sha256": "2709da7d4d5a51e0398e753955466b967db2d1ee880a70cffee35f52285a47bb"
+          }
+        },
+        {
+          "case": "fresh",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "fresh",
+            "8",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1289690,
+              "start_ticks": "4811918",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1289690,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-8/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "10ad5cd30a8d695911f94af58273a8de4440c6679e2d87f63562be0bec75f339",
+            "bytes": 18898,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-01/slot-8/stdout.json",
+            "sha256": "5c0db065b2b8afa1a2ee980e6d83bb59148c1de172014cd210ed8c9d00c280bc"
+          }
+        }
+      ],
+      "prepost_identical": true
+    },
+    {
+      "manifest_path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/manifest.json",
+      "manifest_sha256": "1049fdcca0dbca639b4596e41f12cc811d0a77f4a51514d152aad665bfb737a6",
+      "slots": [
+        {
+          "case": "validate",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "validate",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "get": 2,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 2,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292798,
+              "start_ticks": "4842918",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292798,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-1/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "201de4c08688fd4b8ef909f0409168a47e3142cc90cb298bce0cce18d7f52bd7",
+            "bytes": 3922,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-1/stdout.json",
+            "sha256": "875b032fc0776bf353f966b9fdc640386ef53c488ef21d17bdfeaf69831087de"
+          }
+        },
+        {
+          "case": "validate",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "validate",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "get": 2,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 2,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292800,
+              "start_ticks": "4842919",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292800,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-2/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "ff6bb77862c04465f17e2eb94d713a7daae6b33e1cd927c0b0e63812b75feaa5",
+            "bytes": 3921,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-2/stdout.json",
+            "sha256": "5ac77b0e758afe3e5736d90843bf6516ba1755701aea42aa1357cb30c7ab2812"
+          }
+        },
+        {
+          "case": "validate",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "validate",
+            "8",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "get": 9,
+            "peak_active": 8,
+            "producer_cancelled": 0,
+            "producer_eof": 9,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292802,
+              "start_ticks": "4842927",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292802,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-3/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "4c180c2b6d452dc8fab2c0494decb988546b0439694e90584697b5810acf325b",
+            "bytes": 18902,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-3/stdout.json",
+            "sha256": "ae98965465c2aa6a06b5f6d4d647a715033ac17b8324a7d8ab90caed329dd8d9"
+          }
+        },
+        {
+          "case": "validate",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "validate",
+            "8",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "get": 9,
+            "peak_active": 8,
+            "producer_cancelled": 0,
+            "producer_eof": 9,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292804,
+              "start_ticks": "4842929",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292804,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-4/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "dce62eaf51712c83317925cf86fe242bcd6caf2d2301fcbaf50b704b594cdba1",
+            "bytes": 18901,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-4/stdout.json",
+            "sha256": "d2bf8087701cbed5d92ec943cbce6fb78c748e76698b711df4871e8aa9effb82"
+          }
+        },
+        {
+          "case": "expired",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "expired",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "get": 2,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 2,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292824,
+              "start_ticks": "4842936",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292824,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-5/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "9c3911a6e582109706cb578d66e6f5b6db5cd7d04cf6d95bddc92c07fdf5a647",
+            "bytes": 3921,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-5/stdout.json",
+            "sha256": "d7ca5f02fb41f822e198c88beb862d145c829d0e0cd6adaa931a268a2357e25a"
+          }
+        },
+        {
+          "case": "expired",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "expired",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "get": 2,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 2,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292826,
+              "start_ticks": "4842937",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292826,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-6/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "2b6b0973f0aca2160c355c98770b788b01f67f88ae2a65f043634e3cda8dcee7",
+            "bytes": 3920,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-6/stdout.json",
+            "sha256": "b8ba76f4627d092621e604d7bce2ddec37e2250cf1043e1f2cc9c2135c49e06f"
+          }
+        },
+        {
+          "case": "expired",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "expired",
+            "8",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "get": 9,
+            "peak_active": 8,
+            "producer_cancelled": 0,
+            "producer_eof": 9,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292828,
+              "start_ticks": "4842945",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292828,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-7/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "93fc13230103eb300ec2ae2d0465540872f9b29bb8643afebf9b5faeee3cdc4b",
+            "bytes": 18901,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-7/stdout.json",
+            "sha256": "42fcbf3dc0b187902f70c3c0fb6ebd8a31d2df2b15c5f71f880a04aac3b9e128"
+          }
+        },
+        {
+          "case": "expired",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "expired",
+            "8",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "get": 9,
+            "peak_active": 8,
+            "producer_cancelled": 0,
+            "producer_eof": 9,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292830,
+              "start_ticks": "4842947",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292830,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-8/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "8b30c0cd52f9be2f9bfabb3ff8f354f64659c42a80ec8861295d6f61a6b8ea34",
+            "bytes": 18900,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-8/stdout.json",
+            "sha256": "eb9194e0f724c284ec677ed0f8bdf283bcbe69e4cb251ec2d948fa9ab3cb63a3"
+          }
+        },
+        {
+          "case": "no-store",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "no-store",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292832,
+              "start_ticks": "4842954",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292832,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-9/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "c27f9762d3f7758624911e283be38367313048830c0a07880ea72b60779735fd",
+            "bytes": 3923,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-9/stdout.json",
+            "sha256": "c5f2fd2a695e18b271e488bfffb74f6417266b48faf7bca920f9dd2994a61af0"
+          }
+        },
+        {
+          "case": "no-store",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "no-store",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292835,
+              "start_ticks": "4842955",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292835,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-10/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "09a7ee9115ef3f90f889c4e926bfc198bfdd64c9cfa58975bed8e3fbb6d62646",
+            "bytes": 3922,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-10/stdout.json",
+            "sha256": "40731dbd68a2c90a76d4609df491cde0717b84fe586e73e5347ac87cb634744a"
+          }
+        },
+        {
+          "case": "no-store",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "no-store",
+            "8",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292837,
+              "start_ticks": "4842963",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292837,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-11/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "5a858f69865727167ef81023ec735121c5f985072771bccedfc50493a424faa8",
+            "bytes": 18911,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-11/stdout.json",
+            "sha256": "6e8f459281541559e85ed1c79c3f250ed4d678352e87c2562e6489884cf3447b"
+          }
+        },
+        {
+          "case": "no-store",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "no-store",
+            "8",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292839,
+              "start_ticks": "4842965",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292839,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-12/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "eb88698f60146f5c7499f9b66603f91248f9b8b5fa7ae09c0db4f7e477ff77bf",
+            "bytes": 18910,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-12/stdout.json",
+            "sha256": "e9d6058a763cadf4c51510213bd1b08e0651af2845a6a46837ccc9ce509aba63"
+          }
+        },
+        {
+          "case": "swr",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "swr",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 3948,
+            "get": 2,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 2,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292841,
+              "start_ticks": "4842972",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292841,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-13/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "36193718ed8c3629bfaf7463eff87f038c025e8566e3d7001d6a965ae8105912",
+            "bytes": 3919,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-13/stdout.json",
+            "sha256": "b22061b969c14e51f5694d5a6777ea96e28b771b2d73b89ea23b59ef6f8ac558"
+          }
+        },
+        {
+          "case": "swr",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "swr",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 3948,
+            "get": 2,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 2,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292843,
+              "start_ticks": "4842973",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292843,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-14/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "610302be8c6e9bc0f67eb84f6aa53a6417993ef4e9194afba92e67f7df5faa9f",
+            "bytes": 3918,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-14/stdout.json",
+            "sha256": "1a4605d2775784688d8c59bd6fc66881aa36e323caf4b13614fd7dd6e07f4b91"
+          }
+        },
+        {
+          "case": "swr",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "swr",
+            "8",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 3948,
+            "get": 2,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 2,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292845,
+              "start_ticks": "4842981",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292845,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-15/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "4839b113f4e91f10441e843f3ae7e2cf339204da7ac59fbfa743beb019b5cbd8",
+            "bytes": 18913,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-15/stdout.json",
+            "sha256": "f9a19f62306a19c766f617d53db1d63ba681eed86131b2cdbfe44db7202facff"
+          }
+        },
+        {
+          "case": "swr",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "swr",
+            "8",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 3948,
+            "get": 2,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 2,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1292847,
+              "start_ticks": "4842982",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1292847,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-16/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "ef593b9821e9db5a52e0287c6be4e2160202c6df83a8261e6879246ed85b2405",
+            "bytes": 18912,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-02/slot-16/stdout.json",
+            "sha256": "94e350b14dc0656bf9df1f007bdd957d44cf94673f3fd0864ba8e22397d9cf32"
+          }
+        }
+      ],
+      "prepost_identical": true
+    },
+    {
+      "manifest_path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/manifest.json",
+      "manifest_sha256": "e4ea17505b0033d5a3ccde2e740734e64a3c233f5fb451733229c2d15434ec14",
+      "slots": [
+        {
+          "case": "private",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "private",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294537,
+              "start_ticks": "4855813",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294537,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-1/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "858faa336cee30299e8b3e84226d52a8233d55a3584a8178bbaf305c7f37bbf5",
+            "bytes": 3922,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-1/stdout.json",
+            "sha256": "2f3f75de7170ea0250c2e0c99fe05e367975fd46e998b862b657cce597520267"
+          }
+        },
+        {
+          "case": "private",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "private",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294539,
+              "start_ticks": "4855815",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294539,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-2/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "fcf45bc017dd9984d179086165a1a9958a9dcc7554b98cc42b7a92dc34f0cedb",
+            "bytes": 3921,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-2/stdout.json",
+            "sha256": "8b6a7ce78966943b733f53f930c0e4b15d094e4d4791a0fee68efea3700a951b"
+          }
+        },
+        {
+          "case": "private",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "private",
+            "8",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294541,
+              "start_ticks": "4855823",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294541,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-3/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "46827185a95884673481945d3af106769cbf8ccc2fff955b8e97fc73868fa265",
+            "bytes": 18910,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-3/stdout.json",
+            "sha256": "31f851071356839b54b2e46823aef9b02dea249ab7af75306c997f4241fed03e"
+          }
+        },
+        {
+          "case": "private",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "private",
+            "8",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294543,
+              "start_ticks": "4855824",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294543,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-4/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "ac3f2741c2f8f783e67b8f80456b385c7cb1bcfd7e6b63ea587d1dc79d82faf5",
+            "bytes": 18909,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-4/stdout.json",
+            "sha256": "80ec344031478ac624c8e6bd52c140924b47e3bed02c9da799f69b4ce749cc00"
+          }
+        },
+        {
+          "case": "vary",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "vary",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294545,
+              "start_ticks": "4855832",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294545,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-5/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "ac6b4352b8abc918133ce11777d4d78bb08552fb83531b072b9b623c35017069",
+            "bytes": 3919,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-5/stdout.json",
+            "sha256": "a6c990383d95e80001631ed2c3ee9d5836fe4ba87652ef0c338f086cee62e811"
+          }
+        },
+        {
+          "case": "vary",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "vary",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294547,
+              "start_ticks": "4855833",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294547,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-6/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "96e16d981516aaedc6b376028fb2a489da500332130fe346d563b20969c9949d",
+            "bytes": 3918,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-6/stdout.json",
+            "sha256": "418800e139b91dfc655aa0d4f76c29b2b2eb4be66a7ae39b071292e90e8a8f84"
+          }
+        },
+        {
+          "case": "vary",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "vary",
+            "8",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294549,
+              "start_ticks": "4855840",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294549,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-7/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "b3af40d4394b7fe500d2f19eb02930ad0b38500c3e13683f01181e9469776ebf",
+            "bytes": 18907,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-7/stdout.json",
+            "sha256": "9d6c208f6f988a05ce4e36cf4746d32af120350c5f0c3a0b5f32d4df8aa92855"
+          }
+        },
+        {
+          "case": "vary",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "vary",
+            "8",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294551,
+              "start_ticks": "4855842",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294551,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-8/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "3589a12a7c7007362e0d09af28c292203049b3a35014e8e1f914855a0aacae33",
+            "bytes": 18906,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-8/stdout.json",
+            "sha256": "45a03ae1544e9401976257055d294680a0e55ccfc115c1ba0002a688f402c97f"
+          }
+        },
+        {
+          "case": "cookie",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "cookie",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294553,
+              "start_ticks": "4855850",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294553,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-9/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "bc149200d8797d82be74d93a9952d48805081d03d1cdb2b691d9e06549029faf",
+            "bytes": 3921,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-9/stdout.json",
+            "sha256": "7be94e68f19ebe8ded1592955262e0b09d8d6b154ef5d8f21c3797d0215d1217"
+          }
+        },
+        {
+          "case": "cookie",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "cookie",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "get": 1,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294555,
+              "start_ticks": "4855851",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294555,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-10/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "e8db1cd992952fbe56f30512a4a501688a92975eb09040a2f1a09f53fe33c652",
+            "bytes": 3920,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-10/stdout.json",
+            "sha256": "434c797b255023bd1a666d6087ed0d9664710d3a4edbbfbc2f757c4000766e9f"
+          }
+        },
+        {
+          "case": "cookie",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "cookie",
+            "8",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294557,
+              "start_ticks": "4855858",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294557,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-11/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "8f4a4ac5052ebebacf0cab9d358cd4ad64a81f1868817e37eb65852cc67214e6",
+            "bytes": 18909,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-11/stdout.json",
+            "sha256": "56ac3e6a7606c279cc546b419973cbdc29da0e6cb82c92ad253c31e0e23134b5"
+          }
+        },
+        {
+          "case": "cookie",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "cookie",
+            "8",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 8,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "get": 8,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 8,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294559,
+              "start_ticks": "4855860",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294559,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-12/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "f9894b2443fad40d89a2e02bf952005f87d67304266da353bf42a2e6678fbec5",
+            "bytes": 18908,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-12/stdout.json",
+            "sha256": "e0471617c8b41050c6fc417ead825c35d8279b9adf586180a025791dbcb440a2"
+          }
+        },
+        {
+          "case": "mismatch",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "mismatch",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 3948,
+            "get": 3,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 3,
+            "writes": 0
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294561,
+              "start_ticks": "4855867",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294561,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-13/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "d58e535e59daa359b0b4e462b61b8ba2abac649c67e16cb641d66ba6069e325a",
+            "bytes": 1783,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-13/stdout.json",
+            "sha256": "41c0e648415168fa118a65ce3dd580a27831b5f936b923f85cfb96ecdd2e10ac"
+          }
+        },
+        {
+          "case": "mismatch",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "mismatch",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 1,
+            "emitted_bytes": 3948,
+            "get": 3,
+            "peak_active": 1,
+            "producer_cancelled": 0,
+            "producer_eof": 3,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294563,
+              "start_ticks": "4855875",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294563,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-14/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "d881f29f9d3122bcfe6c69e91f2146f73601c90775b91333959fe0cf7f2150a9",
+            "bytes": 1782,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-14/stdout.json",
+            "sha256": "1202bb1be866498f4a397a21a7d75002154bf59c8d87cb818692a5d7dc8d5e78"
+          }
+        },
+        {
+          "case": "mutation",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "mutation",
+            "1",
+            "json",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 5922,
+            "get": 3,
+            "peak_active": 2,
+            "producer_cancelled": 0,
+            "producer_eof": 5,
+            "writes": 2
+          },
+          "encoding": "json",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294565,
+              "start_ticks": "4855887",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294565,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-15/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "27d5b067bbd14eacd29da1f09d1049161b3d1cfccde681f3b6a29eba0307590e",
+            "bytes": 1783,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-15/stdout.json",
+            "sha256": "827d32e8a0350837389edd7b4607237c44c3dc4b54a806345f5e6693cafa9e22"
+          }
+        },
+        {
+          "case": "mutation",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "mutation",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 5922,
+            "get": 3,
+            "peak_active": 2,
+            "producer_cancelled": 0,
+            "producer_eof": 5,
+            "writes": 2
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294567,
+              "start_ticks": "4855900",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294567,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-16/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "f19d2a104ac231dd0c341c2f3bfa1054d13ff59f4922399a2825895532ad4faa",
+            "bytes": 1782,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-16/stdout.json",
+            "sha256": "9b6b5fc2c37aa5364d3f40f8ebda66d00a5949ef5f82ed9964425a5a3e3f2a6b"
+          }
+        },
+        {
+          "case": "cancel",
+          "child_reaped": true,
+          "command": [
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/cache-attribution-baseline",
+            "baseline",
+            "check",
+            "cancel",
+            "1",
+            "sse",
+            "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/runtime-identity.json"
+          ],
+          "concurrency": 1,
+          "counts": {
+            "active": 0,
+            "conditional": 0,
+            "emitted_bytes": 2102,
+            "get": 2,
+            "peak_active": 1,
+            "producer_cancelled": 1,
+            "producer_eof": 1,
+            "writes": 0
+          },
+          "encoding": "sse",
+          "exit": 0,
+          "initial_group_members": [
+            {
+              "pid": 1294569,
+              "start_ticks": "4855917",
+              "state": "R"
+            }
+          ],
+          "outer_timeout": false,
+          "pid": 1294569,
+          "remaining_group_members": [],
+          "reported_fixture_cleanup": "both_listeners_joined_zero_fixture_active",
+          "status": "passed",
+          "stderr": {
+            "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+            "bytes": 0,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-17/stderr.txt",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          "stdout": {
+            "blake3": "6f3551d6d6ec404cb3d6d0c7fee131d204d0d8bd02c8006c590c9c2d6e934a2e",
+            "bytes": 1780,
+            "path": "/home/qvost/.local/share/reify-performance/cache-attribution-check-03/slot-17/stdout.json",
+            "sha256": "bd8a3383b15870039961752bf776cd1eff290d5dd0073999a13e13a1d8e64da7"
+          }
+        }
+      ],
+      "prepost_identical": true
+    }
+  ]
+}
