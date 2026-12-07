@@ -92,6 +92,9 @@ impl Gateway {
             ])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Winsock needs the Windows installation path even in an isolated child.
+        #[cfg(windows)]
+        command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
         command
     }
 
