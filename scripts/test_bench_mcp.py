@@ -677,6 +677,260 @@ class RecoveryContracts(TestCase):
                             pass
 
 
+class NamespaceOwnership(TestCase):
+    def setUp(self):
+        self.inside = os.getpid() == 1
+        if self.inside:
+            self.assertNotEqual(os.getuid(), 0, "namespace tests require the original nonroot UID")
+            self.owner, self.evidence = bench.Owner(), {"case": self._testMethodName}
+            def expired(*_):
+                raise TimeoutError("namespace ownership test deadline")
+            signal.signal(signal.SIGALRM, expired)
+            signal.alarm(15)
+            self.addCleanup(self.close_namespace)
+
+    def run_namespace(self):
+        if self.inside:
+            return False
+        argv = ["/usr/bin/unshare", "--user", "--map-current-user", "--keep-caps", "--net", "--pid",
+                "--fork", "--kill-child=SIGKILL", "--mount-proc", "--", sys.executable, "-B",
+                str(Path(__file__).resolve()), "NamespaceOwnership." + self._testMethodName]
+        record = prep.run_bounded(argv, None, {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                                  time.monotonic() + 20, 65536)
+        self.assertEqual(record["exit_code"], 0, "actual namespace prerequisite/test failed: " + json.dumps(record))
+        self.assertNotIn("failure_class", record, json.dumps(record))
+        self.assertEqual(record["group_cleanup"]["survivors"], [])
+        result = prep.json_load(record["stdout"].encode())
+        self.assertEqual(result["remaining_non_driver"], [])
+        print(json.dumps(result, sort_keys=True))
+        return True
+
+    def close_namespace(self):
+        signal.alarm(0)
+        self.owner.enforce = False
+        self.owner.signal_owned(signal.SIGKILL)
+        end = time.monotonic() + 3
+        while time.monotonic() < end:
+            self.owner.reap()
+            remaining = [r for pid, r in bench.census().items() if pid != 1]
+            if not remaining:
+                break
+            with selectors.DefaultSelector() as selector:
+                selector.select(min(0.02, max(0, end - time.monotonic())))
+        self.evidence["remaining_non_driver"] = remaining
+        print(json.dumps(self.evidence, sort_keys=True))
+        self.assertEqual(remaining, [], "owned namespace children survived cleanup")
+
+    @staticmethod
+    def adopted_batch(count, output=None):
+        for index in range(count):
+            intermediate = os.fork()
+            if intermediate == 0:
+                child = os.fork()
+                if child == 0:
+                    if output is not None:
+                        os.write(output, b"x" * 4096)
+                        if index == 0:
+                            end = time.process_time() + 0.03
+                            while time.process_time() < end:
+                                pass
+                    os._exit(0)
+                os.waitid(os.P_PID, child, os.WEXITED | os.WNOWAIT)
+                os._exit(0)
+            assert os.waitpid(intermediate, 0) == (intermediate, 0)
+
+    def test_repeated_adopted_exits_keep_final_counters_without_inflating_samples(self):
+        if self.run_namespace():
+            return
+        self.owner = bench.Owner(profile=True)
+        self.owner.observe(True)
+        final = {}
+        with tempfile.TemporaryFile() as output:
+            for _ in range(2):
+                self.adopted_batch(66, output.fileno())
+                before = bench.census(True)
+                exited = {f'{r["pid"]}:{r["start_ticks"]}': r for r in before.values() if r["pid"] != 1}
+                self.assertEqual(len(before), 67)
+                self.assertTrue(all(r["state"] == "Z" and r["ppid"] == 1 for r in exited.values()))
+                final.update(exited)
+                self.owner.observe(True)
+                self.assertEqual(set(bench.census()), {1})
+                for key, record in exited.items():
+                    for counter in ("cpu_ticks", "io"):
+                        self.assertEqual(self.owner.known[key][counter], record[counter])
+        for _ in range(10):
+            self.owner.observe(True)
+        summary = bench.profile_summary(self.owner, None, None)
+        self.assertEqual(len(self.owner.known), 133)
+        self.assertEqual(len(self.owner.samples), 13)
+        self.assertEqual(summary["sampled_max_live_processes"], 1)
+        self.assertTrue(all({r["pid"] for r in sample["processes"]} == {1} for sample in self.owner.samples))
+        totals = summary["roles"]["product_child"]
+        self.assertEqual(totals["identities"], 132)
+        ticks = sum(r["cpu_ticks"] for r in final.values())
+        self.assertGreater(ticks, 0)
+        self.assertEqual(totals["observed_cpu_seconds"], ticks / os.sysconf("SC_CLK_TCK"))
+        for key in totals["io"]:
+            self.assertEqual(totals["io"][key], sum(r["io"][key] for r in final.values()))
+        self.assertGreater(totals["io"]["wchar"], 0)
+        self.assertEqual(summary["sampled_aggregate_rss_peak_bytes"],
+                         max(sum(r["rss_bytes"] for r in sample["processes"]) for sample in self.owner.samples))
+        self.evidence.update(batches=2, adopted_exits=132, before_each=67, after_each=1,
+                             observed_identities=133, samples=13, simultaneous_sample_max=1,
+                             final_cpu_ticks=ticks, final_io=totals["io"])
+
+    def test_real_present_processes_and_another_parents_zombies_still_fail_guard(self):
+        if self.run_namespace():
+            return
+        counts = []
+        for parent_owned in (False, True):
+            ready_r, ready_w = os.pipe()
+            release_r, release_w = os.pipe()
+            try:
+                if parent_owned:
+                    parent = os.fork()
+                    if parent == 0:
+                        os.close(release_w)
+                        for _ in range(64):
+                            child = os.fork()
+                            if child == 0:
+                                os._exit(0)
+                            os.waitid(os.P_PID, child, os.WEXITED | os.WNOWAIT)
+                        os.write(ready_w, b"R" * 64)
+                        os.read(release_r, 1)
+                        os._exit(0)
+                else:
+                    for _ in range(64):
+                        child = os.fork()
+                        if child == 0:
+                            os.close(release_w)
+                            os.write(ready_w, b"R")
+                            os.read(release_r, 1)
+                            os._exit(0)
+                ready = b""
+                while len(ready) < 64:
+                    ready += os.read(ready_r, 64 - len(ready))
+                before = bench.census()
+                self.assertEqual(len(before), 66 if parent_owned else 65)
+                zombies = [r for r in before.values() if r["state"] == "Z"]
+                self.assertEqual(len(zombies), 64 if parent_owned else 0)
+                self.assertTrue(all(r["ppid"] != 1 for r in zombies))
+                failure = self.fails("resource_limit", self.owner.observe, True)
+                self.assertEqual(failure.detail, "live process guard")
+                self.assertEqual(set(bench.census()), set(before))
+                counts.append({"parent_owned_zombies": parent_owned, "present": len(before),
+                               "zombies": len(zombies), "failure_class": failure.kind, "detail": failure.detail})
+            finally:
+                for fd in (ready_r, ready_w, release_r, release_w):
+                    os.close(fd)
+                self.owner.enforce = False
+                self.owner.signal_owned(signal.SIGKILL)
+                end = time.monotonic() + 3
+                while set(bench.census()) != {1} and time.monotonic() < end:
+                    self.owner.reap()
+                    with selectors.DefaultSelector() as selector:
+                        selector.select(0.01)
+                self.assertEqual(set(bench.census()), {1})
+                self.owner.enforce = True
+        self.evidence["guard_cases"] = counts
+
+    def test_transport_observation_preserves_managed_nonzero_exit_status(self):
+        if self.run_namespace():
+            return
+        proc = subprocess.Popen([sys.executable, "-B", "-c", "import os;os._exit(37)"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.owner.proc = proc
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            self.addCleanup(stream.close)
+        transport = bench.Transport(proc, self.owner, time.monotonic() + 5)
+        self.addCleanup(transport.selector.close)
+        self.assertEqual(prep.wait_unreaped(proc, time.monotonic() + 2), 37)
+        transport.pump(time.monotonic() + 1)
+        self.assertIsNone(proc.returncode)
+        self.assertEqual(bench.census()[proc.pid]["state"], "Z")
+        self.assertEqual(proc.wait(timeout=2), 37)
+        self.evidence["managed_exit_code"] = proc.returncode
+
+    def test_reaping_requires_matching_exited_direct_child_identity(self):
+        if self.run_namespace():
+            return
+        self.adopted_batch(1)
+        record = next(r for pid, r in bench.census().items() if pid != 1)
+        actual = prep.process_identity(record["pid"])
+        for key, value in (("start_ticks", actual["start_ticks"] + 1), ("ppid", 99), ("state", "S")):
+            with self.subTest(key=key), patch.object(bench, "process_identity", return_value={**actual, key: value}), \
+                    patch.object(bench.os, "waitpid") as wait:
+                self.owner.observe(True)
+                wait.assert_not_called()
+                self.assertIn(record["pid"], bench.census())
+        self.owner.observe(True)
+        self.assertEqual(set(bench.census()), {1})
+        self.evidence["identity_mismatches_rejected"] = ["start_ticks", "ppid", "state"]
+
+    def test_synchronous_helpers_retain_unreaped_group_leaders(self):
+        if self.run_namespace():
+            return
+        self.owner.observe(True)
+        record = prep.run_bounded([sys.executable, "-B", "-c", "import sys;sys.exit(7)"],
+                                  None, {"PATH": "/usr/bin:/bin"}, time.monotonic() + 3)
+        self.assertNotIn("failure_class", record)
+        self.assertEqual(record["exit_code"], 7)
+        self.assertTrue(record["group_cleanup"]["identity_checked"])
+        checked = []
+        cleanup = bench.kill_owned_group
+        def check_leader(proc, identity, seconds):
+            self.assertIsNone(proc.returncode)
+            self.assertEqual(prep.process_identity(proc.pid), {**identity, "state": "Z"})
+            result = cleanup(proc, identity, seconds)
+            self.assertEqual(result["survivors"], [])
+            checked.append(proc.returncode)
+            return result
+        with tempfile.TemporaryDirectory() as temporary:
+            helper = Path(temporary) / "tokenizer"
+            helper.write_text("#!" + sys.executable + "\nimport json,sys\n"
+                              "data=sys.stdin.buffer.read()\nprint(json.dumps({'encoder':"
+                              "'tiktoken-rs=0.12.1/cl100k_base/ordinary','utf8_bytes':len(data),'tokens':1}))\n")
+            helper.chmod(0o700)
+            with patch.object(bench, "kill_owned_group", side_effect=check_leader):
+                result = bench.tokenize(str(helper), b"owned test input", time.monotonic() + 3)
+            self.assertEqual(result["utf8_bytes"], len(b"owned test input"))
+        self.assertEqual(checked, [0])
+        self.owner.observe(True)
+        self.assertEqual(set(bench.census()), {1})
+        self.evidence.update(helper_exit_code=7, tokenizer_exit_codes=checked)
+
+
+class ObservationSafety(TestCase):
+    def test_host_observation_never_reaps_unrelated_caller_child(self):
+        proc = subprocess.Popen([sys.executable, "-B", "-c", "import os;os._exit(43)"])
+        try:
+            self.assertEqual(prep.wait_unreaped(proc, time.monotonic() + 2), 43)
+            for namespace in (False, True):
+                owner = bench.Owner(namespace=namespace)
+                owner.enforce = False
+                owner.observe(True)
+                self.assertIsNone(proc.returncode)
+                self.assertEqual(os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT).si_status, 43)
+            self.assertEqual(proc.wait(timeout=2), 43)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                proc.wait(timeout=2)
+
+    def test_identity_and_profile_history_bounds_remain_enforced(self):
+        owner = bench.Owner(namespace=False)
+        owner.known = {str(i): {} for i in range(4096)}
+        self.assertEqual(self.fails("resource_limit", owner.observe, True).detail, "process identity history")
+        self.assertEqual(len(owner.known), 4096)
+        owner.enforce = False
+        owner.observe(True)
+        self.assertEqual(len(owner.known), 4096)
+        owner = bench.Owner(profile=True, namespace=False)
+        owner.samples = [{}] * 33001
+        self.assertEqual(self.fails("resource_limit", owner.observe, True).detail, "profile sample bound")
+        self.assertEqual(len(owner.samples), 33001)
+
+
 class Archives(TestCase):
     def make_archive(self, root, entries, dependencies=None):
         manifest = {"name": "sample", "version": "1.0.0", "dependencies": dependencies or {}}

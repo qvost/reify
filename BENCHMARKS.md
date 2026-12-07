@@ -1075,6 +1075,22 @@ overshoot between its 100 ms observations. It is not a kernel quota or malicious
 code sandbox. Owned close, identity-checked escalation, reaping and listener
 closure are reported separately from namespace destruction.
 
+At observation boundaries, the actual namespace PID 1 synchronously reaps
+exited adopted direct children after checking PID, start time, parent and exit
+state. A refreshed census enforces the same 64-process guard after real reaping.
+Running children and zombies still owned by another parent remain counted.
+The managed product Popen retains its exit status. Synchronous helper group
+waits finish before observation begins or start after trial closure, preserving
+their unreaped group leaders through final signaling. Host-mode observation
+does not reap caller children.
+
+The original `reify-cf96-release-20261207` five-block experiment remains failed
+evidence, with 315 passed positive slots, five failed slots and 40 not-run slots,
+plus ten exercised expected refusals. Its results are immutable. The PID 1
+ownership correction requires new reviewed source and release identities and a
+new frozen manifest before another measurement. Functional recovery supplies
+no performance comparison or causal explanation of the original browser states.
+
 Reports retain complete catalogs, call request/response pairs, structuredContent,
 repeated data, errors, notifications, necessary artifact reads and bounded
 inventory hashes for every produced artifact. Linked files are opened segment by
@@ -1155,6 +1171,13 @@ bounds. Summed RSS counts shared pages more than once and short-lived processes
 can be missed. Unsupported counters must remain explicit. Quiet trials collect
 no detailed resource samples. No causal latency explanation follows without
 corresponding counter evidence.
+
+Final observed counters are retained by PID/start identity before adopted
+children are reaped and contribute to CPU and I/O totals. Reaped identities do
+not count as simultaneous processes or contribute to sampled memory peaks.
+Teardown can update final counters without adding memory samples.
+Identity history remains bounded to 4096 entries. Observed identities are not
+exact browser launch totals, and processes never observed can still be missed.
 
 Focused network-free tooling checks are:
 

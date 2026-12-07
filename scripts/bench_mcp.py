@@ -149,6 +149,7 @@ def census(profile=False):
 
 
 class Owner:
+    """Observe product work and teardown; helper group waits must not overlap observation."""
     def __init__(self, profile=False, namespace=True):
         self.profile, self.namespace = profile, namespace
         self.known, self.samples, self.last = {}, [], 0
@@ -159,7 +160,7 @@ class Owner:
         if not force and now - self.last < (0.02 if self.profile else 0.1):
             return
         self.last = now
-        current = census(self.profile)
+        current = self.reap_adopted(census(self.profile))
         if not self.namespace:
             owners = {os.getpid()}
             for _ in range(64):
@@ -170,7 +171,14 @@ class Owner:
             current = {pid: rec for pid, rec in current.items() if pid in owners}
         if self.enforce:
             require(len(current) <= 64, "resource_limit", "live process guard")
-        for rec in current.values():
+        self.remember(current.values())
+        if self.profile and self.enforce:
+            require(len(self.samples) < 33001, "resource_limit", "profile sample bound")
+            self.samples.append({"monotonic_seconds": now,
+                                 "processes": [self.known[f'{r["pid"]}:{r["start_ticks"]}'] for r in current.values()]})
+
+    def remember(self, records):
+        for rec in records:
             identity = f'{rec["pid"]}:{rec["start_ticks"]}'
             if identity not in self.known and len(self.known) >= 4096:
                 if self.enforce:
@@ -180,10 +188,27 @@ class Owner:
                 "product" if self.proc and rec["pid"] == self.proc.pid else \
                 "browser" if "chrome" in rec["comm"].lower() else "product_child"
             self.known[identity] = {**rec, "role": role}
-        if self.profile and self.enforce:
-            require(len(self.samples) < 33001, "resource_limit", "profile sample bound")
-            self.samples.append({"monotonic_seconds": now,
-                                 "processes": [self.known[f'{r["pid"]}:{r["start_ticks"]}'] for r in current.values()]})
+
+    def reap_adopted(self, current):
+        if not self.namespace or os.getpid() != 1:
+            return current
+        reaped = False
+        # The product Popen owns its status. Helpers reserve their group leaders
+        # until final signaling and must not overlap observation.
+        for rec in list(current.values())[:4096]:
+            pid = rec["pid"]
+            if rec["ppid"] != 1 or rec["state"] != "Z" or self.proc and pid == self.proc.pid:
+                continue
+            identity = process_identity(pid)
+            if identity is None or any(identity[k] != rec[k] for k in ("pid", "ppid", "start_ticks", "state")):
+                continue
+            self.remember([rec])
+            try:
+                waited, _ = os.waitpid(pid, os.WNOHANG)
+                reaped |= waited == pid
+            except ChildProcessError:
+                pass
+        return census(self.profile) if reaped else current
 
     def signal_owned(self, number):
         self.observe(True)
@@ -885,6 +910,11 @@ def profile_summary(owner, fixture, network_start):
         for process in sample["processes"]:
             key = (process["pid"], process["start_ticks"])
             by_identity.setdefault(key, []).append(process)
+    # Final counters retained before reaping contribute to totals, never to
+    # simultaneous process counts or sampled memory peaks.
+    for process in getattr(owner, "known", {}).values():
+        key = (process["pid"], process["start_ticks"])
+        by_identity.setdefault(key, []).append(process)
     roles = {}
     ticks = os.sysconf("SC_CLK_TCK")
     for samples in by_identity.values():
@@ -914,8 +944,8 @@ def profile_summary(owner, fixture, network_start):
             "namespace_network_delta": network, "namespace_network_supported": network is not None,
             "fixture_requests": len(fixture.ledger) if fixture else 0,
             "fixture_response_body_bytes": sum(r["body_bytes"] for r in fixture.ledger) if fixture else 0,
-            "cpu_boundary": "Observed product/browser ticks since birth; driver/fixture delta between first and last sample. No child-CPU rollup is added.",
-            "memory_boundary": "Live namespace processes during product work and teardown. Sampled peaks are lower bounds; summed RSS counts shared pages more than once.",
+            "cpu_boundary": "Observed product/browser ticks since birth, including retained exit counters; driver/fixture delta through the last observation. No child-CPU rollup is added.",
+            "memory_boundary": "Periodic product-work samples. Teardown can update final CPU/I/O without adding memory samples. Sampled peaks are lower bounds; summed RSS counts shared pages more than once.",
             "unsupported": ["Exact exited-between-samples CPU/I/O and exact process-tree memory peaks"]}
 
 
@@ -1204,7 +1234,7 @@ def run_worker(spec):
                     "clock_ticks_per_second": os.sysconf("SC_CLK_TCK"), "interval_ms": 20,
                     "summary": profile_summary(owner, fixture, network_start),
                     "limits": ["Sampled peaks are lower bounds. Summed RSS double-counts shared pages.",
-                               "CPU and I/O cover observed live identities; exited-between-samples work can be missed.",
+                               "CPU and I/O cover observed identities and retained exit counters; processes never observed can be missed.",
                                "Driver and fixture share one process. Child CPU is not added twice."]})
         except (Failure, OSError) as exc:
             report["accounting_failure"] = failure_record(exc, "accounting")
