@@ -1841,6 +1841,37 @@ pub fn compact_context_value(value: &Value) -> Result<Option<(Value, String)>, s
     }
     let pagination = pagination_hint(value);
     for limit in [MAX_TOOL_CONTEXT_ARRAY_ITEMS, 10, 5, 1, 0] {
+        let mut counts = Counts::default();
+        let compacted = retained(value, limit, false, false, &mut counts);
+        if counts.omitted == 0 {
+            return Ok(None);
+        }
+        let payload = serde_json::to_string(&compacted)?;
+        let string_notice = if counts.strings == 0 {
+            String::new()
+        } else {
+            format!(" Shortened {} long string values.", counts.strings)
+        };
+        let notice = format!(
+            "Reify compacted {} repetitive arrays for context and omitted {} items.{string_notice} This is a partial result; narrow the query or paginate for more.{pagination}",
+            counts.arrays, counts.omitted
+        );
+        if notice.len().saturating_add(1).saturating_add(payload.len()) <= MAX_TOOL_CONTEXT_JSON {
+            return Ok(Some((compacted, notice)));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+fn reference_compact_context_value(
+    value: &Value,
+) -> Result<Option<(Value, String)>, serde_json::Error> {
+    if serializes_within(value, MAX_TOOL_CONTEXT_JSON) {
+        return Ok(None);
+    }
+    let pagination = pagination_hint(value);
+    for limit in [MAX_TOOL_CONTEXT_ARRAY_ITEMS, 10, 5, 1, 0] {
         let mut compacted = value.clone();
         let mut omitted = 0usize;
         let mut arrays = 0usize;
@@ -2010,6 +2041,101 @@ fn repetitive_array(items: &[Value]) -> bool {
     }
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Counts {
+    omitted: usize,
+    arrays: usize,
+    strings: usize,
+}
+
+// Count the original ancestor pass even when nested compaction later drops a string.
+fn count_long_strings(value: &Value, count: &mut usize) {
+    match value {
+        Value::String(text) if text.chars().count() > MAX_TOOL_CONTEXT_STRING_CHARS => {
+            *count = count.saturating_add(1);
+        }
+        Value::Array(items) => {
+            for item in items {
+                count_long_strings(item, count);
+            }
+        }
+        Value::Object(fields) => {
+            for item in fields.values() {
+                count_long_strings(item, count);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn retained(
+    value: &Value,
+    limit: usize,
+    nested: bool,
+    shortened: bool,
+    counts: &mut Counts,
+) -> Value {
+    match value {
+        Value::Array(items) => {
+            let effective_limit = if nested {
+                limit.min(MAX_TOOL_CONTEXT_NESTED_ARRAY_ITEMS)
+            } else {
+                limit
+            };
+            let compacted = items.len() > effective_limit && repetitive_array(items);
+            let keep = if compacted {
+                counts.omitted = counts.omitted.saturating_add(items.len() - effective_limit);
+                counts.arrays = counts.arrays.saturating_add(1);
+                effective_limit
+            } else {
+                items.len()
+            };
+            let kept = &items[..keep];
+            if compacted && !shortened {
+                for item in kept {
+                    count_long_strings(item, &mut counts.strings);
+                }
+            }
+            Value::Array(
+                kept.iter()
+                    .map(|item| {
+                        retained(
+                            item,
+                            limit,
+                            nested || compacted,
+                            shortened || compacted,
+                            counts,
+                        )
+                    })
+                    .collect(),
+            )
+        }
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, item)| {
+                    (
+                        key.clone(),
+                        retained(item, limit, nested, shortened, counts),
+                    )
+                })
+                .collect(),
+        ),
+        Value::String(text)
+            if shortened && text.chars().count() > MAX_TOOL_CONTEXT_STRING_CHARS =>
+        {
+            Value::String(format!(
+                "{}… [truncated]",
+                text.chars()
+                    .take(MAX_TOOL_CONTEXT_STRING_KEEP)
+                    .collect::<String>()
+            ))
+        }
+        _ => value.clone(),
+    }
+}
+
+#[cfg(test)]
 fn truncate_repetitive_arrays(
     value: &mut Value,
     limit: usize,
@@ -2061,6 +2187,7 @@ fn truncate_repetitive_arrays(
     }
 }
 
+#[cfg(test)]
 fn truncate_long_strings(value: &mut Value, truncated: &mut usize) {
     match value {
         Value::String(text) if text.chars().count() > MAX_TOOL_CONTEXT_STRING_CHARS => {
@@ -3091,5 +3218,135 @@ mod wave_two_tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         server.abort();
+    }
+}
+
+#[cfg(test)]
+mod compaction_differential_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn compare(value: &Value) {
+        let original = value.clone();
+        for limit in [MAX_TOOL_CONTEXT_ARRAY_ITEMS, 10, 5, 1, 0] {
+            let mut expected = value.clone();
+            let mut counts = Counts::default();
+            truncate_repetitive_arrays(
+                &mut expected,
+                limit,
+                false,
+                &mut counts.omitted,
+                &mut counts.arrays,
+                &mut counts.strings,
+            );
+            let mut actual_counts = Counts::default();
+            let actual = retained(value, limit, false, false, &mut actual_counts);
+            assert_eq!(actual_counts, counts, "limit {limit}");
+            assert_eq!(actual, expected, "limit {limit}");
+            assert_eq!(
+                serde_json::to_vec(&actual).unwrap(),
+                serde_json::to_vec(&expected).unwrap()
+            );
+        }
+        let expected = reference_compact_context_value(value).unwrap();
+        let actual = compact_context_value(value).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(
+            serde_json::to_vec(&actual).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+        assert_eq!(*value, original);
+    }
+
+    #[test]
+    fn ancestor_counts_include_nested_rows_later_omitted() {
+        let value = json!(
+            (0..21)
+                .map(|_| json!({"nested": vec!["界".repeat(100); 30]}))
+                .collect::<Vec<_>>()
+        );
+        let mut counts = Counts::default();
+        let result = retained(&value, 20, false, false, &mut counts);
+        assert_eq!(
+            counts,
+            Counts {
+                omitted: 521,
+                arrays: 21,
+                strings: 600
+            }
+        );
+        assert_eq!(result[0]["nested"].as_array().unwrap().len(), 4);
+        compare(&value);
+    }
+
+    #[test]
+    fn boundary_shapes_and_retention_attempts() {
+        for size in [0, 1, 4, 5, 10, 20, 21, 400, 4000] {
+            compare(
+                &json!({"items": (0..size).map(|id| json!({"id":id,"zero":0,"nullable":null,"flag":false,"description":"\\\"\n界".repeat(97),"nested":[0,0,null,false,""]})).collect::<Vec<_>>(), "nextCursor":null,"total":size}),
+            );
+        }
+        for bytes in [16370, 16380, 16384, 16390, 17000] {
+            compare(&json!({"uncompacted":"x".repeat(bytes),"items":[0,1,2]}));
+        }
+        // Large fields outside compacted arrays force every failed retention attempt.
+        compare(&json!({"fixed":"x".repeat(17000),"items":vec![json!({"x":0}); 21]}));
+        for common in [6, 7, 8] {
+            let rows: Vec<Value> = (0..30)
+                .map(|row| {
+                    Value::Object(
+                        (0..10)
+                            .map(|field| {
+                                (
+                                    if field < common {
+                                        format!("key{field}")
+                                    } else {
+                                        format!("row{row}key{field}")
+                                    },
+                                    json!("x".repeat(100)),
+                                )
+                            })
+                            .collect(),
+                    )
+                })
+                .collect();
+            compare(&json!(rows));
+        }
+        compare(&json!([null, false, 0, "", [], {}, ["x".repeat(100)]]));
+    }
+
+    fn generated(seed: &mut u64, depth: usize) -> Value {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let choice = (*seed >> 32) % if depth == 0 { 5 } else { 8 };
+        match choice {
+            0 => Value::Null,
+            1 => json!(false),
+            2 => json!(0),
+            3 => json!("界\\\"\n".repeat((*seed % 120) as usize)),
+            4 => json!(""),
+            5 => Value::Array(
+                (0..(*seed % 24))
+                    .map(|_| generated(seed, depth - 1))
+                    .collect(),
+            ),
+            6 => {
+                let item = generated(seed, depth - 1);
+                Value::Array(vec![item; (*seed % 25) as usize])
+            }
+            _ => json!({"id":0,"child":generated(seed, depth - 1),"nextCursor":null}),
+        }
+    }
+
+    #[test]
+    fn deterministic_nested_corpus() {
+        let mut seed = 0x7265696679;
+        for _ in 0..256 {
+            compare(&generated(&mut seed, 4));
+        }
+        let mut deep = json!(vec!["x".repeat(200); 21]);
+        for _ in 0..48 {
+            deep = json!({"child":deep});
+        }
+        compare(&deep);
     }
 }

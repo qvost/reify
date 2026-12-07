@@ -558,3 +558,78 @@ async fn structured_output_compacts_without_a_projection_and_small_pages_include
         );
     }
 }
+
+#[tokio::test]
+async fn nested_compaction_keeps_exact_notice_and_complete_nullable_structured_output() {
+    let long = "界".repeat(100);
+    let payload = json!({
+        "items":(0..21).map(|id| json!({
+            "id":id,"zero":0,"nullable":null,"flag":false,
+            "nested":vec![long.clone();30]
+        })).collect::<Vec<_>>(),
+        "nextCursor":null,"total":21
+    });
+    let schema = json!({
+        "type":"object","required":["items","nextCursor","total"],
+        "additionalProperties":false,
+        "properties":{
+            "items":{"type":"array","minItems":21,"maxItems":21,"items":{
+                "type":"object","required":["id","zero","nullable","flag","nested"],
+                "additionalProperties":false,
+                "properties":{
+                    "id":{"type":"integer"},"zero":{"const":0},
+                    "nullable":{"type":"null"},"flag":{"const":false},
+                    "nested":{"type":"array","minItems":30,"items":{"type":"string","minLength":100}}
+                }
+            }},
+            "nextCursor":{"type":"null"},"total":{"const":21}
+        }
+    });
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let shortened = format!("{}… [truncated]", "界".repeat(80));
+    let expected = json!({
+        "items":(0..10).map(|id| json!({
+            "id":id,"zero":0,"nullable":null,"flag":false,
+            "nested":vec![shortened.clone();4]
+        })).collect::<Vec<_>>(),
+        "nextCursor":null,"total":21
+    });
+    let expected_text = format!(
+        "Reify compacted 11 repetitive arrays for context and omitted 271 items. Shortened 300 long string values. This is a partial result; narrow the query or paginate for more. Pagination: nextCursor=null, total=21.\n{}",
+        serde_json::to_string(&expected).unwrap()
+    );
+    let projected = json!({"items":(0..21).map(|id|json!({"id":id,"zero":0,"nullable":null,"flag":false})).collect::<Vec<_>>()});
+    for method in ["GET", "POST"] {
+        let fixture = fixture(payload.clone(), Some(schema.clone()), method).await;
+        for accept in ["application/json", "text/event-stream"] {
+            for select in [false, true] {
+                let arguments = if select {
+                    json!({"query":"widgets","_select":["items.id","items.zero","items.nullable","items.flag"]})
+                } else {
+                    json!({"query":"widgets"})
+                };
+                let reply = fixture.call(accept, arguments).await;
+                assert_eq!(reply.status, StatusCode::OK);
+                assert_eq!(reply.body["result"]["isError"], false);
+                let structured = &reply.body["result"]["structuredContent"];
+                assert_eq!(structured, &payload);
+                validator.validate(structured).unwrap();
+                if select {
+                    assert_eq!(reply.json_content(), projected);
+                    assert!(!reply.text().contains("partial result"));
+                } else {
+                    assert_eq!(reply.text(), expected_text);
+                    assert!(!validator.is_valid(&expected));
+                }
+                assert!(
+                    reply.notifications.is_empty(),
+                    "unprojected data must not escape"
+                );
+            }
+        }
+        assert_eq!(
+            fixture.calls.lock().unwrap().len(),
+            if method == "GET" { 1 } else { 4 }
+        );
+    }
+}
