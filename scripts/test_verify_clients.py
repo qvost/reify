@@ -2,6 +2,7 @@
 """Offline checks for installed-client process ownership and output bounds."""
 
 from contextlib import nullcontext
+import errno
 import importlib.util
 import json
 import os
@@ -13,7 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -81,13 +82,14 @@ class ClientProcessTests(unittest.TestCase):
             if os.name == "posix":
                 self.assertGreater(process.pid, 0)
                 self.assertNotEqual(process.pid, os.getpgrp())
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=3)
+            if os.name == "posix":
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-            elif process.poll() is None:
-                process.kill()
-            process.wait(timeout=3)
         for path in self.details_paths:
             if path.exists():
                 details = json.loads(path.read_text())
@@ -257,6 +259,72 @@ class ClientProcessTests(unittest.TestCase):
         details = self.descendant_details(path, self.processes[-1])
         self.assertEqual(self.processes[-1].returncode, 0)
         self.assert_descendant_stopped(details)
+
+
+@unittest.skipUnless(os.name == "posix", "requires owned POSIX process groups")
+class ClientGroupStateTests(unittest.TestCase):
+    def setUp(self):
+        self.process = Mock(pid=1_000_000_000)
+        self.process.poll.return_value = 0
+
+    def test_terminate_reaps_after_zombie_only_probe_permission_error(self):
+        # Model a child exiting after poll but before macOS probes its group.
+        self.process.poll.side_effect = [None, -signal.SIGTERM]
+        with patch.object(verifier.os, "killpg", side_effect=[
+                None, PermissionError(errno.EPERM, "zombie-only group"),
+                ProcessLookupError(errno.ESRCH, "reaped group")]) as killpg, \
+                patch.object(verifier.threading, "Event"):
+            verifier.terminate(self.process)
+        self.assertEqual(killpg.call_args_list, [
+            call(self.process.pid, signal.SIGTERM), call(self.process.pid, 0),
+            call(self.process.pid, 0)])
+        self.assertEqual(self.process.poll.call_count, 2)
+        self.process.wait.assert_called_once_with(timeout=3)
+
+    def test_terminate_reaps_after_initial_zombie_group_permission_error(self):
+        with patch.object(verifier.os, "killpg", side_effect=[
+                PermissionError(errno.EPERM, "zombie-only group"),
+                ProcessLookupError(errno.ESRCH, "reaped group")]) as killpg:
+            verifier.terminate(self.process)
+        self.assertEqual(killpg.call_args_list, [
+            call(self.process.pid, signal.SIGTERM), call(self.process.pid, 0)])
+        self.process.poll.assert_called_once_with()
+        self.process.wait.assert_called_once_with(timeout=3)
+
+    def test_terminate_escalates_permission_error_without_confirmed_group_absence(self):
+        denied = PermissionError(errno.EPERM, "live group cannot be signalled")
+        # A reaped leader does not prove its descendants have exited.
+        with patch.object(verifier.os, "killpg", side_effect=[
+                PermissionError(errno.EPERM, "initial signal denied"),
+                PermissionError(errno.EPERM, "group probe denied"), denied]) as killpg, \
+                patch.object(verifier.time, "monotonic", side_effect=[0, 2]):
+            with self.assertRaises(PermissionError) as raised:
+                verifier.terminate(self.process)
+        self.assertIs(raised.exception, denied)
+        self.assertEqual(killpg.call_args_list, [
+            call(self.process.pid, signal.SIGTERM), call(self.process.pid, 0),
+            call(self.process.pid, signal.SIGKILL)])
+
+    def test_safety_cleanup_reaps_zombie_leader_before_killing_group(self):
+        self.process.returncode = None
+
+        def reap():
+            self.process.returncode = -signal.SIGTERM
+            return self.process.returncode
+
+        def killpg(_pid, _signal):
+            if self.process.returncode is None:
+                raise PermissionError(errno.EPERM, "zombie-only group")
+            raise ProcessLookupError(errno.ESRCH, "reaped group")
+
+        self.process.poll.side_effect = reap
+        fixture = ClientProcessTests()
+        fixture.processes = [self.process]
+        fixture.details_paths = []
+        with patch.object(verifier.os, "killpg", side_effect=killpg):
+            fixture.safety_cleanup()
+        self.process.kill.assert_not_called()
+        self.process.wait.assert_called_once_with(timeout=3)
 
 
 class ClientTransitionTests(unittest.TestCase):

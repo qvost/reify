@@ -46,6 +46,9 @@ def terminate(process):
             os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            # macOS can reject a zombie-only group. Reap and probe below.
+            pass
         deadline = time.monotonic() + 1
         pause = threading.Event()
         while True:
@@ -54,6 +57,9 @@ def terminate(process):
                 os.killpg(process.pid, 0)
             except ProcessLookupError:
                 break
+            except PermissionError:
+                # Only ESRCH proves absence. Keep reaping until escalation.
+                pass
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 try:
