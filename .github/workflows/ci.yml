@@ -43,13 +43,23 @@ jobs:
       - name: Prepare native Chromium sandbox
         if: runner.os == 'Linux'
         run: |
-          [[ $(id -u) != 0 ]]
-          chromium=$(readlink -f /opt/google/chrome/chrome)
-          [[ "$chromium" == /opt/google/chrome/chrome && -f "$chromium" && -x "$chromium" ]]
-          for path in "$chromium" /opt/google/chrome /opt/google /opt /; do
-            [[ $(stat -c %u "$path") == 0 ]]
-            [[ $(( 8#$(stat -c %a "$path") & 8#022 )) == 0 ]]
-          done
+          caller_uid=$(id -u)
+          printf 'CI Chromium caller uid: %s\n' "$caller_uid"
+          [[ "$caller_uid" != 0 ]] || { echo 'Chromium requires a non-root CI caller' >&2; exit 1; }
+          chromium=$(readlink -f /opt/google/chrome/chrome) || {
+            echo 'Cannot resolve the installed Chromium executable' >&2; exit 1;
+          }
+          printf 'CI Chromium resolved executable: %s\n' "$chromium"
+          [[ "$chromium" == /opt/google/chrome/chrome && -f "$chromium" && -x "$chromium" ]] || {
+            echo 'Expected an executable regular file at /opt/google/chrome/chrome' >&2; exit 1;
+          }
+          stat -c 'CI Chromium prerequisite: %n owner=%u mode=%a' "$chromium" /opt/google/chrome /opt/google /opt /
+          [[ $(stat -c %u "$chromium") == 0 ]] || {
+            echo 'The installed Chromium executable must be owned by root' >&2; exit 1;
+          }
+          [[ $(( 8#$(stat -c %a "$chromium") & 8#022 )) == 0 ]] || {
+            echo 'The installed Chromium executable must not be writable by group or others' >&2; exit 1;
+          }
           chromium_state=$(mktemp -d "$RUNNER_TEMP/reify-chromium.XXXXXX")
           printf 'REIFY_CI_CHROMIUM_STATE=%s\n' "$chromium_state" >> "$GITHUB_ENV"
           profile="$chromium_state/apparmor.profile"
