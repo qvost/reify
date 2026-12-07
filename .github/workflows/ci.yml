@@ -57,25 +57,40 @@ jobs:
           [[ $(stat -c %u "$chromium") == 0 ]] || {
             echo 'The installed Chromium executable must be owned by root' >&2; exit 1;
           }
-          [[ $(( 8#$(stat -c %a "$chromium") & 8#022 )) == 0 ]] || {
-            echo 'The installed Chromium executable must not be writable by group or others' >&2; exit 1;
-          }
           chromium_state=$(mktemp -d "$RUNNER_TEMP/reify-chromium.XXXXXX")
           printf 'REIFY_CI_CHROMIUM_STATE=%s\n' "$chromium_state" >> "$GITHUB_ENV"
           profile="$chromium_state/apparmor.profile"
           cleanup_failure() {
             status=$?
             trap - EXIT
-            if [[ "$status" != 0 && -f "$chromium_state/profile-attempted" ]]; then
-              if sudo apparmor_parser --remove "$profile"; then
-                rm -f -- "$chromium_state/profile-attempted"
-              else
-                status=1
+            if [[ "$status" != 0 ]]; then
+              if [[ -f "$chromium_state/profile-attempted" ]]; then
+                if sudo apparmor_parser --remove "$profile"; then
+                  rm -f -- "$chromium_state/profile-attempted"
+                else
+                  status=1
+                fi
+              fi
+              if [[ -f "$chromium_state/original-mode" ]]; then
+                if sudo chmod "$(cat "$chromium_state/original-mode")" "$chromium"; then
+                  rm -f -- "$chromium_state/original-mode"
+                else
+                  status=1
+                fi
               fi
             fi
             exit "$status"
           }
           trap cleanup_failure EXIT
+          chromium_mode=$(stat -c %a "$chromium")
+          if [[ $(( 8#$chromium_mode & 8#022 )) != 0 ]]; then
+            printf '%s\n' "$chromium_mode" > "$chromium_state/original-mode"
+            printf 'Temporarily removing group and other write permission from %s\n' "$chromium"
+            sudo chmod go-w "$chromium"
+          fi
+          [[ $(( 8#$(stat -c %a "$chromium") & 8#022 )) == 0 ]] || {
+            echo 'The installed Chromium executable must not be writable by group or others' >&2; exit 1;
+          }
           printf 'CI Chromium executable: %s\n' "$chromium"
           sha256sum "$chromium"
           timeout --kill-after=2s 5s "$chromium" --version
@@ -195,6 +210,12 @@ jobs:
           status=0
           if [[ -f "$state/profile-attempted" ]]; then
             sudo apparmor_parser --remove "$state/apparmor.profile" || status=1
+          fi
+          if [[ -f "$state/original-mode" ]]; then
+            chromium_mode=$(cat "$state/original-mode")
+            [[ "$chromium_mode" =~ ^[0-7]{3,4}$ ]] || exit 1
+            sudo chmod "$chromium_mode" /opt/google/chrome/chrome || status=1
+            stat -c 'Restored CI Chromium executable: %n mode=%a' /opt/google/chrome/chrome || status=1
           fi
           rm -rf -- "$state" || status=1
           exit "$status"
