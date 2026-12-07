@@ -2,6 +2,7 @@
 use super::{
     Browser, CliBuilder, CliError, CompileMetrics, Configuration, OwnedServer, Rpc,
     benchmark_probe, bounded, cleanup_browsers, digest, ensure_output_absent, failure, finish,
+    resolve_options,
 };
 use crate::args::{BenchArgs, BenchFormat};
 use axum::{
@@ -14,7 +15,7 @@ use axum::{
     routing::{get, post},
 };
 use reify_core::domain::AuthContext;
-use reify_probe::{ProbeEngine, process};
+use reify_probe::{ProbeEngine, process::ChromiumLaunchOptions};
 use reify_server::ReifyServer;
 use reify_synth::SynthEngine;
 use serde::Serialize;
@@ -22,7 +23,6 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     future::Future,
-    path::{Path as FsPath, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -836,6 +836,7 @@ struct CorpusConfiguration {
     warm_calls: u16,
     pace_ms: u16,
     operation_timeout_ms: u64,
+    chromium_sandbox_requested: &'static str,
     tokenizer: &'static str,
 }
 #[derive(Serialize)]
@@ -900,13 +901,14 @@ fn markdown(report: &CorpusReport) -> String {
         )
     };
     let mut output = format!(
-        "# Reify corpus evaluation\n\nScenario `{}`; Chromium `{}`. {} fixture(s), {} iteration(s), {} warm call(s), tokenizer `{}`.\n\n| Fixture | Complete | Output parity | Reify p50 / p95 ms | Chromium p50 / p95 ms | Discovery tokens |\n| --- | :---: | :---: | ---: | ---: | ---: |\n",
+        "# Reify corpus evaluation\n\nScenario `{}`; Chromium `{}`. {} fixture(s), {} iteration(s), {} warm call(s), tokenizer `{}`.\n\nChromium sandbox requested for both sides: `{}`. This records launch policy, not runtime attestation.\n\n| Fixture | Complete | Output parity | Reify p50 / p95 ms | Chromium p50 / p95 ms | Discovery tokens |\n| --- | :---: | :---: | ---: | ---: | ---: |\n",
         report.scenario,
         report.chromium,
         report.fixtures.len(),
         report.configuration.iterations,
         report.configuration.warm_calls,
         report.configuration.tokenizer,
+        report.configuration.chromium_sandbox_requested,
     );
     for fixture in &report.fixtures {
         output.push_str(&format!(
@@ -930,7 +932,7 @@ fn markdown(report: &CorpusReport) -> String {
 
 async fn run_fixture(
     kind: FixtureKind,
-    binary: &FsPath,
+    options: &ChromiumLaunchOptions,
     probe: &ProbeEngine,
     config: &Configuration,
     tokenizer: &CoreBPE,
@@ -962,7 +964,7 @@ async fn run_fixture(
         let browser = bounded(
             config,
             "corpus browser startup",
-            Browser::open_app(binary, browser_fixture.url()),
+            Browser::open_app(options, browser_fixture.url()),
         )
         .await?;
         if chromium.is_empty() {
@@ -1131,27 +1133,24 @@ async fn run_fixture(
 
 pub(super) async fn run(
     args: &BenchArgs,
-    binary: Option<&FsPath>,
+    options: &ChromiumLaunchOptions,
     timeout: Duration,
 ) -> Result<String, CliError> {
-    let config = Configuration::new(args, timeout)?;
+    let config = Configuration::new(args, timeout, options.sandbox)?;
     ensure_output_absent(args.output_dir.as_deref())?;
-    let binary: PathBuf = match binary {
-        Some(binary) => process::discover_in(Some(binary), None, None)?,
-        None => process::discover()?,
-    };
+    let options = resolve_options(options)?;
     let tokenizer = tiktoken_rs::cl100k_base().map_err(|error| {
         failure(format!(
             "benchmark tokenizer initialization failed: {error}"
         ))
     })?;
     let started_at_utc = chrono::Utc::now().to_rfc3339();
-    let probe = benchmark_probe(&binary);
+    let probe = benchmark_probe(&options);
     let result = async {
         let mut reports = Vec::with_capacity(FixtureKind::ALL.len());
         let mut chromium = String::new();
         for kind in FixtureKind::ALL {
-            let (report, version) = run_fixture(kind, &binary, &probe, &config, &tokenizer).await?;
+            let (report, version) = run_fixture(kind, &options, &probe, &config, &tokenizer).await?;
             if chromium.is_empty() { chromium = version; } else if chromium != version { return Err(failure("corpus Chromium version changed between fixtures")); }
             reports.push(report);
         }
@@ -1164,7 +1163,7 @@ pub(super) async fn run(
             cargo_lock_blake3: blake3::hash(include_bytes!("../../../../../Cargo.lock")).to_hex().to_string(),
             started_at_utc,
             chromium,
-            configuration: CorpusConfiguration { iterations: config.iterations, warm_calls: config.warm_calls, pace_ms: config.pace_ms, operation_timeout_ms: config.operation_timeout_ms, tokenizer: "cl100k_base/ordinary (tiktoken-rs 0.12.1)" },
+            configuration: CorpusConfiguration { iterations: config.iterations, warm_calls: config.warm_calls, pace_ms: config.pace_ms, operation_timeout_ms: config.operation_timeout_ms, chromium_sandbox_requested: config.chromium_sandbox_requested, tokenizer: "cl100k_base/ordinary (tiktoken-rs 0.12.1)" },
             scopes: vec![
                 "Four isolated loopback applications exercise the production Chromium probe, synthesis, MCP execution and browser baseline. No external services or LLM calls are used.",
                 "The SSR fixture includes a Next.js-style __NEXT_DATA__ script and a cursor follow-up API. The auth fixture uses captured cookies and CSRF headers through AuthContext::to_headers and checks that tool discovery excludes credential values.",
@@ -1234,6 +1233,7 @@ mod tests {
             pace_ms: 0,
             operation_timeout_ms: 1000,
             warm_browser_pool_reuse: true,
+            chromium_sandbox_requested: "enabled",
         };
         let fixture = Fixture::start(FixtureKind::SsrHydrationV1).await.unwrap();
         let skipped = measure_task(&config, &fixture, async { Ok(()) }).await;
@@ -1303,7 +1303,13 @@ mod tests {
             format: BenchFormat::Json,
             output_dir: None,
         };
-        let output = run(&args, None, Duration::from_secs(30)).await.unwrap();
+        let output = run(
+            &args,
+            &ChromiumLaunchOptions::default(),
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
         let report: Value = serde_json::from_str(&output).unwrap();
         for fixture in report["fixtures"].as_array().unwrap() {
             let name = fixture["fixture"].as_str().unwrap();

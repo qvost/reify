@@ -23,6 +23,38 @@ directories use mode 0700 on Unix. It does not solve authentication flows or
 drive arbitrary page tasks. For search-like goals it may excite one visible,
 safe search control to observe the resulting API request.
 
+## Chromium sandbox
+
+Managed Chromium launches request the browser's native sandbox by default.
+`ProbeEngine::new()`, `ProbeEngine::with_chromium(path)`, and
+`ChromiumProcess::launch(path)` omit sandbox-disabling flags. Run a supported
+Chromium executable as a non-root user with the runtime permissions its sandbox
+requires.
+
+Configure the executable and requested policy together before enabling pooling:
+
+```rust,no_run
+use reify_probe::{ChromiumLaunchOptions, ChromiumSandbox, ProbeEngine};
+
+let engine = ProbeEngine::with_chromium_options(ChromiumLaunchOptions {
+	executable: Some("/usr/bin/chromium".into()),
+	sandbox: ChromiumSandbox::Enabled,
+});
+```
+
+Use `executable: None` for normal discovery. Engine clones, tenant binding, pool
+reuse, and replacement launches retain these options. `chromium_options()` borrows
+the configured value. Direct process callers can pass the same options to
+`ChromiumProcess::launch_with_options`.
+
+`ChromiumSandbox::Disabled` explicitly adds one `--no-sandbox` flag and emits a
+warning through tracing. This removes Chromium's normal sandbox protection and
+requires a deliberate deployment decision. A launch failure never retries with
+a weaker policy or another executable.
+
+The setting records the requested policy. Reify does not attest that every OS
+sandbox layer is active, especially for a custom executable or wrapper.
+
 ## Zero-browser SSR fast path
 
 `ssr::SsrProbe` reuses a cookie-free Reqwest connection pool with Rustls HTTPS.
@@ -81,7 +113,10 @@ is a workload target, not a guaranteed or measured network latency here.
 ## Lifecycle and deadlines
 
 The browser announces a debugging port on stderr. A dedicated thread continuously
-drains that pipe, with bounded line buffering. Startup has a ten-second limit.
+drains that pipe, with bounded line buffering. Startup has a 12-second limit for
+direct launches and a 30-second limit for pooled launches, within the overall
+probe deadline. Known root and unusable-sandbox failures return fixed diagnostic
+messages. Arbitrary browser stderr is discarded.
 HTTP `/json/version` discovery disables proxies, refuses redirects, and requires
 a successful status. Its five-second request deadline covers headers and body.
 It admits at most 64 KiB of response-body bytes, including whitespace, ignored

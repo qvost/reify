@@ -99,9 +99,32 @@ back to live capture/synthesis. It stays in
 the foreground serving `/mcp` until Ctrl+C or SIGTERM.
 It does not fork an unmanaged server process or silently edit client config files.
 Chromium is discovered through `REIFY_CHROMIUM_PATH`, Playwright's cache, or PATH.
-Put global options before the URL; all following words are the goal, including
-words such as `serve` that also name subcommands. `--fresh` (alias `--no-profile`)
-can also follow the URL/goal and forces live discovery.
+Global options can precede the URL or follow its goal. Words such as `serve`
+that also name subcommands remain goal words after a root URL. Use `--` to keep
+following option names in the goal. `--fresh` (alias `--no-profile`) forces live
+discovery.
+
+Managed Chromium requests its normal platform sandbox by default. The same
+policy applies to discovery, search rendering, and both sides of every native
+benchmark suite. Use a supported Chromium executable as a non-root user, with
+the runtime permissions its sandbox requires. A restricted container or host
+can reject startup. Reify reports the failure and does not retry with sandboxing
+disabled or select a different executable.
+
+`--chromium-sandbox enabled|disabled` overrides
+`REIFY_CHROMIUM_SANDBOX=enabled|disabled`. An explicit `enabled` option overrides
+a disabling environment value. Disabling the sandbox reduces isolation when
+processing website content. Use it only as a deliberate deployment exception:
+
+```sh
+reify --chromium /path/to/chromium --chromium-sandbox enabled probe https://example.com
+reify --chromium-sandbox disabled serve
+```
+
+Sandbox configuration belongs to the local operator and is unavailable through
+MCP tool arguments. Benchmark reports record the requested mode. That value and
+`doctor`'s browser-version check do not attest which sandbox protections the
+operating system actually applies.
 
 ```sh
 reify profiles

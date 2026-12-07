@@ -1,8 +1,11 @@
 use super::{CliError, failure};
-use reify_probe::{cdp::CdpClient, process::ChromiumProcess};
+use reify_probe::{
+    cdp::CdpClient,
+    process::{ChromiumLaunchOptions, ChromiumProcess},
+};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeSet, path::Path};
+use std::collections::BTreeSet;
 use tokio::task::JoinHandle;
 use url::Url;
 
@@ -19,23 +22,23 @@ pub(super) struct Browser {
     _process: ChromiumProcess,
 }
 impl Browser {
-    pub async fn open(binary: &Path, url: &Url) -> Result<Self, CliError> {
+    pub async fn open(options: &ChromiumLaunchOptions, url: &Url) -> Result<Self, CliError> {
         Self::open_with_ready(
-            binary,
+            options,
             url,
             "window.reifyReady.then(() => window.readResult())",
         )
         .await
     }
-    pub async fn open_app(binary: &Path, url: &Url) -> Result<Self, CliError> {
-        Self::open_with_ready(binary, url, "window.appReady.then(() => true)").await
+    pub async fn open_app(options: &ChromiumLaunchOptions, url: &Url) -> Result<Self, CliError> {
+        Self::open_with_ready(options, url, "window.appReady.then(() => true)").await
     }
     async fn open_with_ready(
-        binary: &Path,
+        options: &ChromiumLaunchOptions,
         url: &Url,
         ready_expression: &str,
     ) -> Result<Self, CliError> {
-        let process = ChromiumProcess::launch(binary).await?;
+        let process = ChromiumProcess::launch_with_options(options.clone()).await?;
         let mut cdp = CdpClient::connect(process.endpoint().as_str()).await?;
         let mut events = cdp
             .take_events()

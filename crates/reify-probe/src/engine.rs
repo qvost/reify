@@ -4,7 +4,7 @@ use crate::{
     auth::{AuthExtractor, browser_cookies},
     cdp::{CdpClient, CdpEvent},
     failure, filter, metadata,
-    process::{BrowserLease, BrowserPool, ChromiumProcess},
+    process::{BrowserLease, BrowserPool, ChromiumLaunchOptions, ChromiumProcess},
     ssr::SsrProbe,
 };
 use base64::Engine as _;
@@ -189,7 +189,7 @@ impl ProbeOutput {
 /// while each probe uses a fresh browser context.
 #[derive(Default, Clone)]
 pub struct ProbeEngine {
-    binary: Option<PathBuf>,
+    chromium: ChromiumLaunchOptions,
     pool: Option<BrowserPool>,
     ssr: SsrProbe,
     initial_auth: Option<AuthContext>,
@@ -203,8 +203,15 @@ impl ProbeEngine {
     }
     /// Use an explicit executable, useful for deployment and integration tests.
     pub fn with_chromium(binary: impl Into<PathBuf>) -> Self {
+        Self::with_chromium_options(ChromiumLaunchOptions {
+            executable: Some(binary.into()),
+            ..ChromiumLaunchOptions::default()
+        })
+    }
+    /// Use explicit launch options, retained unchanged by pooling and tenant binding.
+    pub fn with_chromium_options(options: ChromiumLaunchOptions) -> Self {
         Self {
-            binary: Some(binary.into()),
+            chromium: options,
             pool: None,
             ssr: SsrProbe::default(),
             initial_auth: None,
@@ -214,7 +221,11 @@ impl ProbeEngine {
     }
     /// Borrow the explicit executable override without discovering or launching Chromium.
     pub fn chromium_override(&self) -> Option<&Path> {
-        self.binary.as_deref()
+        self.chromium.executable.as_deref()
+    }
+    /// Borrow the complete managed Chromium launch configuration.
+    pub fn chromium_options(&self) -> &ChromiumLaunchOptions {
+        &self.chromium
     }
     /// Reuse one serialized Chromium process, recycling it after the given
     /// number of probes or the idle timeout. Every probe still gets a new
@@ -222,7 +233,7 @@ impl ProbeEngine {
     /// probes.
     pub fn with_pool(mut self, max_probes_per_browser: NonZeroUsize, idle_ttl: Duration) -> Self {
         self.pool = Some(BrowserPool::new(
-            self.binary.clone(),
+            self.chromium.clone(),
             max_probes_per_browser,
             idle_ttl,
         ));
@@ -356,10 +367,7 @@ impl ProbeEngine {
             None => None,
         };
         let process = if lease.is_none() {
-            let process = match &self.binary {
-                Some(binary) => ChromiumProcess::launch(binary).await?,
-                None => ChromiumProcess::discover_and_launch().await?,
-            };
+            let process = ChromiumProcess::launch_with_options(self.chromium.clone()).await?;
             diagnostics.record_acquisition(true);
             Some(process)
         } else {
@@ -1624,11 +1632,21 @@ mod tests {
     fn chromium_override_is_retained_by_clones_and_tenant_scoping() {
         use reify_core::tenant::{TenantContext, TenantId};
         let tenant = TenantContext::new(TenantId::new("renderer-config").unwrap());
-        for (engine, expected) in [
-            (ProbeEngine::new(), None),
+        use crate::process::ChromiumSandbox;
+        for (engine, expected, sandbox) in [
+            (ProbeEngine::new(), None, ChromiumSandbox::Enabled),
             (
                 ProbeEngine::with_chromium("/missing/explicit-chromium"),
                 Some(Path::new("/missing/explicit-chromium")),
+                ChromiumSandbox::Enabled,
+            ),
+            (
+                ProbeEngine::with_chromium_options(ChromiumLaunchOptions {
+                    executable: Some(PathBuf::from("/missing/explicit-chromium")),
+                    sandbox: ChromiumSandbox::Disabled,
+                }),
+                Some(Path::new("/missing/explicit-chromium")),
+                ChromiumSandbox::Disabled,
             ),
         ] {
             let cloned = engine.clone();
@@ -1638,6 +1656,8 @@ mod tests {
             let scoped = configured.for_tenant(tenant.clone());
             for probe in [&cloned, &configured, &scoped] {
                 assert_eq!(probe.chromium_override(), expected);
+                assert_eq!(probe.chromium_options().executable.as_deref(), expected);
+                assert_eq!(probe.chromium_options().sandbox, sandbox);
             }
         }
     }
@@ -2017,41 +2037,93 @@ mod ssr_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn failed_cdp_recovery_accounts_for_each_acquisition_in_this_call() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::process::ChromiumSandbox;
+        use std::os::unix::fs::{DirBuilderExt, symlink};
         // The fake browser stays alive but announces a closed endpoint, forcing
         // the existing CDP recovery path without changing production behavior.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let directory = std::env::temp_dir().join(format!("reify-diagnostics-{}", Uuid::new_v4()));
-        std::fs::create_dir(&directory).unwrap();
-        let binary = directory.join("chromium");
-        std::fs::write(&binary, format!("#!/bin/sh\necho 'DevTools listening on ws://127.0.0.1:{port}/devtools/browser/test' >&2\ntrap '' TERM\nwhile :; do sleep 1; done\n")).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
         let target = Target::new("http://127.0.0.1/probe", Some("search".into())).unwrap();
-        for seed_pool in [false, true] {
-            let engine = ProbeEngine::with_chromium(&binary)
-                .with_pool(NonZeroUsize::new(100).unwrap(), Duration::from_secs(60));
-            if seed_pool {
-                drop(engine.pool.as_ref().unwrap().acquire().await.unwrap());
-            }
-            let mut diagnostics = ProbeDiagnostics::default();
-            let result = tokio::time::timeout(
+        for sandbox in [ChromiumSandbox::Enabled, ChromiumSandbox::Disabled] {
+            let directory =
+                std::env::temp_dir().join(format!("reify-diagnostics-{}", Uuid::new_v4()));
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&directory)
+                .unwrap();
+            let binary = directory.join("chromium");
+            symlink(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/process/policy-shell"),
+                &binary,
+            )
+            .unwrap();
+            std::fs::write(directory.join("mode"), "ready").unwrap();
+            std::fs::write(directory.join("port"), port.to_string()).unwrap();
+            let direct = ProbeEngine::with_chromium_options(ChromiumLaunchOptions {
+                executable: Some(binary.clone()),
+                sandbox,
+            });
+            let mut direct_diagnostics = ProbeDiagnostics::default();
+            let direct_result = tokio::time::timeout(
                 Duration::from_secs(6),
-                engine.run(&target, &mut diagnostics),
+                direct.run(&target, &mut direct_diagnostics),
             )
             .await
             .unwrap();
-            assert!(result.is_err());
-            assert_eq!(diagnostics.browser_launches, if seed_pool { 1 } else { 2 });
-            assert_eq!(diagnostics.browser_reuses, u32::from(seed_pool));
-            drop(engine);
-        }
-        tokio::task::spawn_blocking(|| crate::process::wait_for_cleanup(Duration::from_secs(3)))
+            assert!(direct_result.is_err());
+            assert_eq!(direct_diagnostics.browser_launches, 1);
+            assert_eq!(direct_diagnostics.browser_reuses, 0);
+            drop(direct);
+            for seed_pool in [false, true] {
+                let engine = ProbeEngine::with_chromium_options(ChromiumLaunchOptions {
+                    executable: Some(binary.clone()),
+                    sandbox,
+                })
+                .with_pool(NonZeroUsize::new(100).unwrap(), Duration::from_secs(60));
+                if seed_pool {
+                    drop(engine.pool.as_ref().unwrap().acquire().await.unwrap());
+                }
+                let mut diagnostics = ProbeDiagnostics::default();
+                let result = tokio::time::timeout(
+                    Duration::from_secs(6),
+                    engine.run(&target, &mut diagnostics),
+                )
+                .await
+                .unwrap();
+                assert!(result.is_err());
+                assert_eq!(diagnostics.browser_launches, if seed_pool { 1 } else { 2 });
+                assert_eq!(diagnostics.browser_reuses, u32::from(seed_pool));
+                drop(engine);
+            }
+            tokio::task::spawn_blocking(|| {
+                crate::process::wait_for_cleanup(Duration::from_secs(3))
+            })
             .await
             .unwrap()
             .unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
+            let launches: Vec<_> = std::fs::read_dir(&directory)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| {
+                    path.extension()
+                        .is_some_and(|extension| extension == "argv")
+                })
+                .collect();
+            assert_eq!(launches.len(), 5);
+            for launch in launches {
+                let contents = std::fs::read_to_string(launch).unwrap();
+                let argv: Vec<_> = contents.lines().collect();
+                assert_eq!(Path::new(argv[0]), binary);
+                assert_eq!(
+                    argv.iter()
+                        .filter(|argument| **argument == "--no-sandbox")
+                        .count(),
+                    usize::from(sandbox == ChromiumSandbox::Disabled)
+                );
+            }
+            std::fs::remove_dir_all(directory).unwrap();
+        }
     }
 
     #[tokio::test]

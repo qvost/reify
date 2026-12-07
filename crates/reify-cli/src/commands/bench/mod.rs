@@ -13,7 +13,10 @@ use crate::{
 use browser::Browser;
 use fixture::{Counts, Fixture};
 use reify_core::mcp::{PROTOCOL_VERSION, encode_header_value};
-use reify_probe::{ProbeEngine, process};
+use reify_probe::{
+    ProbeEngine,
+    process::{self, ChromiumLaunchOptions, ChromiumSandbox},
+};
 use reify_server::ReifyServer;
 use reify_synth::SynthEngine;
 use report::{Context, Environment, Measurement, Mount, Report, Sample, Summary, Trial, Work};
@@ -22,7 +25,7 @@ use serde_json::{Value, json};
 use std::{
     future::Future,
     num::NonZeroUsize,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -37,9 +40,14 @@ struct Configuration {
     pace_ms: u16,
     operation_timeout_ms: u64,
     warm_browser_pool_reuse: bool,
+    chromium_sandbox_requested: &'static str,
 }
 impl Configuration {
-    fn new(args: &BenchArgs, timeout: Duration) -> Result<Self, CliError> {
+    fn new(
+        args: &BenchArgs,
+        timeout: Duration,
+        sandbox: ChromiumSandbox,
+    ) -> Result<Self, CliError> {
         if !(1..=100).contains(&args.iterations)
             || !(1..=1000).contains(&args.warm_calls)
             || u32::from(args.iterations) * u32::from(args.warm_calls) > 10_000
@@ -57,6 +65,7 @@ impl Configuration {
             pace_ms: args.pace_ms,
             operation_timeout_ms: timeout.as_millis() as u64,
             warm_browser_pool_reuse: true,
+            chromium_sandbox_requested: sandbox_label(sandbox),
         })
     }
     fn timeout(&self) -> Duration {
@@ -133,8 +142,24 @@ async fn cleanup_browsers() -> Result<(), CliError> {
         .map_err(|_| failure("benchmark Chromium cleanup worker failed"))??;
     Ok(())
 }
-fn benchmark_probe(binary: &Path) -> ProbeEngine {
-    ProbeEngine::with_chromium(binary).with_pool(
+fn sandbox_label(sandbox: ChromiumSandbox) -> &'static str {
+    match sandbox {
+        ChromiumSandbox::Enabled => "enabled",
+        ChromiumSandbox::Disabled => "disabled",
+    }
+}
+fn resolve_options(options: &ChromiumLaunchOptions) -> Result<ChromiumLaunchOptions, CliError> {
+    let executable = match options.executable.as_deref() {
+        Some(binary) => process::discover_in(Some(binary), None, None)?,
+        None => process::discover()?,
+    };
+    Ok(ChromiumLaunchOptions {
+        executable: Some(executable),
+        sandbox: options.sandbox,
+    })
+}
+fn benchmark_probe(options: &ChromiumLaunchOptions) -> ProbeEngine {
+    ProbeEngine::with_chromium_options(options.clone()).with_pool(
         NonZeroUsize::new(500).unwrap_or(NonZeroUsize::MIN),
         Duration::from_secs(3600),
     )
@@ -415,7 +440,7 @@ async fn reify_trial(
 }
 async fn browser_trial(
     index: u16,
-    binary: &Path,
+    options: &ChromiumLaunchOptions,
     config: &Configuration,
     tokenizer: &CoreBPE,
     cases: &[fixture::LabelledInput],
@@ -426,7 +451,7 @@ async fn browser_trial(
         let browser = bounded(
             config,
             "cold browser readiness",
-            Browser::open(binary, &fixture.server.url),
+            Browser::open(options, &fixture.server.url),
         )
         .await?;
         let value = bounded(config, "browser cold result", browser.result()).await?;
@@ -514,21 +539,18 @@ fn load_average() -> Option<String> {
 
 pub(super) async fn run(
     args: &BenchArgs,
-    binary: Option<&Path>,
+    options: &ChromiumLaunchOptions,
     timeout: Duration,
 ) -> Result<String, CliError> {
     if args.suite == BenchSuite::Corpus {
-        return corpus::run(args, binary, timeout).await;
+        return corpus::run(args, options, timeout).await;
     }
     if args.suite == BenchSuite::MultiApp {
-        return multi_app::run(args, binary, timeout).await;
+        return multi_app::run(args, options, timeout).await;
     }
-    let config = Configuration::new(args, timeout)?;
+    let config = Configuration::new(args, timeout, options.sandbox)?;
     ensure_output_absent(args.output_dir.as_deref())?;
-    let binary: PathBuf = match binary {
-        Some(binary) => process::discover_in(Some(binary), None, None)?,
-        None => process::discover()?,
-    };
+    let options = resolve_options(options)?;
     let started_at_utc = chrono::Utc::now().to_rfc3339();
     let load_at_start = load_average();
     let cases = fixture::labelled_inputs()?;
@@ -539,17 +561,17 @@ pub(super) async fn run(
     })?;
     let mut trials = Vec::with_capacity(usize::from(config.iterations));
     let mut chromium = None;
-    let probe = benchmark_probe(&binary);
+    let probe = benchmark_probe(&options);
     let trial_result: Result<Vec<_>, CliError> = async {
         for iteration in 1..=config.iterations {
             let (reify, (browser, version), order) = if iteration % 2 == 1 {
                 let reify = reify_trial(iteration, &probe, &config, &tokenizer, &cases).await?;
                 let browser =
-                    browser_trial(iteration, &binary, &config, &tokenizer, &cases).await?;
+                    browser_trial(iteration, &options, &config, &tokenizer, &cases).await?;
                 (reify, browser, ["reify", "browser"])
             } else {
                 let browser =
-                    browser_trial(iteration, &binary, &config, &tokenizer, &cases).await?;
+                    browser_trial(iteration, &options, &config, &tokenizer, &cases).await?;
                 let reify = reify_trial(iteration, &probe, &config, &tokenizer, &cases).await?;
                 (reify, browser, ["browser", "reify"])
             };
@@ -637,6 +659,73 @@ fn digest(parts: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn benchmark_probe_and_both_baselines_preserve_launch_options() {
+        for sandbox in [ChromiumSandbox::Enabled, ChromiumSandbox::Disabled] {
+            let fixture = super::super::RecordedChromium::new();
+            let options = resolve_options(&fixture.options(sandbox)).unwrap();
+            assert_eq!(options.executable.as_ref(), Some(&fixture.executable));
+            assert_eq!(options.sandbox, sandbox);
+            let probe = benchmark_probe(&options);
+            assert_eq!(probe.chromium_options().executable, options.executable);
+            assert_eq!(probe.chromium_options().sandbox, sandbox);
+            let url = Url::parse("http://127.0.0.1:9/").unwrap();
+            assert!(Browser::open(&options, &url).await.is_err());
+            fixture.assert_cleaned_policy(sandbox).await;
+            std::fs::remove_file(fixture.root.join("arguments")).unwrap();
+            assert!(Browser::open_app(&options, &url).await.is_err());
+            fixture.assert_cleaned_policy(sandbox).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn all_native_suites_launch_the_requested_executable_and_sandbox() {
+        for suite in [
+            BenchSuite::Catalog,
+            BenchSuite::Corpus,
+            BenchSuite::MultiApp,
+        ] {
+            for sandbox in [ChromiumSandbox::Enabled, ChromiumSandbox::Disabled] {
+                let fixture = super::super::RecordedChromium::new();
+                let args = BenchArgs {
+                    suite,
+                    iterations: 1,
+                    warm_calls: 1,
+                    pace_ms: 0,
+                    format: BenchFormat::Json,
+                    output_dir: None,
+                };
+                let result = run(&args, &fixture.options(sandbox), Duration::from_secs(5)).await;
+                assert!(result.is_err(), "{suite:?} accepted a stopped browser");
+                fixture.assert_cleaned_policy(sandbox).await;
+            }
+        }
+    }
+
+    #[test]
+    fn benchmark_configuration_records_requested_sandbox_mode() {
+        let args = BenchArgs {
+            suite: BenchSuite::Catalog,
+            iterations: 1,
+            warm_calls: 1,
+            pace_ms: 0,
+            format: BenchFormat::Json,
+            output_dir: None,
+        };
+        for (sandbox, label) in [
+            (ChromiumSandbox::Enabled, "enabled"),
+            (ChromiumSandbox::Disabled, "disabled"),
+        ] {
+            let config = Configuration::new(&args, Duration::from_secs(1), sandbox).unwrap();
+            assert_eq!(
+                serde_json::to_value(config).unwrap()["chromium_sandbox_requested"],
+                label
+            );
+        }
+    }
     #[test]
     fn rpc_failures_mismatches_and_tool_errors_cannot_be_timed_successes() {
         for (success, body) in [
@@ -672,16 +761,22 @@ mod tests {
             format: BenchFormat::Json,
             output_dir: None,
         };
-        assert!(Configuration::new(&args, Duration::from_secs(1)).is_ok());
+        assert!(
+            Configuration::new(&args, Duration::from_secs(1), ChromiumSandbox::Enabled).is_ok()
+        );
         args.iterations = 0;
-        assert!(Configuration::new(&args, Duration::from_secs(1)).is_err());
+        assert!(
+            Configuration::new(&args, Duration::from_secs(1), ChromiumSandbox::Enabled).is_err()
+        );
         args.iterations = 100;
         args.warm_calls = 1000;
-        assert!(Configuration::new(&args, Duration::from_secs(1)).is_err());
+        assert!(
+            Configuration::new(&args, Duration::from_secs(1), ChromiumSandbox::Enabled).is_err()
+        );
         args.iterations = 1;
         args.warm_calls = 1;
-        assert!(Configuration::new(&args, Duration::ZERO).is_err());
-        assert!(Configuration::new(&args, Duration::MAX).is_err());
+        assert!(Configuration::new(&args, Duration::ZERO, ChromiumSandbox::Enabled).is_err());
+        assert!(Configuration::new(&args, Duration::MAX, ChromiumSandbox::Enabled).is_err());
     }
     #[test]
     fn stale_result_and_changed_rows_are_rejected() {

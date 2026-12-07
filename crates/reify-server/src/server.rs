@@ -11,7 +11,7 @@ use reify_core::profiles::local::LocalProfileCache;
 use reify_core::profiles::registry::ProfileCatalog;
 use reify_core::tenant::{MAX_TENANTS, TenantContext, TenantId, TenantTokens};
 use reify_core::{ReifyError, cache::CacheKey, domain::Target};
-use reify_probe::ProbeEngine;
+use reify_probe::{ChromiumLaunchOptions, ProbeEngine};
 use reify_synth::SynthEngine;
 use reify_telemetry::{CompileStage, MountCacheOutcome, ReifyTelemetry, SpanOperation};
 use std::{
@@ -161,12 +161,12 @@ impl AppBuilder for BrowserAppBuilder {
                 + '_,
         >,
     > {
-        Box::pin(render_search_document_with_chromium(
+        Box::pin(render_search_document_with_options(
             url,
             html,
             budget,
             self.render_search,
-            self.probe.chromium_override().map(ToOwned::to_owned),
+            self.probe.chromium_options().clone(),
         ))
     }
     fn local_profile_cache(&self) -> Option<LocalProfileCache> {
@@ -330,6 +330,7 @@ pub async fn render_search_document_with_policy(
 }
 
 /// Render with an explicit executable override, falling back to discovery only when absent.
+/// Chromium's platform sandbox remains enabled.
 pub async fn render_search_document_with_chromium(
     url: url::Url,
     html: Arc<str>,
@@ -337,11 +338,29 @@ pub async fn render_search_document_with_chromium(
     enabled: bool,
     chromium: Option<PathBuf>,
 ) -> Result<Option<reify_probe::RenderedDocument>, ReifyError> {
+    render_search_document_with_options(
+        url,
+        html,
+        budget,
+        enabled,
+        ChromiumLaunchOptions {
+            executable: chromium,
+            ..ChromiumLaunchOptions::default()
+        },
+    )
+    .await
+}
+
+/// Render with the owning probe's complete executable and sandbox configuration.
+pub async fn render_search_document_with_options(
+    url: url::Url,
+    html: Arc<str>,
+    budget: Duration,
+    enabled: bool,
+    chromium: ChromiumLaunchOptions,
+) -> Result<Option<reify_probe::RenderedDocument>, ReifyError> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    use reify_probe::{
-        cdp::CdpClient,
-        process::{ChromiumProcess, discover},
-    };
+    use reify_probe::{cdp::CdpClient, process::ChromiumProcess};
     use serde_json::json;
     static SLOTS: std::sync::LazyLock<Semaphore> = std::sync::LazyLock::new(|| Semaphore::new(2));
     if !enabled {
@@ -360,11 +379,7 @@ pub async fn render_search_document_with_chromium(
     }
     let budget = budget.min(SEARCH_RENDER_BUDGET);
     tokio::time::timeout(budget, async {
-        let binary = match chromium {
-            Some(binary) => binary,
-            None => tokio::task::spawn_blocking(discover).await.map_err(|_| failure("renderer discovery failed"))??,
-        };
-        let browser = ChromiumProcess::launch(&binary).await?;
+        let browser = ChromiumProcess::launch_with_options(chromium).await?;
         let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(budget).build().map_err(|_| failure("renderer HTTP client unavailable"))?;
         let mut cdp = CdpClient::connect(browser.endpoint().as_str()).await?;
         let mut events = cdp.take_events().ok_or_else(|| failure("renderer events unavailable"))?;
@@ -936,6 +951,97 @@ impl ReifyServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn search_renderer_preserves_builder_policy_and_enabled_default_wrapper() {
+        use reify_probe::ChromiumSandbox;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let fixture = Fixture(
+            std::env::temp_dir().join(format!("reify-server-sandbox-{}", uuid::Uuid::new_v4())),
+        );
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&fixture.0)
+            .unwrap();
+        let executable = fixture.0.join("chromium");
+        let recorded = fixture.0.join("arguments");
+        let record_path = recorded.to_string_lossy().replace('\'', "'\"'\"'");
+        std::fs::write(&executable, format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{record_path}'\necho 'No usable sandbox!' >&2\nexit 1\n"
+        )).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let url = url::Url::parse("http://127.0.0.1:9/search?q=sandbox").unwrap();
+        let html: Arc<str> = "<html><main>Search results</main></html>".into();
+        let budget = Duration::from_secs(5);
+
+        for sandbox in [ChromiumSandbox::Enabled, ChromiumSandbox::Disabled] {
+            let probe = ProbeEngine::with_chromium_options(ChromiumLaunchOptions {
+                executable: Some(executable.clone()),
+                sandbox,
+            });
+            let builder = BrowserAppBuilder::new(Arc::new(probe), Arc::new(SynthEngine::new()));
+            assert!(
+                builder
+                    .render_document(Default::default(), url.clone(), html.clone(), budget)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(!recorded.exists());
+            let error = builder
+                .with_render_search(true)
+                .render_document(Default::default(), url.clone(), html.clone(), budget)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("No usable sandbox!"));
+            tokio::task::spawn_blocking(|| {
+                reify_probe::process::wait_for_cleanup(Duration::from_secs(5))
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            let arguments = std::fs::read_to_string(&recorded).unwrap();
+            assert_eq!(
+                arguments
+                    .lines()
+                    .filter(|argument| *argument == "--no-sandbox")
+                    .count(),
+                usize::from(sandbox == ChromiumSandbox::Disabled)
+            );
+            let profile = arguments
+                .lines()
+                .find_map(|argument| argument.strip_prefix("--user-data-dir="))
+                .unwrap();
+            assert!(!std::path::Path::new(profile).exists());
+            std::fs::remove_file(&recorded).unwrap();
+        }
+
+        let error = render_search_document_with_chromium(url, html, budget, true, Some(executable))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("No usable sandbox!"));
+        tokio::task::spawn_blocking(|| {
+            reify_probe::process::wait_for_cleanup(Duration::from_secs(5))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let arguments = std::fs::read_to_string(recorded).unwrap();
+        assert!(!arguments.lines().any(|argument| argument == "--no-sandbox"));
+        let profile = arguments
+            .lines()
+            .find_map(|argument| argument.strip_prefix("--user-data-dir="))
+            .unwrap();
+        assert!(!std::path::Path::new(profile).exists());
+    }
 
     struct NoBuild;
     impl AppBuilder for NoBuild {

@@ -101,6 +101,15 @@ documents, observe API exchanges, or infer tools from browser interactions.
 Sites with unsupported protocols, anti-automation measures, or unobserved
 operations may not produce a usable tool.
 
+Managed Chromium requests its platform sandbox by default. This changes the
+previous unconditional `--no-sandbox` launch. Use a non-root account and a browser
+supported by your operating system's sandbox policy. Startup failures do not
+trigger a retry with weaker protection. An operator can explicitly disable the
+browser sandbox with `--chromium-sandbox disabled` or
+`REIFY_CHROMIUM_SANDBOX=disabled`, which reduces protection from hostile pages.
+An explicit CLI value overrides the environment. See the
+[deployment requirements](DISTRIBUTION.md#chromium-sandbox-requirements).
+
 The goals `read page`, `read document`, `read webpage`, and
 `inspect page` preserve the requested document. Browser discovery skips active
 page controls for these goals, and incidental API traffic cannot replace the

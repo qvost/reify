@@ -19,6 +19,60 @@ const STARTUP_GRACE: Duration = Duration::from_secs(12);
 const POOLED_STARTUP_GRACE: Duration = Duration::from_secs(30);
 static OWNERS: LazyLock<Arc<Registry>> = LazyLock::new(|| Arc::new(Registry::new(MAX_OWNERS)));
 
+/// Requested Chromium platform sandbox policy, without attesting effective OS restrictions.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ChromiumSandbox {
+    /// Keep Chromium's normal platform sandbox enabled.
+    #[default]
+    Enabled,
+    /// Explicitly disable Chromium's sandbox for a deployment that requires it.
+    Disabled,
+}
+
+/// Immutable launch configuration retained by probes and reusable browser pools.
+#[derive(Clone, Debug, Default)]
+pub struct ChromiumLaunchOptions {
+    /// Selected executable, or automatic discovery when absent.
+    pub executable: Option<PathBuf>,
+    /// Requested platform sandbox policy, enabled by default.
+    pub sandbox: ChromiumSandbox,
+}
+
+#[derive(Debug)]
+enum StartupSignal {
+    Endpoint(Url),
+    Failure(SandboxStartupFailure),
+}
+
+#[derive(Debug)]
+enum SandboxStartupFailure {
+    Root,
+    Unavailable,
+}
+
+impl SandboxStartupFailure {
+    fn from_stderr(line: &str) -> Option<Self> {
+        if line.contains("Running as root without --no-sandbox is not supported.") {
+            Some(Self::Root)
+        } else if line.contains("No usable sandbox!") {
+            Some(Self::Unavailable)
+        } else {
+            None
+        }
+    }
+
+    fn message(&self) -> &'static str {
+        match self {
+            Self::Root => {
+                "Running as root without --no-sandbox is not supported. Run Chromium as a non-root user with a supported sandbox policy."
+            }
+            Self::Unavailable => {
+                "No usable sandbox! Use a supported Chromium executable and runtime sandbox policy."
+            }
+        }
+    }
+}
+
 /// Wait for admitted startup work, managed children and reapers after their async runtime has
 /// shut down. This blocking process-exit hook lets SIGKILL/reaping finish before
 /// the host exits; callers must stop new launches and drop browser owners first. Waits on completion
@@ -156,25 +210,31 @@ impl ChromiumProcess {
     /// A shared 64-owner limit includes queued startup and physical cleanup;
     /// excess launches return `ReifyError::CapacityExceeded` without waiting.
     pub async fn launch(binary: &Path) -> Result<Self, ReifyError> {
-        Self::launch_optional(Some(binary.to_owned())).await
+        Self::launch_with_options(ChromiumLaunchOptions {
+            executable: Some(binary.to_owned()),
+            ..ChromiumLaunchOptions::default()
+        })
+        .await
     }
-    pub(crate) async fn discover_and_launch() -> Result<Self, ReifyError> {
-        Self::launch_optional(None).await
+    /// Launch with the selected executable and explicit sandbox policy.
+    /// Failures never retry with a different executable or a weaker sandbox policy.
+    pub async fn launch_with_options(options: ChromiumLaunchOptions) -> Result<Self, ReifyError> {
+        Self::launch_in(options, OWNERS.clone()).await
     }
-    async fn launch_optional(binary: Option<PathBuf>) -> Result<Self, ReifyError> {
-        Self::launch_in(binary, OWNERS.clone()).await
-    }
-    async fn launch_in(binary: Option<PathBuf>, owners: Arc<Registry>) -> Result<Self, ReifyError> {
-        Self::launch_with_grace(binary, owners, STARTUP_GRACE).await
-    }
-    async fn launch_pooled_in(
-        binary: Option<PathBuf>,
+    async fn launch_in(
+        options: ChromiumLaunchOptions,
         owners: Arc<Registry>,
     ) -> Result<Self, ReifyError> {
-        Self::launch_with_grace(binary, owners, POOLED_STARTUP_GRACE).await
+        Self::launch_with_grace(options, owners, STARTUP_GRACE).await
+    }
+    async fn launch_pooled_in(
+        options: ChromiumLaunchOptions,
+        owners: Arc<Registry>,
+    ) -> Result<Self, ReifyError> {
+        Self::launch_with_grace(options, owners, POOLED_STARTUP_GRACE).await
     }
     async fn launch_with_grace(
-        binary: Option<PathBuf>,
+        options: ChromiumLaunchOptions,
         owners: Arc<Registry>,
         startup_grace: Duration,
     ) -> Result<Self, ReifyError> {
@@ -183,12 +243,13 @@ impl ChromiumProcess {
         // dropping its output still reaps its child. Admission is already visible
         // to shutdown even while this closure is waiting in the blocking pool.
         let (owner, rx) = tokio::task::spawn_blocking(move || {
-            let binary = match binary {
+            let binary = match options.executable {
                 Some(binary) => binary,
                 None => discover()?,
             };
             Self::spawn(
                 &binary,
+                options.sandbox,
                 lease,
                 std::thread::Builder::new().name("reify-chromium-stderr".into()),
             )
@@ -198,18 +259,27 @@ impl ChromiumProcess {
         Self::ready_with_grace(owner, rx, startup_grace).await
     }
     #[cfg(all(test, unix))]
-    async fn ready(owner: ProcessOwner, rx: oneshot::Receiver<Url>) -> Result<Self, ReifyError> {
+    async fn ready(
+        owner: ProcessOwner,
+        rx: oneshot::Receiver<StartupSignal>,
+    ) -> Result<Self, ReifyError> {
         Self::ready_with_grace(owner, rx, STARTUP_GRACE).await
     }
     async fn ready_with_grace(
         owner: ProcessOwner,
-        rx: oneshot::Receiver<Url>,
+        rx: oneshot::Receiver<StartupSignal>,
         startup_grace: Duration,
     ) -> Result<Self, ReifyError> {
-        let endpoint = tokio::time::timeout(startup_grace, rx)
+        let signal = tokio::time::timeout(startup_grace, rx)
             .await
             .map_err(|_| failure("Chromium startup", "DevTools timeout"))?
             .map_err(|_| failure("Chromium startup", "exited without a DevTools endpoint"))?;
+        let endpoint = match signal {
+            StartupSignal::Endpoint(endpoint) => endpoint,
+            StartupSignal::Failure(reason) => {
+                return Err(failure("Chromium startup", reason.message()));
+            }
+        };
         Ok(Self {
             _owner: owner,
             endpoint,
@@ -217,9 +287,10 @@ impl ChromiumProcess {
     }
     fn spawn(
         binary: &Path,
+        sandbox: ChromiumSandbox,
         mut lease: Lease,
         reader_builder: std::thread::Builder,
-    ) -> Result<(ProcessOwner, oneshot::Receiver<Url>), ReifyError> {
+    ) -> Result<(ProcessOwner, oneshot::Receiver<StartupSignal>), ReifyError> {
         let profile = std::env::temp_dir().join(format!("reify-chromium-{}", uuid::Uuid::new_v4()));
         #[cfg(unix)]
         let mut directory = std::fs::DirBuilder::new();
@@ -237,23 +308,26 @@ impl ChromiumProcess {
         let shell = binary
             .file_name()
             .is_some_and(|n| n.to_string_lossy().contains("shell"));
+        command.args([
+            if shell {
+                "--headless"
+            } else {
+                "--headless=new"
+            },
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            "--disable-extensions",
+            "--disable-background-networking",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--remote-debugging-address=127.0.0.1",
+            "--remote-debugging-port=0",
+        ]);
+        if sandbox == ChromiumSandbox::Disabled {
+            tracing::warn!("Chromium sandbox explicitly disabled for this managed launch");
+            command.arg("--no-sandbox");
+        }
         command
-            .args([
-                if shell {
-                    "--headless"
-                } else {
-                    "--headless=new"
-                },
-                "--disable-gpu",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-extensions",
-                "--disable-background-networking",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--remote-debugging-address=127.0.0.1",
-                "--remote-debugging-port=0",
-            ])
             .arg(format!("--user-data-dir={}", profile.display()))
             .arg("about:blank")
             .stdin(Stdio::null())
@@ -293,7 +367,7 @@ impl ChromiumProcess {
             reader_builder
                 .spawn(move || {
                     let mut tx = Some(tx);
-                    // Keep draining after discovery so browser logging cannot fill the pipe.
+                    // Keep draining after either terminal signal so logging cannot fill the pipe.
                     // read_until with take bounds individual lines, including malicious launch wrappers.
                     let mut reader = BufReader::new(stderr);
                     let mut line = Vec::with_capacity(256);
@@ -303,11 +377,19 @@ impl ChromiumProcess {
                         match reader.by_ref().take(64 * 1024).read_until(b'\n', &mut line) {
                             Ok(0) | Err(_) => break,
                             Ok(_) => {
-                                if let Some(url) =
-                                    devtools_endpoint(&String::from_utf8_lossy(&line))
-                                    && let Some(tx) = tx.take()
-                                {
-                                    let _ = tx.send(url);
+                                if tx.is_some() {
+                                    let line = String::from_utf8_lossy(&line);
+                                    let signal = devtools_endpoint(&line)
+                                        .map(StartupSignal::Endpoint)
+                                        .or_else(|| {
+                                            SandboxStartupFailure::from_stderr(&line)
+                                                .map(StartupSignal::Failure)
+                                        });
+                                    if let Some(signal) = signal
+                                        && let Some(tx) = tx.take()
+                                    {
+                                        let _ = tx.send(signal);
+                                    }
                                 }
                             }
                         }
@@ -356,7 +438,7 @@ pub(crate) struct BrowserPool {
 }
 
 struct BrowserPoolInner {
-    binary: Option<PathBuf>,
+    options: ChromiumLaunchOptions,
     max_probes: NonZeroUsize,
     idle_ttl: Duration,
     state: Arc<Mutex<BrowserPoolState>>,
@@ -382,13 +464,13 @@ pub(crate) struct BrowserLease {
 
 impl BrowserPool {
     pub(crate) fn new(
-        binary: Option<PathBuf>,
+        options: ChromiumLaunchOptions,
         max_probes: NonZeroUsize,
         idle_ttl: Duration,
     ) -> Self {
         Self {
             inner: Arc::new(BrowserPoolInner {
-                binary,
+                options,
                 max_probes,
                 idle_ttl,
                 state: Arc::new(Mutex::new(BrowserPoolState {
@@ -467,7 +549,7 @@ impl BrowserPool {
         let launched = state.process.is_none();
         if launched {
             state.process = Some(
-                ChromiumProcess::launch_pooled_in(self.inner.binary.clone(), OWNERS.clone())
+                ChromiumProcess::launch_pooled_in(self.inner.options.clone(), OWNERS.clone())
                     .await?,
             );
         }

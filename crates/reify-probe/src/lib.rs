@@ -26,6 +26,7 @@ pub mod protocol;
 pub mod ssr;
 mod websocket;
 pub use engine::{ProbeDiagnostics, ProbeEngine, ProbeOutput, RenderedDocument};
+pub use process::{ChromiumLaunchOptions, ChromiumSandbox};
 use reify_core::ReifyError;
 fn failure(context: &str, error: impl std::fmt::Display) -> ReifyError {
     ReifyError::ExecutionError(format!("{context}: {error}"))

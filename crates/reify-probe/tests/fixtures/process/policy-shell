@@ -1,0 +1,51 @@
+#!/bin/sh
+directory=${0%/*}
+printf '%s\n' "$0" "$@" > "$directory/launch-$$.argv"
+printf '%s\n' "$$" > "$directory/pid"
+IFS= read -r mode < "$directory/mode"
+port=12345
+if [ -f "$directory/port" ]; then
+  IFS= read -r port < "$directory/port"
+fi
+drain_logs() {
+  i=0
+  while [ "$i" -lt 2048 ]; do
+    printf '%s\n' 'Untrusted wrapper output that must be drained after accepting the terminal startup signal.' >&2
+    i=$((i + 1))
+  done
+  printf '%s\n' drained > "$directory/drained"
+}
+case "$mode" in
+  ready)
+    echo "DevTools listening on ws://127.0.0.1:$port/devtools/browser/policy" >&2
+    ;;
+  endpoint-first)
+    echo 'DevTools listening on ws://127.0.0.1:12345/devtools/browser/policy' >&2
+    echo 'private-wrapper-token /private/wrapper/path Running as root without --no-sandbox is not supported.' >&2
+    drain_logs
+    ;;
+  root|failure-first|unavailable)
+    sleep 600 &
+    descendant=$!
+    trap 'wait "$descendant"; exit 0' TERM
+    printf '%s\n' "$descendant" > "$directory/descendant"
+    if [ "$mode" = unavailable ]; then
+      echo 'private-wrapper-token /private/wrapper/path No usable sandbox! secret=https://private.invalid/token' >&2
+    else
+      echo 'private-wrapper-token /private/wrapper/path Running as root without --no-sandbox is not supported.' >&2
+    fi
+    if [ "$mode" = failure-first ]; then
+      echo 'DevTools listening on ws://127.0.0.1:12345/devtools/browser/too-late' >&2
+      drain_logs
+    fi
+    wait "$descendant"
+    exit 0
+    ;;
+  unknown)
+    echo 'private-wrapper-token /private/wrapper/path secret=https://private.invalid/token' >&2
+    exit 1
+    ;;
+  quiet) ;;
+  *) exit 2 ;;
+esac
+exec sleep 600

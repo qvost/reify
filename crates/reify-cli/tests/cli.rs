@@ -2,6 +2,120 @@ use reify_cli::{Cli, Command, args::parse_arguments, ui};
 use serde_json::json;
 
 #[test]
+fn chromium_sandbox_environment_precedence_is_isolated() {
+    use reify_cli::{args::ChromiumSandbox, commands::configured_probe};
+    const CASE: &str = "REIFY_TEST_CHROMIUM_SANDBOX_CASE";
+    if let Ok(case) = std::env::var(CASE) {
+        let mut args = vec!["reify", "serve"];
+        match case.as_str() {
+            "override-enabled" | "override-invalid-env" => {
+                args.extend(["--chromium-sandbox", "enabled"]);
+            }
+            "override-disabled" | "override-disabled-invalid-env" => {
+                args.push("--chromium-sandbox=disabled");
+            }
+            "invalid-cli" => args.extend(["--chromium-sandbox", "automatic"]),
+            _ => {}
+        }
+        let parsed = Cli::parse_checked_from(args);
+        if matches!(case.as_str(), "invalid-env" | "invalid-cli") {
+            assert_eq!(parsed.unwrap_err().exit_code(), 2);
+            return;
+        }
+        let parsed = parsed.unwrap();
+        let expected = if matches!(
+            case.as_str(),
+            "env-disabled" | "override-disabled" | "override-disabled-invalid-env"
+        ) {
+            ChromiumSandbox::Disabled
+        } else {
+            ChromiumSandbox::Enabled
+        };
+        assert_eq!(parsed.chromium_sandbox, expected);
+        assert_eq!(
+            configured_probe(&parsed).chromium_options().sandbox,
+            expected.into()
+        );
+        return;
+    }
+    for (case, environment) in [
+        ("default", None),
+        ("env-enabled", Some("enabled")),
+        ("env-disabled", Some("disabled")),
+        ("override-enabled", Some("disabled")),
+        ("override-disabled", Some("enabled")),
+        ("override-invalid-env", Some("invalid")),
+        ("override-disabled-invalid-env", Some("invalid")),
+        ("invalid-env", Some("invalid")),
+        ("invalid-cli", None),
+    ] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "chromium_sandbox_environment_precedence_is_isolated",
+            ])
+            .env(CASE, case)
+            .env_remove("REIFY_CHROMIUM_SANDBOX")
+            .env_remove("OTEL_EXPORTER_OTLP_ENDPOINT");
+        if let Some(value) = environment {
+            child.env("REIFY_CHROMIUM_SANDBOX", value);
+        }
+        let output = child.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{case}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn chromium_sandbox_options_relocate_around_root_urls() {
+    use reify_cli::args::ChromiumSandbox;
+    for args in [
+        vec![
+            "reify",
+            "--chromium-sandbox",
+            "disabled",
+            "https://example.com",
+            "serve",
+        ],
+        vec![
+            "reify",
+            "https://example.com",
+            "serve",
+            "--chromium-sandbox",
+            "disabled",
+        ],
+        vec![
+            "reify",
+            "https://example.com",
+            "--chromium-sandbox=disabled",
+            "serve",
+        ],
+    ] {
+        let cli = Cli::parse_checked_from(args).unwrap();
+        assert_eq!(cli.chromium_sandbox, ChromiumSandbox::Disabled);
+        assert_eq!(cli.goal, ["serve"]);
+        assert!(cli.command.is_none());
+    }
+    let cli = Cli::parse_checked_from([
+        "reify",
+        "--chromium-sandbox",
+        "enabled",
+        "https://example.com",
+        "--",
+        "--chromium-sandbox",
+        "disabled",
+    ])
+    .unwrap();
+    assert_eq!(cli.chromium_sandbox, ChromiumSandbox::Enabled);
+    assert_eq!(cli.goal, ["--chromium-sandbox", "disabled"]);
+}
+
+#[test]
 fn diagnostic_report_includes_synthesized_query_schema_without_credential_bundle() {
     let target = reify_core::domain::Target::new("https://example.com", None).unwrap();
     let frame = serde_json::from_value(json!({

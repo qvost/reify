@@ -1,5 +1,5 @@
 //! Clap parser and boundary validation, shared with integration tests.
-use clap::{CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use reify_core::domain::Target;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -13,6 +13,22 @@ pub enum Color {
     Always,
     /// Never emit ANSI styles.
     Never,
+}
+/// Requested Chromium platform sandbox policy.
+#[derive(Clone, Copy, Debug, ValueEnum, PartialEq, Eq)]
+pub enum ChromiumSandbox {
+    /// Use Chromium's normal platform sandbox.
+    Enabled,
+    /// Disable the sandbox explicitly for a restricted deployment.
+    Disabled,
+}
+impl From<ChromiumSandbox> for reify_probe::process::ChromiumSandbox {
+    fn from(value: ChromiumSandbox) -> Self {
+        match value {
+            ChromiumSandbox::Enabled => Self::Enabled,
+            ChromiumSandbox::Disabled => Self::Disabled,
+        }
+    }
 }
 /// Agent configuration layouts supported by the installer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -198,6 +214,10 @@ pub struct Cli {
     /// Chromium executable override (also read by the probe).
     #[arg(long, global = true, env = "REIFY_CHROMIUM_PATH", value_name = "PATH")]
     pub chromium: Option<PathBuf>,
+    /// Chromium platform sandbox policy; disabling reduces browser isolation.
+    #[arg(long, global = true, env = "REIFY_CHROMIUM_SANDBOX", value_enum,
+        default_value_t = ChromiumSandbox::Enabled)]
+    pub chromium_sandbox: ChromiumSandbox,
     /// Terminal styling mode.
     #[arg(long,global=true,value_enum,default_value_t=Color::Auto)]
     pub color: Color,
@@ -361,6 +381,7 @@ impl Cli {
                 "--timeout"
                     | "--allow-api-host"
                     | "--chromium"
+                    | "--chromium-sandbox"
                     | "--color"
                     | "--profile-dir"
                     | "--profile-trust"
@@ -443,7 +464,21 @@ impl Cli {
             args.insert(index + count, "--".into());
             break;
         }
-        let mut parsed = Self::try_parse_from(args)?;
+        let explicit_sandbox = args
+            .iter()
+            .skip(1)
+            .take_while(|arg| *arg != "--")
+            .any(|arg| {
+                arg == "--chromium-sandbox"
+                    || arg.to_string_lossy().starts_with("--chromium-sandbox=")
+            });
+        let command = if explicit_sandbox {
+            // Global environment defaults are validated before subcommand overrides.
+            Self::command().mut_arg("chromium_sandbox", |arg| arg.env(None::<&str>))
+        } else {
+            Self::command()
+        };
+        let mut parsed = Self::from_arg_matches(&command.try_get_matches_from(args)?)?;
         // Doctor must diagnose an invalid endpoint instead of failing before dispatch.
         if !matches!(parsed.command, Some(Command::Doctor { .. })) {
             parsed.otlp_endpoint = parsed

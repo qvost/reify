@@ -109,12 +109,12 @@ impl AppBuilder for CliBuilder {
                 + '_,
         >,
     > {
-        Box::pin(reify_server::server::render_search_document_with_chromium(
+        Box::pin(reify_server::server::render_search_document_with_options(
             url,
             html,
             budget,
             self.render_search,
-            self.probe.chromium_override().map(ToOwned::to_owned),
+            self.probe.chromium_options().clone(),
         ))
     }
     fn build_for_tenant(
@@ -277,13 +277,13 @@ impl AppBuilder for CliBuilder {
         })
     }
 }
-/// Build a production probe respecting the explicit executable override.
+/// Build a production probe retaining the selected executable and sandbox policy.
 pub fn configured_probe(cli: &Cli) -> ProbeEngine {
-    let probe = cli
-        .chromium
-        .as_ref()
-        .map_or_else(ProbeEngine::new, ProbeEngine::with_chromium)
-        .with_deep(cli.deep);
+    let probe = ProbeEngine::with_chromium_options(reify_probe::process::ChromiumLaunchOptions {
+        executable: cli.chromium.clone(),
+        sandbox: cli.chromium_sandbox.into(),
+    })
+    .with_deep(cli.deep);
     if (cli.command.is_none() && cli.warm_browser)
         || matches!(
             &cli.command,
@@ -449,7 +449,7 @@ where
         Some(Command::Doctor { json }) => doctor::run(&cli, json).await,
         Some(Command::Bench(options)) => {
             let report = tokio::select! {
-                report = bench::run(&options, cli.chromium.as_deref(), timeout) => report?,
+                report = bench::run(&options, probe.chromium_options(), timeout) => report?,
                 _ = wait_for_shutdown(stop) => return Err(CliError::Interrupted),
             };
             ui::write_stdout(&report)
@@ -739,9 +739,113 @@ pub async fn shutdown_signal() {
     }
 }
 
+#[cfg(all(test, unix))]
+struct RecordedChromium {
+    root: std::path::PathBuf,
+    executable: std::path::PathBuf,
+}
+#[cfg(all(test, unix))]
+impl RecordedChromium {
+    fn new() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("reify-cli-launch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let executable = root.join("chrome");
+        let arguments = root
+            .join("arguments")
+            .to_string_lossy()
+            .replace('\'', "'\"'\"'");
+        std::fs::write(
+            &executable,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{arguments}'\nexit 1\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        Self { root, executable }
+    }
+    fn options(
+        &self,
+        sandbox: reify_probe::process::ChromiumSandbox,
+    ) -> reify_probe::process::ChromiumLaunchOptions {
+        reify_probe::process::ChromiumLaunchOptions {
+            executable: Some(self.executable.clone()),
+            sandbox,
+        }
+    }
+    async fn assert_cleaned_policy(&self, sandbox: reify_probe::process::ChromiumSandbox) {
+        tokio::task::spawn_blocking(|| {
+            reify_probe::process::wait_for_cleanup(Duration::from_secs(5))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let arguments = std::fs::read_to_string(self.root.join("arguments")).unwrap();
+        assert_eq!(
+            arguments
+                .lines()
+                .filter(|arg| *arg == "--no-sandbox")
+                .count(),
+            usize::from(sandbox == reify_probe::process::ChromiumSandbox::Disabled)
+        );
+        let profile = arguments
+            .lines()
+            .find_map(|arg| arg.strip_prefix("--user-data-dir="))
+            .unwrap();
+        assert!(!std::path::Path::new(profile).exists());
+    }
+}
+#[cfg(all(test, unix))]
+impl Drop for RecordedChromium {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cli_renderer_preserves_complete_chromium_options() {
+        use reify_probe::process::ChromiumSandbox;
+        for sandbox in [ChromiumSandbox::Enabled, ChromiumSandbox::Disabled] {
+            let fixture = RecordedChromium::new();
+            let mut builder = CliBuilder {
+                probe: Arc::new(ProbeEngine::with_chromium_options(fixture.options(sandbox))),
+                synth: Arc::new(SynthEngine::new()),
+                timeout: Duration::from_secs(5),
+                metrics: Arc::default(),
+                slots: Arc::new(tokio::sync::Semaphore::new(1)),
+                profiles_enabled: false,
+                community_profiles: Arc::default(),
+                render_search: false,
+            };
+            let url = url::Url::parse("http://127.0.0.1:9/search?q=sandbox").unwrap();
+            let html: Arc<str> = "<html><main>Search results</main></html>".into();
+            assert!(
+                builder
+                    .render_document(
+                        Default::default(),
+                        url.clone(),
+                        html.clone(),
+                        Duration::from_secs(5)
+                    )
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(!fixture.root.join("arguments").exists());
+            builder.render_search = true;
+            assert!(
+                builder
+                    .render_document(Default::default(), url, html, Duration::from_secs(5))
+                    .await
+                    .is_err()
+            );
+            fixture.assert_cleaned_policy(sandbox).await;
+        }
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test]

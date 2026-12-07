@@ -2,6 +2,7 @@
 use super::{
     Browser, CliBuilder, CliError, CompileMetrics, Configuration, OwnedServer, Rpc,
     benchmark_probe, bounded, cleanup_browsers, digest, ensure_output_absent, failure, finish,
+    resolve_options,
 };
 use crate::args::{BenchArgs, BenchFormat};
 use axum::{
@@ -12,14 +13,13 @@ use axum::{
     response::{Html, IntoResponse},
     routing::{get, post},
 };
-use reify_probe::{ProbeEngine, process};
+use reify_probe::{ProbeEngine, process::ChromiumLaunchOptions};
 use reify_server::ReifyServer;
 use reify_synth::SynthEngine;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
-    path::{Path as FsPath, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -354,6 +354,7 @@ struct MultiConfiguration {
     pace_ms_outside_timing: u16,
     operation_timeout_ms: u64,
     warm_browser_pool_reuse: bool,
+    chromium_sandbox_requested: &'static str,
     tokenizer: &'static str,
 }
 #[derive(Serialize)]
@@ -982,7 +983,7 @@ async fn run_browser_task(
 
 async fn browser_app_trial(
     app: App,
-    binary: &FsPath,
+    options: &ChromiumLaunchOptions,
     config: &Configuration,
     tokenizer: &CoreBPE,
 ) -> Result<(LaneTrial, String), CliError> {
@@ -991,7 +992,7 @@ async fn browser_app_trial(
         let browser = bounded(
             config,
             "multi-app cold browser readiness",
-            Browser::open_app(binary, fixture.url()),
+            Browser::open_app(options, fixture.url()),
         )
         .await?;
         let version = browser.version().await?;
@@ -1065,7 +1066,7 @@ impl MultiReport {
     fn markdown(&self) -> String {
         let ms = |ns: u64| format!("{:.3}", ns as f64 / 1_000_000.0);
         let mut text = format!(
-            "# Reify multi-app evaluation\n\nScenario `{}`; harness BLAKE3 `{}`.\n\n{}; {}/{}; {} logical CPUs.\n\n{} alternating trials per app, {} warm tasks per trial, {} ms per-step pacing outside timing.\n\n| Fixture | Task | Complete (Reify / DOM) | Output match | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |\n| --- | --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |\n",
+            "# Reify multi-app evaluation\n\nScenario `{}`; harness BLAKE3 `{}`.\n\n{}; {}/{}; {} logical CPUs.\n\nChromium sandbox requested for both sides: `{}`. This records launch policy, not runtime attestation.\n\n{} alternating trials per app, {} warm tasks per trial, {} ms per-step pacing outside timing.\n\n| Fixture | Task | Complete (Reify / DOM) | Output match | Round trips (Reify / DOM) | Reify total tokens (p50) | DOM total tokens (p50) | Reify warm p50 / p95 (ms) | DOM warm p50 / p95 (ms) |\n| --- | --- | :---: | :---: | :---: | ---: | ---: | ---: | ---: |\n",
             self.scenario,
             self.harness_blake3,
             self.chromium,
@@ -1074,6 +1075,7 @@ impl MultiReport {
             self.logical_cpus
                 .map(|n| n.to_string())
                 .unwrap_or_else(|| "unknown".into()),
+            self.configuration.chromium_sandbox_requested,
             self.configuration.iterations,
             self.configuration.warm_calls_per_trial,
             self.configuration.pace_ms_outside_timing,
@@ -1110,15 +1112,12 @@ impl MultiReport {
 
 pub(super) async fn run(
     args: &BenchArgs,
-    binary: Option<&FsPath>,
+    options: &ChromiumLaunchOptions,
     timeout: Duration,
 ) -> Result<String, CliError> {
-    let config = Configuration::new(args, timeout)?;
+    let config = Configuration::new(args, timeout, options.sandbox)?;
     ensure_output_absent(args.output_dir.as_deref())?;
-    let binary: PathBuf = match binary {
-        Some(binary) => process::discover_in(Some(binary), None, None)?,
-        None => process::discover()?,
-    };
+    let options = resolve_options(options)?;
     let started_at_utc = chrono::Utc::now().to_rfc3339();
     let tokenizer = tiktoken_rs::cl100k_base().map_err(|error| {
         failure(format!(
@@ -1126,7 +1125,7 @@ pub(super) async fn run(
         ))
     })?;
 
-    let probe = benchmark_probe(&binary);
+    let probe = benchmark_probe(&options);
     let result = async {
     let mut chromium: Option<String> = None;
     let mut fixture_reports = Vec::with_capacity(App::ALL.len());
@@ -1146,10 +1145,10 @@ pub(super) async fn run(
         for iteration in 1..=config.iterations {
             let (reify, (browser, version), order) = if iteration % 2 == 1 {
                 let reify = reify_app_trial(app, iteration, &probe, &config, &tokenizer).await?;
-                let browser = browser_app_trial(app, &binary, &config, &tokenizer).await?;
+                let browser = browser_app_trial(app, &options, &config, &tokenizer).await?;
                 (reify, browser, ["reify", "browser"])
             } else {
-                let browser = browser_app_trial(app, &binary, &config, &tokenizer).await?;
+                let browser = browser_app_trial(app, &options, &config, &tokenizer).await?;
                 let reify = reify_app_trial(app, iteration, &probe, &config, &tokenizer).await?;
                 (reify, browser, ["browser", "reify"])
             };
@@ -1248,6 +1247,7 @@ pub(super) async fn run(
             pace_ms_outside_timing: config.pace_ms,
             operation_timeout_ms: config.operation_timeout_ms,
             warm_browser_pool_reuse: true,
+            chromium_sandbox_requested: config.chromium_sandbox_requested,
             tokenizer: "cl100k_base/ordinary (tiktoken-rs 0.12.1)",
         },
         scopes: vec![

@@ -1,5 +1,12 @@
 use super::*;
 
+fn launch_options(executable: Option<PathBuf>) -> ChromiumLaunchOptions {
+    ChromiumLaunchOptions {
+        executable,
+        ..ChromiumLaunchOptions::default()
+    }
+}
+
 #[cfg(unix)]
 mod unix;
 
@@ -15,7 +22,7 @@ async fn full_admission_rejects_explicit_and_automatic_launch_before_startup() {
     let owners = Arc::new(Registry::new(0));
     for binary in [None, Some(PathBuf::from("/does/not/exist"))] {
         assert!(matches!(
-            ChromiumProcess::launch_in(binary, owners.clone()).await,
+            ChromiumProcess::launch_in(launch_options(binary), owners.clone()).await,
             Err(ReifyError::CapacityExceeded(
                 "managed Chromium startup/reaping"
             ))
@@ -29,8 +36,11 @@ async fn failed_spawn_returns_its_admission_without_partial_owners() {
     let owners = Arc::new(Registry::new(1));
     for _ in 0..8 {
         assert!(matches!(
-            ChromiumProcess::launch_in(Some(PathBuf::from("/does/not/exist")), owners.clone())
-                .await,
+            ChromiumProcess::launch_in(
+                launch_options(Some(PathBuf::from("/does/not/exist"))),
+                owners.clone()
+            )
+            .await,
             Err(ReifyError::ExecutionError(_))
         ));
         owners.wait(Duration::ZERO).unwrap();
@@ -55,8 +65,10 @@ fn canceled_queued_launch_stays_visible_until_its_blocking_work_finishes() {
     ready.recv_timeout(Duration::from_secs(5)).unwrap();
     runtime.block_on(async {
         {
-            let launch =
-                ChromiumProcess::launch_in(Some(PathBuf::from("/does/not/exist")), owners.clone());
+            let launch = ChromiumProcess::launch_in(
+                launch_options(Some(PathBuf::from("/does/not/exist"))),
+                owners.clone(),
+            );
             tokio::pin!(launch);
             assert!(futures_util::poll!(launch.as_mut()).is_pending());
             assert!(matches!(
@@ -91,8 +103,10 @@ fn runtime_shutdown_does_not_hide_a_reserved_detached_launch() {
     });
     ready.recv_timeout(Duration::from_secs(5)).unwrap();
     runtime.block_on(async {
-        let launch =
-            ChromiumProcess::launch_in(Some(PathBuf::from("/does/not/exist")), owners.clone());
+        let launch = ChromiumProcess::launch_in(
+            launch_options(Some(PathBuf::from("/does/not/exist"))),
+            owners.clone(),
+        );
         tokio::pin!(launch);
         assert!(futures_util::poll!(launch.as_mut()).is_pending());
         assert!(owners.wait(Duration::ZERO).is_err());
@@ -138,7 +152,7 @@ mod pool_tests {
 
     fn pool(binary: PathBuf, max_probes: usize, idle_ttl: Duration) -> BrowserPool {
         BrowserPool::new(
-            Some(binary),
+            launch_options(Some(binary)),
             NonZeroUsize::new(max_probes).unwrap(),
             idle_ttl,
         )
@@ -243,5 +257,62 @@ mod pool_tests {
             .unwrap();
         assert!(!process_exists(first_pid));
         assert!(!process_exists(replacement_pid));
+    }
+
+    #[tokio::test]
+    async fn pooled_policy_survives_reuse_limits_invalidation_and_idle_replacement() {
+        for sandbox in [ChromiumSandbox::Enabled, ChromiumSandbox::Disabled] {
+            let fixture = unix::PolicyFixture::new("ready");
+            let mut options = fixture.options(sandbox);
+            let pool = BrowserPool::new(
+                options.clone(),
+                NonZeroUsize::new(2).unwrap(),
+                Duration::from_millis(40),
+            );
+            options.executable = Some(fixture.directory.join("must-not-be-selected"));
+            options.sandbox = if sandbox == ChromiumSandbox::Enabled {
+                ChromiumSandbox::Disabled
+            } else {
+                ChromiumSandbox::Enabled
+            };
+            let first = pool.acquire().await.unwrap();
+            let first_pid = first.process_id().unwrap();
+            assert!(first.launched());
+            drop(first);
+            let second = pool.acquire().await.unwrap();
+            assert!(!second.launched());
+            assert_eq!(second.process_id(), Some(first_pid));
+            drop(second);
+            let mut third = pool.acquire().await.unwrap();
+            assert!(third.launched());
+            assert_ne!(third.process_id(), Some(first_pid));
+            third.invalidate();
+            drop(third);
+            let fourth = pool.acquire().await.unwrap();
+            assert!(fourth.launched());
+            let fourth_pid = fourth.process_id().unwrap();
+            drop(fourth);
+            wait_until_reaped(fourth_pid).await;
+            let fifth = pool.acquire().await.unwrap();
+            assert!(fifth.launched());
+            assert_ne!(fifth.process_id(), Some(fourth_pid));
+            drop(fifth);
+            drop(pool);
+            tokio::task::spawn_blocking(|| wait_for_cleanup(Duration::from_secs(5)))
+                .await
+                .unwrap()
+                .unwrap();
+            let launches = fixture.launches();
+            assert_eq!(launches.len(), 4);
+            for argv in launches {
+                assert_eq!(Path::new(&argv[0]), fixture.binary);
+                assert_eq!(
+                    argv.iter()
+                        .filter(|argument| argument.as_str() == "--no-sandbox")
+                        .count(),
+                    usize::from(sandbox == ChromiumSandbox::Disabled)
+                );
+            }
+        }
     }
 }

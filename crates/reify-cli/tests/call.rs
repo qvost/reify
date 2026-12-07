@@ -380,7 +380,11 @@ mod search_renderer_configuration {
     #[ignore = "opt-in Chromium execution; set REIFY_CHROMIUM_PATH"]
     async fn explicit_chromium_completes_search_with_an_isolated_environment() {
         let chromium = PathBuf::from(std::env::var_os("REIFY_CHROMIUM_PATH").unwrap());
-        for conflicting_environment in [false, true] {
+        for (sandbox, environment_sandbox, conflicting_environment) in [
+            (None, None, false),
+            (Some("enabled"), Some("disabled"), true),
+            (Some("disabled"), Some("enabled"), false),
+        ] {
             let mut fixture = SearchFixture::start().await;
             let private = PrivateEnvironment::new();
             if !conflicting_environment {
@@ -428,6 +432,12 @@ mod search_renderer_configuration {
                 fixture.requests.lock().unwrap().clear();
             }
             let mut command = private.command(&chromium);
+            if let Some(sandbox) = sandbox {
+                command.args(["--chromium-sandbox", sandbox]);
+            }
+            if let Some(value) = environment_sandbox {
+                command.env("REIFY_CHROMIUM_SANDBOX", value);
+            }
             if conflicting_environment {
                 command.env(
                     "REIFY_CHROMIUM_PATH",
@@ -456,7 +466,7 @@ mod search_renderer_configuration {
             });
             let requests = fixture.requests.lock().unwrap().clone();
             eprintln!(
-                "conflicting_environment={conflicting_environment}, requests={requests:?}, result={result}"
+                "sandbox={sandbox:?}, environment_sandbox={environment_sandbox:?}, conflicting_environment={conflicting_environment}, requests={requests:?}, result={result}"
             );
             assert!(requests.contains(&"/search/docs?query=discovery".into()));
             assert_eq!(

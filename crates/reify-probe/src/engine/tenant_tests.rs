@@ -16,7 +16,10 @@ fn changing_tenants_discards_seed_credentials_and_keeps_only_the_selected_identi
             "agent-b-probe-secret-12345".into(),
         )
         .unwrap();
-    let mut original = ProbeEngine::with_chromium("/missing/fixture-browser");
+    let mut original = ProbeEngine::with_chromium_options(ChromiumLaunchOptions {
+        executable: Some(PathBuf::from("/missing/fixture-browser")),
+        sandbox: crate::process::ChromiumSandbox::Disabled,
+    });
     original.initial_auth = Some(AuthContext {
         authorization_header: Some("Bearer root-secret".into()),
         ..Default::default()
@@ -31,4 +34,14 @@ fn changing_tenants_discards_seed_credentials_and_keeps_only_the_selected_identi
     assert_eq!(b.tenant.bearer_token(), Some("agent-b-probe-secret-12345"));
     assert!(original.initial_auth.is_some());
     assert!(original.tenant.bearer_token().is_none());
+    for probe in [&original, &a, &b] {
+        assert_eq!(
+            probe.chromium_override(),
+            Some(Path::new("/missing/fixture-browser"))
+        );
+        assert_eq!(
+            probe.chromium_options().sandbox,
+            crate::process::ChromiumSandbox::Disabled
+        );
+    }
 }

@@ -33,6 +33,38 @@ Release archives are unsigned. macOS binaries are not Developer ID signed or
 notarized. Use your organization's normal review process or build from source
 when operating-system policy rejects an unsigned download.
 
+## Chromium sandbox requirements
+
+Managed discovery, search rendering, and native benchmarks request Chromium's
+platform sandbox by default. Older Reify builds always passed `--no-sandbox`.
+The new default can reject root or restricted deployments that previously
+launched a browser. HTTP, SSR, and embedded-profile paths keep working without
+a browser.
+
+Run Chromium as a non-root user with the browser's required system libraries
+and sandbox permissions. Select a supported installed executable with
+`--chromium /absolute/path/to/chromium`. On Ubuntu, AppArmor can restrict user
+namespaces for downloaded Chromium builds. Prefer an approved executable or a
+deployment policy scoped to that executable. Reify does not change AppArmor,
+sysctls, container capabilities, or setuid helpers.
+
+If Chromium reports `Running as root without --no-sandbox is not supported.` or
+`No usable sandbox!`, Reify returns a bounded startup error. It does not switch
+executables or disable the sandbox automatically. `reify doctor` checking the
+browser version does not verify sandbox startup.
+
+An operator can opt out with `--chromium-sandbox disabled` or
+`REIFY_CHROMIUM_SANDBOX=disabled`. This disables Chromium's sandbox and reduces
+protection from malicious pages. An explicit `--chromium-sandbox enabled`
+overrides a disabling environment value. Library users configure
+`ChromiumLaunchOptions` on `ProbeEngine`; MCP tool arguments cannot change the
+policy.
+
+The setting records the requested launch policy. It does not attest that every
+platform sandbox layer is active. Native macOS and Windows browser checks remain
+required before claiming that a specific deployment supports the new default.
+The scratch image below contains no Chromium and needs no sandbox exception.
+
 ## Install a release archive
 
 Open the repository's [GitHub releases](https://github.com/qvost/reify/releases)

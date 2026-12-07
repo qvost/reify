@@ -353,7 +353,7 @@ impl Report {
             )
         };
         let mut text = format!(
-            "# Reify reproducible benchmark\n\nReport format {}. Scenario `{}`; fixture BLAKE3 `{}`.\n\n{}; {}/{}; Reify {}; debug assertions {}; {} logical CPUs.\n\n{} paired trials, {} checked warm calls per trial, {} ms pacing outside timing. Percentiles use nearest rank (ceil(p * n) - 1). Readiness groups perform different work; no startup speed ratio is implied.\n\n## Mount readiness\n\n| Readiness | Reify count | Reify p50 ms | Reify p95 ms | Reify min to max ms | Browser count | Browser p50 ms | Browser p95 ms | Browser min to max ms |\n| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- |\n",
+            "# Reify reproducible benchmark\n\nReport format {}. Scenario `{}`; fixture BLAKE3 `{}`.\n\n{}; {}/{}; Reify {}; debug assertions {}; {} logical CPUs.\n\nChromium sandbox requested for both sides: `{}`. This records launch policy, not runtime attestation.\n\n{} paired trials, {} checked warm calls per trial, {} ms pacing outside timing. Percentiles use nearest rank (ceil(p * n) - 1). Readiness groups perform different work; no startup speed ratio is implied.\n\n## Mount readiness\n\n| Readiness | Reify count | Reify p50 ms | Reify p95 ms | Reify min to max ms | Browser count | Browser p50 ms | Browser p95 ms | Browser min to max ms |\n| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | --- |\n",
             self.format_version,
             self.scenario,
             self.fixture_blake3,
@@ -366,6 +366,7 @@ impl Report {
                 .logical_cpus
                 .map(|n| n.to_string())
                 .unwrap_or_else(|| "unknown".into()),
+            self.configuration.chromium_sandbox_requested,
             self.configuration.iterations,
             self.configuration.warm_calls,
             self.configuration.pace_ms,
@@ -614,6 +615,7 @@ mod tests {
                 pace_ms: 0,
                 operation_timeout_ms: 1000,
                 warm_browser_pool_reuse: true,
+                chromium_sandbox_requested: "enabled",
             },
             scopes: Vec::new(),
             schema_cases: super::super::fixture::labelled_inputs().unwrap(),
@@ -621,6 +623,10 @@ mod tests {
             summary,
         };
         let json: Value = serde_json::from_str(&report.render(BenchFormat::Json).unwrap()).unwrap();
+        assert_eq!(
+            json["configuration"]["chromium_sandbox_requested"],
+            "enabled"
+        );
         for lane in ["reify", "browser"] {
             assert_eq!(
                 json["trials"][0][lane]["discovery_context"]["tokens"],
@@ -641,6 +647,7 @@ mod tests {
             );
         }
         let markdown = report.render(BenchFormat::Markdown).unwrap();
+        assert!(markdown.contains("Chromium sandbox requested for both sides: `enabled`"));
         assert!(markdown.contains("50.0% (10/20)"));
         assert!(markdown.contains(&format!(
             "| Discovery context tokens, median | {expected_tokens} | {expected_tokens} |"
