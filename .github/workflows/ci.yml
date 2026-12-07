@@ -52,6 +52,9 @@ jobs:
         run: python scripts/test_eval_sites.py
       - name: Test installed-client process cleanup without network access
         run: python scripts/test_verify_clients.py
+      - name: Test actual-MCP comparison contracts without network access
+        if: runner.os == 'Linux'
+        run: python scripts/test_bench_mcp.py
 
   linux-release:
     name: Linux static package and container

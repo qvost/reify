@@ -979,3 +979,193 @@ Each suite's `report.json` and `report.md` are retained under
 auditor, audit result, build metadata, doctor output, run metadata, process sample,
 live results, Chromium follow-ups, extension runtime observations, review ledger,
 and gate logs are in `/home/qvost/.cache/reify-targets/v02-audit/`.
+
+## Separate actual-MCP comparison tooling
+
+`scripts/bench_mcp.py` compares two external MCP products on four local anonymous
+GET scenarios. It uses Reify's HTTP MCP endpoint and the actual published
+Microsoft Playwright MCP CLI over stdio. This is a separate report format,
+`schema_version: 1`. The native benchmark formats and historical results above
+remain separate. Functional validation supplies no latency benefit or ranking.
+
+The tooling requires Linux user, network and PID namespaces, `unshare`, `ip`,
+Python 3, supplied Node 24.12.0 and npm 11.6.2, and supplied Chrome for Testing
+156.0.8078.4. The browser SHA-256 and the exact three runtime package pins,
+SHA-256, SHA-1 and SHA-512 SRI identities are public in
+`tests/fixtures/mcp_comparator.json`. The wrapper is `@playwright/mcp` 0.0.86;
+both runtime packages are 1.66.0-alpha-2026-11-18. These pins identify inspected
+bytes and registry source claims, without publisher authentication or a source
+rebuild claim. Browser or package download commands are deliberately absent.
+
+Supply `mcp.tgz`, `playwright.tgz` and `playwright-core.tgz` in one directory.
+Preparation derives every package file identity from these archives, checks
+bounded safe members, disables npm scripts, auditing and funding, and installs
+offline with empty private configuration and cache. It verifies the exact
+three-package lockfile closure, all 183 package files, and the declared bin links.
+The driver revalidates the archives, installed files, lock and runtime identities
+before running either product. Every output directory must be new.
+
+```sh
+python3 scripts/prepare_mcp_comparator.py \
+  --tarball-dir /supplied/archives --node /supplied/node --npm /supplied/npm \
+  --output-dir /owned/new-comparator-setup
+
+flock /tmp/reify-goal-cargo.lock env CARGO_BUILD_JOBS=2 \
+  cargo build --manifest-path crates/reify-cli/Cargo.toml \
+  --example tokenize_context --offline
+
+python3 scripts/bench_mcp.py --validate-only \
+  --reify /supplied/reify --comparator-setup /owned/new-comparator-setup \
+  --chromium /supplied/chrome --tokenizer ./target/debug/examples/tokenize_context \
+  --output-dir /owned/new-functional-evidence
+```
+
+Set `CARGO_TARGET_DIR` explicitly when using a shared target. Confirm the Cargo
+artifact's manifest, source path and depinfo belong to this checkout, then copy
+the executable while holding the build lock. Retain the build command, source
+revision, source hashes, profile, executable hash and depinfo. A debug Reify
+snapshot is useful for functional acceptance only. Later measured trials require
+reviewed release binaries and a frozen manifest after integration.
+
+The exact six inventory records live in `mcp_benchmark_fixture.py`. Document
+reads require the title, both policy statements and exactly the first three rows.
+Search submits `kitchen` and requires exactly the three Kitchen rows. Records
+submits category `Stationery` and requires exactly its two rows. Every row must
+match all five fields, with no duplicates, omitted rows or extra rows. Currency
+strings stay exact and stock zero is preserved. Snapshot parsing supports the
+actual multiline accessibility row/cell grammar, rather than substring matching.
+Reify records must use the actual schema-derived read-only endpoint. A document
+fallback fails that scenario.
+
+Each useful call gets an out-of-band unpredictable 128-bit generation after
+discovery. URLs and semantic inputs stay fixed. Acceptance requires the new
+generation in consumed output and the workload's phase-specific request deltas.
+The fixture sends no-store, rejects mutations and credential headers, records
+only safe request metadata, and explicitly accounts for favicon requests.
+`pending-search` discovers the same observed form, then keeps useful execution
+busy without completion, rows or a generation. Its report separates discovery,
+actual pending execution, expected refusal, false completion and driver failures.
+A discovery rejection or harness deadline does not pass the negative control.
+
+The driver initializes protocol 2025-11-25 and retains the full actual catalog.
+Reify bootstraps the fixed goal, selects a unique returned schema/provenance and
+calls ordinary `reify_call` with the returned mount and name. Playwright uses no
+optional capabilities. Its core unsafe and mutation tools remain advertised and
+counted. The client calls only navigation, observed textbox typing with `target`
+and `submit: true`, one public completion-text wait when needed, at most one
+fallback snapshot, and browser close. Complete automatic output is consumed
+before another action. A necessary linked snapshot is read in full. No evaluate,
+unsafe code, private API shortcut or invented element reference is allowed.
+
+Effective comparator overrides include isolated headless Chromium with its
+sandbox enabled, a 1280 by 720 viewport, downloads disabled, blocked service
+workers, no granted permissions, strict TLS, fixture-origin filtering, full
+snapshots, private output and an 8 MiB output setting. Action and expect timeouts
+are 5 seconds, navigation 15 seconds, settle 500 ms and idle 60 seconds. These
+overrides are distinct from the no-extra-capabilities catalog. Reify retains its
+existing launch security and fresh renderer browser per search execution. That
+renderer startup counts inside warm server call latency.
+
+Each independent session runs as PID 1 inside fresh combined user, network and
+PID namespaces. Netlink checks require only loopback interfaces and routes. Both
+products get an allowlisted environment and private HOME, configuration, cache,
+temporary and output roots. This does not hide readable host files or establish
+equal launch security. The sampled 64-process guard can miss short bursts or
+overshoot between its 100 ms observations. It is not a kernel quota or malicious
+code sandbox. Owned close, identity-checked escalation, reaping and listener
+closure are reported separately from namespace destruction.
+
+Reports retain complete catalogs, call request/response pairs, structuredContent,
+repeated data, errors, notifications, necessary artifact reads and bounded
+inventory hashes for every produced artifact. Linked files are opened segment by
+segment without following links, using nonblocking final opens and regular-file
+checks. Per-message, nesting, collections, streams, requests, tasks, sessions,
+processes, traversal and artifact limits are frozen in `BOUNDS`. Failures retain
+their phase and failure class. Failed cold or warmup calls leave planned warm
+calls explicitly not run. Failed timed calls stay in the denominator.
+
+Potential context is sorted, compact, unescaped UTF-8 JSON with
+`{"schema_version":1,"events":[...]}`. Initialization and transport-control frames
+have a separate protocol ledger. Reports count setup additions, cold additions,
+untimed warmup additions, each warm addition and the complete session separately.
+Warmup stays in accumulated context. Exact concatenated totals come from encoding
+the complete representation, never summing fragment counts. Tokenization and
+durable serialization happen after answer verification and session closure.
+
+The helper uses existing pinned `tiktoken-rs=0.12.1`, `cl100k_base` ordinary
+encoding, bounded stdin and a 20-second caller deadline. It returns encoder,
+UTF-8 byte and token counts without echoing input. Raw in-memory counts and
+SHA-256 hashes are diagnostic and cannot be replayed after capabilities are
+discarded. Every durable representation redacts generated capabilities,
+including embedded JSON, errors and diagnostics. Retained sanitized context
+normalizes declared owned paths and loopback ports consistently across products
+and has independently reproducible exact counts. Neither count is a model bill.
+
+Validation performs one cold task, an untimed warmup and one warm task for each
+positive side, plus one separate negative pair. Its candidate manifest records
+source, binaries, archives, closure, configuration, fixture, actions, oracles,
+normalization, bounds, ordering, thresholds and outcomes. After review and
+integration, root freezes its exact bytes and SHA-256. Changed identities or
+incomplete validation reject later measurement and profiling.
+
+```sh
+python3 scripts/bench_mcp.py --experiment-id reviewed-run \
+  --frozen-manifest /owned/frozen-manifest.json --manifest-sha256 SHA256 \
+  --reify /supplied/release-reify --comparator-setup /owned/comparator-setup \
+  --chromium /supplied/chrome --tokenizer /supplied/tokenize_context \
+  --output-dir /owned/new-measured-evidence
+
+python3 scripts/bench_mcp.py --profile-only \
+  --frozen-manifest /owned/frozen-manifest.json --manifest-sha256 SHA256 \
+  --reify /supplied/release-reify --comparator-setup /owned/comparator-setup \
+  --chromium /supplied/chrome --tokenizer /supplied/tokenize_context \
+  --output-dir /owned/new-profile-evidence
+```
+
+One measured invocation contains exactly five independent blocks with seed
+20261207. Rotate positive workload order by block modulo three, alternate side
+order by block plus workload index, and put the alternating negative pair last.
+Each positive side has a fresh product/namespace, one cold task, one verified
+untimed warmup and ten nested timed warm tasks, paced by 100 ms outside timing.
+This gives five cold, five warmup and fifty timed warm tasks per workload and
+side, plus five separate negative tasks per side. No driver restart, remount,
+replacement trial or rescue warmup is allowed.
+
+Cold includes external spawn, readiness, protocol, full catalog, bootstrap or
+browser startup, useful execution, required artifact reads and oracle checks.
+Namespace/initial fixture setup and teardown are separate. Warm retains the
+server and mount or page/context. Browser lifetimes differ as described above;
+OS and filesystem caches may remain warm. Failed pairs report completion and
+missing ratios. Five blocks provide no p-value, significance claim or weighted
+cross-workload winner.
+
+A stable workload latency benefit requires a median reduction of at least 20
+percent and 5 ms, all five complete block medians in the same direction and
+nonoverlapping block-median ranges. A potential-context benefit requires at
+least 20 percent reduction in every complete retained sanitized session pair.
+A recommendation additionally requires complete comparable answers and no
+authority violation, plus a stable latency benefit or the context reduction
+without a stable latency regression. Otherwise the result is descriptive or
+inconclusive under these rules.
+
+Profiling is separate and exercises the same actions. It samples owned PID/start
+identities, CPU ticks, RSS, PSS and available process I/O every 20 ms, with driver
+and fixture combined and product/browser roles separate. Sampled peaks are lower
+bounds. Summed RSS counts shared pages more than once and short-lived processes
+can be missed. Unsupported counters must remain explicit. Quiet trials collect
+no detailed resource samples. No causal latency explanation follows without
+corresponding counter evidence.
+
+Focused network-free tooling checks are:
+
+```sh
+python3 -m py_compile scripts/bench_mcp.py scripts/mcp_benchmark_fixture.py \
+  scripts/prepare_mcp_comparator.py scripts/test_bench_mcp.py
+python3 scripts/test_bench_mcp.py
+flock /tmp/reify-goal-cargo.lock env CARGO_BUILD_JOBS=2 \
+  cargo test -p reify-cli --example tokenize_context --offline
+flock /tmp/reify-goal-cargo.lock env CARGO_BUILD_JOBS=2 \
+  cargo clippy -p reify-cli --example tokenize_context --offline -- -D warnings
+flock /tmp/reify-goal-cargo.lock cargo fmt --all -- --check
+git diff --check
+```

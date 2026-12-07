@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "packages": [
+    {
+      "name": "@playwright/mcp",
+      "slug": "mcp",
+      "version": "0.0.86",
+      "archive": "mcp.tgz",
+      "sha256": "a72b824664ebf803f3ae57ad9500a50ede12af44203482e74bcc64f9149d6ea1",
+      "sri": "sha512-4SL9OSINmik3+EObCYJIxH8BkhcqqGU6CM8XIgztW015iBVR9WR6Q0xF180Ery+xuEVyyK5r6nC2bOg3zjgCoA==",
+      "sha1": "4e8403f75ce9355fde4661f60ecb6c0bd6edd4e9",
+      "dependencies": {
+        "playwright": "1.66.0-alpha-2026-11-18",
+        "playwright-core": "1.66.0-alpha-2026-11-18"
+      },
+      "files": 7,
+      "expanded_bytes": 97138,
+      "git_head_registry_claim": "2337aff0213d28db41d3e3daf48cee19b3d0bd82"
+    },
+    {
+      "name": "playwright",
+      "slug": "playwright",
+      "version": "1.66.0-alpha-2026-11-18",
+      "archive": "playwright.tgz",
+      "sha256": "af8c477fc3d525d9940f501ae7ad74af9850066bcac3e11b812a3b24ccbc1f6c",
+      "sri": "sha512-otQ+PFujQwUSpcLjoZ1zocwpEEF/5WhsBKaOuZeRhJ3ifjyRJJskKeosaw55WYdJzwlmfugK7OMX/tey1ExhWQ==",
+      "sha1": "a6ddb661c804d39e1607237b4c9117ecaf31b5ed",
+      "dependencies": {
+        "playwright-core": "1.66.0-alpha-2026-11-18"
+      },
+      "files": 60,
+      "expanded_bytes": 5087044,
+      "git_head_registry_claim": "8124fc39233c4c349b9dbebd4abc4103738eae81"
+    },
+    {
+      "name": "playwright-core",
+      "slug": "playwright-core",
+      "version": "1.66.0-alpha-2026-11-18",
+      "archive": "playwright-core.tgz",
+      "sha256": "b2225299c14479f069a523adf141ea2bb890dc974c28fbce13d35134d61a86c0",
+      "sri": "sha512-VQ60tKPjqhf/3tHJGKuQ8Qn6e28Ziorhpmh4DGBZThgQp5geZeyKmuoJF2o/OwQBs5K7LNkhxNbOclBoAicqPg==",
+      "sha1": "10d3725d092c17fde9ae50944b47cfb406551dbd",
+      "dependencies": {},
+      "files": 116,
+      "expanded_bytes": 13999960,
+      "git_head_registry_claim": "8124fc39233c4c349b9dbebd4abc4103738eae81"
+    }
+  ],
+  "node_version": "v24.12.0",
+  "npm_version": "11.6.2",
+  "browser_version": "Google Chrome for Testing 156.0.8078.4",
+  "browser_sha256": "377a9fc07b495c3b8d0ab8ec1fdfd153641759f9756fea34d8dfce4de82f5025",
+  "provenance_note": "Archive byte consistency and registry gitHead claims. Publisher authentication, signatures and source rebuild are unverified."
+}
