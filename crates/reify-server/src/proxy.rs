@@ -1270,7 +1270,7 @@ impl UpstreamProxy {
                 Err(_) => return Ok(Fetched::failed(status, "invalid gRPC-Web status")),
             };
             match actual.decode_response(&bytes, header_status) {
-                Ok(value) => serde_json::to_vec(&value)?,
+                Ok(value) => Bytes::from(serde_json::to_vec(&value)?),
                 Err(_) => {
                     return Ok(Fetched::failed(
                         status,
@@ -1279,9 +1279,8 @@ impl UpstreamProxy {
                 }
             }
         } else {
-            bytes.to_vec()
+            bytes
         };
-        let bytes = Bytes::from(bytes);
         let policy = (status == 200 && key.is_some())
             .then(|| cache_policy(&headers, start.elapsed()))
             .flatten();
