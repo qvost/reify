@@ -497,16 +497,20 @@ async fn coordinator_rebuild_replaces_the_disk_generation() {
     })
     .await
     .unwrap();
-    // Memory publication precedes optional persistence. This observer must wait
-    // for the expected disk generation before starting an independent store.
-    let expected = compiled(target(), 2).tools;
+    // Memory publication precedes persistence. Observe the atomic file without
+    // cache.load(), whose exclusive lock can make the optional writer skip it.
+    let expected = serde_json::to_value(compiled(target(), 2).tools).unwrap();
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            let cache = directory.cache();
-            let persisted = tokio::task::spawn_blocking(move || cache.load(&target()))
-                .await
-                .unwrap();
-            if persisted.is_some_and(|profile| profile.tools == expected) {
+            let path = directory.cache().entry_path(&target());
+            let persisted = tokio::task::spawn_blocking(move || {
+                fs::read(path)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            })
+            .await
+            .unwrap();
+            if persisted.is_some_and(|profile| profile["tools"] == expected) {
                 break;
             }
             tokio::task::yield_now().await;
