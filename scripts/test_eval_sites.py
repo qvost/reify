@@ -66,12 +66,13 @@ class EvaluationTests(unittest.TestCase):
         path = self.directory / "fake_cli.py"
         path.write_text(
             "import json, os, sys\n"
+            "from pathlib import Path\n"
             "if '--version' in sys.argv:\n"
             "    print('reify 0.2.8')\n"
             "else:\n"
             "    assert not any(k in os.environ for k in "
             "['REIFY_BRIDGE_TOKEN','REIFY_GATEWAY','OTEL_EXPORTER_OTLP_ENDPOINT','HTTP_PROXY'])\n"
-            "    assert os.environ['XDG_CACHE_HOME'].startswith(os.getcwd())\n"
+            "    assert Path(os.environ['XDG_CACHE_HOME']).resolve() == (Path.cwd() / 'cache').resolve()\n"
             f"    value = {catalog if catalog is not None else listing()!r} if '--list' in sys.argv else "
             f"{response if response is not None else result()!r}\n"
             "    print(json.dumps(value))\n" + extra,
@@ -428,6 +429,39 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(phase["exit_code"], 0)
             self.assertGreater(phase["stdout"]["bytes"], 0)
             self.assertEqual(len(phase["stdout"]["sha256"]), 64)
+
+    def test_two_real_subprocess_phases_accept_symlinked_temporary_directory(self):
+        physical = self.directory / "physical"
+        physical.mkdir()
+        alias = self.directory / "alias"
+        try:
+            alias.symlink_to(physical, target_is_directory=True)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"directory symlinks unavailable: {error}")
+        script = self.fake_cli()
+        with patch.object(tempfile, "tempdir", str(alias)), self.run_fake(script):
+            outcome = evaluation.evaluate_task(Path(sys.executable), task(), 5)
+        self.assertEqual(outcome["status"], "PASS", outcome)
+        self.assertEqual(set(outcome["phases"]), {"listing", "execution"})
+        for phase in outcome["phases"].values():
+            self.assertEqual(phase["exit_code"], 0)
+            self.assertGreater(phase["stdout"]["bytes"], 0)
+        self.assertEqual(list(physical.iterdir()), [])
+
+    def test_fake_cli_cache_guard_rejects_outside_and_prefix_sibling_paths(self):
+        directory = self.directory.resolve() / "phase"
+        directory.mkdir()
+        script = self.fake_cli()
+        for cache in (directory.parent / "outside-cache", directory.with_name("phase-sibling") / "cache"):
+            cache.mkdir(parents=True)
+            with self.subTest(cache=cache):
+                environment = evaluation.isolated_environment(directory)
+                environment["XDG_CACHE_HOME"] = str(cache)
+                captured = evaluation.capture([sys.executable, str(script), "--list"], environment, directory, 5)
+                self.assertIsNone(captured.reason)
+                self.assertNotEqual(captured.returncode, 0)
+                self.assertEqual(captured.stdout, b"")
+                self.assertIn(b"AssertionError", captured.stderr)
 
     def test_output_capture_is_bounded_for_both_pipes(self):
         program = (
