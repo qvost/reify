@@ -1,0 +1,1363 @@
+{
+  "decision": "retain lazy response-leaf reuse within one dependencies call",
+  "date": "2026-12-07",
+  "scope": "deterministic local synthesis and synchronous first-use composition; excludes gateway, network and browser",
+  "timing": {
+    "five-large/synthesis": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 448067755.5,
+          "B_median_ns": 131615493.0,
+          "delta_B_minus_A_ns": -316452262.5,
+          "delta_percent": -70.62598426589972
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 496609067.0,
+          "B_median_ns": 132362358.0,
+          "delta_B_minus_A_ns": -364246709.0,
+          "delta_percent": -73.34676976407279
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 503065700.0,
+          "B_median_ns": 143988589.0,
+          "delta_B_minus_A_ns": -359077111.0,
+          "delta_percent": -71.37777650116078
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 492122220.5,
+          "B_median_ns": 142745449.0,
+          "delta_B_minus_A_ns": -349376771.5,
+          "delta_percent": -70.99390292619393
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 488605361.5,
+          "B_median_ns": 143878990.0,
+          "delta_B_minus_A_ns": -344726371.5,
+          "delta_percent": -70.55312910232975
+        }
+      ],
+      "A_median_of_run_medians_ns": 492122220.5,
+      "B_median_of_run_medians_ns": 142745449.0,
+      "A_run_median_range_ns": [
+        448067755.5,
+        503065700.0
+      ],
+      "B_run_median_range_ns": [
+        131615493.0,
+        143988589.0
+      ],
+      "paired_delta_median_ns": -349376771.5,
+      "paired_delta_range_ns": [
+        -364246709.0,
+        -316452262.5
+      ],
+      "all_five_B_lower": true,
+      "all_five_B_higher": false
+    },
+    "five-large/first-use-local": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 450742392.5,
+          "B_median_ns": 132842522.5,
+          "delta_B_minus_A_ns": -317899870.0,
+          "delta_percent": -70.52806110310559
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 498273521.5,
+          "B_median_ns": 151462033.5,
+          "delta_B_minus_A_ns": -346811488.0,
+          "delta_percent": -69.6026324970993
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 495292354.5,
+          "B_median_ns": 146435383.5,
+          "delta_B_minus_A_ns": -348856971.0,
+          "delta_percent": -70.43455604158736
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 495881806.5,
+          "B_median_ns": 146441942.0,
+          "delta_B_minus_A_ns": -349439864.5,
+          "delta_percent": -70.4683777302485
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 494985902.0,
+          "B_median_ns": 146273882.5,
+          "delta_B_minus_A_ns": -348712019.5,
+          "delta_percent": -70.44887906726684
+        }
+      ],
+      "A_median_of_run_medians_ns": 495292354.5,
+      "B_median_of_run_medians_ns": 146435383.5,
+      "A_run_median_range_ns": [
+        450742392.5,
+        498273521.5
+      ],
+      "B_run_median_range_ns": [
+        132842522.5,
+        151462033.5
+      ],
+      "paired_delta_median_ns": -348712019.5,
+      "paired_delta_range_ns": [
+        -349439864.5,
+        -317899870.0
+      ],
+      "all_five_B_lower": true,
+      "all_five_B_higher": false
+    },
+    "no-fields/synthesis": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 217697.5,
+          "B_median_ns": 217571.0,
+          "delta_B_minus_A_ns": -126.5,
+          "delta_percent": -0.05810815466415554
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 241713.0,
+          "B_median_ns": 252426.0,
+          "delta_B_minus_A_ns": 10713.0,
+          "delta_percent": 4.432115773665463
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 249110.5,
+          "B_median_ns": 240130.5,
+          "delta_B_minus_A_ns": -8980.0,
+          "delta_percent": -3.604825970804121
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 252937.5,
+          "B_median_ns": 231122.5,
+          "delta_B_minus_A_ns": -21815.0,
+          "delta_percent": -8.624660242154683
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 234939.0,
+          "B_median_ns": 232246.0,
+          "delta_B_minus_A_ns": -2693.0,
+          "delta_percent": -1.1462549853366193
+        }
+      ],
+      "A_median_of_run_medians_ns": 241713.0,
+      "B_median_of_run_medians_ns": 232246.0,
+      "A_run_median_range_ns": [
+        217697.5,
+        252937.5
+      ],
+      "B_run_median_range_ns": [
+        217571.0,
+        252426.0
+      ],
+      "paired_delta_median_ns": -2693.0,
+      "paired_delta_range_ns": [
+        -21815.0,
+        10713.0
+      ],
+      "all_five_B_lower": false,
+      "all_five_B_higher": false
+    },
+    "no-fields/first-use-local": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 534574.5,
+          "B_median_ns": 542289.0,
+          "delta_B_minus_A_ns": 7714.5,
+          "delta_percent": 1.4431103616053516
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 592874.0,
+          "B_median_ns": 613837.0,
+          "delta_B_minus_A_ns": 20963.0,
+          "delta_percent": 3.5358271740707132
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 626116.5,
+          "B_median_ns": 593876.5,
+          "delta_B_minus_A_ns": -32240.0,
+          "delta_percent": -5.149201466500244
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 623243.5,
+          "B_median_ns": 580562.0,
+          "delta_B_minus_A_ns": -42681.5,
+          "delta_percent": -6.848286424166478
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 590901.5,
+          "B_median_ns": 580595.0,
+          "delta_B_minus_A_ns": -10306.5,
+          "delta_percent": -1.7441993293298461
+        }
+      ],
+      "A_median_of_run_medians_ns": 592874.0,
+      "B_median_of_run_medians_ns": 580595.0,
+      "A_run_median_range_ns": [
+        534574.5,
+        626116.5
+      ],
+      "B_run_median_range_ns": [
+        542289.0,
+        613837.0
+      ],
+      "paired_delta_median_ns": -10306.5,
+      "paired_delta_range_ns": [
+        -42681.5,
+        20963.0
+      ],
+      "all_five_B_lower": false,
+      "all_five_B_higher": false
+    },
+    "three-medium/synthesis": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 6129111.0,
+          "B_median_ns": 2407829.0,
+          "delta_B_minus_A_ns": -3721282.0,
+          "delta_percent": -60.714873657860004
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 6677810.5,
+          "B_median_ns": 2441965.0,
+          "delta_B_minus_A_ns": -4235845.5,
+          "delta_percent": -63.431651736748144
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 6564836.5,
+          "B_median_ns": 3079054.5,
+          "delta_B_minus_A_ns": -3485782.0,
+          "delta_percent": -53.09777326518338
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 6552295.0,
+          "B_median_ns": 2601268.5,
+          "delta_B_minus_A_ns": -3951026.5,
+          "delta_percent": -60.29988729139943
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 6983968.5,
+          "B_median_ns": 2603347.0,
+          "delta_B_minus_A_ns": -4380621.5,
+          "delta_percent": -62.723958448552565
+        }
+      ],
+      "A_median_of_run_medians_ns": 6564836.5,
+      "B_median_of_run_medians_ns": 2601268.5,
+      "A_run_median_range_ns": [
+        6129111.0,
+        6983968.5
+      ],
+      "B_run_median_range_ns": [
+        2407829.0,
+        3079054.5
+      ],
+      "paired_delta_median_ns": -3951026.5,
+      "paired_delta_range_ns": [
+        -4380621.5,
+        -3485782.0
+      ],
+      "all_five_B_lower": true,
+      "all_five_B_higher": false
+    },
+    "three-medium/first-use-local": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 6558857.5,
+          "B_median_ns": 2787798.0,
+          "delta_B_minus_A_ns": -3771059.5,
+          "delta_percent": -57.495676647952784
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 7118831.5,
+          "B_median_ns": 2832597.0,
+          "delta_B_minus_A_ns": -4286234.5,
+          "delta_percent": -60.20980409495575
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 7009858.5,
+          "B_median_ns": 3655342.0,
+          "delta_B_minus_A_ns": -3354516.5,
+          "delta_percent": -47.854268385018045
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 7003860.0,
+          "B_median_ns": 3010911.0,
+          "delta_B_minus_A_ns": -3992949.0,
+          "delta_percent": -57.010691247397865
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 7356249.5,
+          "B_median_ns": 3020096.5,
+          "delta_B_minus_A_ns": -4336153.0,
+          "delta_percent": -58.94515948650192
+        }
+      ],
+      "A_median_of_run_medians_ns": 7009858.5,
+      "B_median_of_run_medians_ns": 3010911.0,
+      "A_run_median_range_ns": [
+        6558857.5,
+        7356249.5
+      ],
+      "B_run_median_range_ns": [
+        2787798.0,
+        3655342.0
+      ],
+      "paired_delta_median_ns": -3992949.0,
+      "paired_delta_range_ns": [
+        -4336153.0,
+        -3354516.5
+      ],
+      "all_five_B_lower": true,
+      "all_five_B_higher": false
+    },
+    "two-small/synthesis": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 178357.5,
+          "B_median_ns": 164346.0,
+          "delta_B_minus_A_ns": -14011.5,
+          "delta_percent": -7.855851309869223
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 189554.5,
+          "B_median_ns": 170473.5,
+          "delta_B_minus_A_ns": -19081.0,
+          "delta_percent": -10.066234249252853
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 188346.5,
+          "B_median_ns": 218552.0,
+          "delta_B_minus_A_ns": 30205.5,
+          "delta_percent": 16.037197399473843
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 188204.0,
+          "B_median_ns": 179351.5,
+          "delta_B_minus_A_ns": -8852.5,
+          "delta_percent": -4.703672610571507
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 190273.0,
+          "B_median_ns": 176222.5,
+          "delta_B_minus_A_ns": -14050.5,
+          "delta_percent": -7.384389797816821
+        }
+      ],
+      "A_median_of_run_medians_ns": 188346.5,
+      "B_median_of_run_medians_ns": 176222.5,
+      "A_run_median_range_ns": [
+        178357.5,
+        190273.0
+      ],
+      "B_run_median_range_ns": [
+        164346.0,
+        218552.0
+      ],
+      "paired_delta_median_ns": -14011.5,
+      "paired_delta_range_ns": [
+        -19081.0,
+        30205.5
+      ],
+      "all_five_B_lower": false,
+      "all_five_B_higher": false
+    },
+    "two-small/first-use-local": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 273781.5,
+          "B_median_ns": 254871.5,
+          "delta_B_minus_A_ns": -18910.0,
+          "delta_percent": -6.90696778270263
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 281631.0,
+          "B_median_ns": 256405.5,
+          "delta_B_minus_A_ns": -25225.5,
+          "delta_percent": -8.956933008085047
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 284553.0,
+          "B_median_ns": 331136.5,
+          "delta_B_minus_A_ns": 46583.5,
+          "delta_percent": 16.370763970156702
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 278682.5,
+          "B_median_ns": 274490.5,
+          "delta_B_minus_A_ns": -4192.0,
+          "delta_percent": -1.5042207530074547
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 284536.0,
+          "B_median_ns": 270936.5,
+          "delta_B_minus_A_ns": -13599.5,
+          "delta_percent": -4.779535805662553
+        }
+      ],
+      "A_median_of_run_medians_ns": 281631.0,
+      "B_median_of_run_medians_ns": 270936.5,
+      "A_run_median_range_ns": [
+        273781.5,
+        284553.0
+      ],
+      "B_run_median_range_ns": [
+        254871.5,
+        331136.5
+      ],
+      "paired_delta_median_ns": -13599.5,
+      "paired_delta_range_ns": [
+        -25225.5,
+        46583.5
+      ],
+      "all_five_B_lower": false,
+      "all_five_B_higher": false
+    },
+    "two-wide/synthesis": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 1468024.5,
+          "B_median_ns": 653949.5,
+          "delta_B_minus_A_ns": -814075.0,
+          "delta_percent": -55.45377478373147
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 1600371.5,
+          "B_median_ns": 662072.0,
+          "delta_B_minus_A_ns": -938299.5,
+          "delta_percent": -58.63010557236242
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 1569921.0,
+          "B_median_ns": 855336.5,
+          "delta_B_minus_A_ns": -714584.5,
+          "delta_percent": -45.51722666299769
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 1563247.0,
+          "B_median_ns": 700721.0,
+          "delta_B_minus_A_ns": -862526.0,
+          "delta_percent": -55.17528579936504
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 1582791.5,
+          "B_median_ns": 702999.5,
+          "delta_B_minus_A_ns": -879792.0,
+          "delta_percent": -55.58483224101216
+        }
+      ],
+      "A_median_of_run_medians_ns": 1569921.0,
+      "B_median_of_run_medians_ns": 700721.0,
+      "A_run_median_range_ns": [
+        1468024.5,
+        1600371.5
+      ],
+      "B_run_median_range_ns": [
+        653949.5,
+        855336.5
+      ],
+      "paired_delta_median_ns": -862526.0,
+      "paired_delta_range_ns": [
+        -938299.5,
+        -714584.5
+      ],
+      "all_five_B_lower": true,
+      "all_five_B_higher": false
+    },
+    "two-wide/first-use-local": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 1696376.0,
+          "B_median_ns": 863161.5,
+          "delta_B_minus_A_ns": -833214.5,
+          "delta_percent": -49.11732422528968
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 1853816.0,
+          "B_median_ns": 877338.5,
+          "delta_B_minus_A_ns": -976477.5,
+          "delta_percent": -52.67391693674021
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 1812181.5,
+          "B_median_ns": 1145555.5,
+          "delta_B_minus_A_ns": -666626.0,
+          "delta_percent": -36.78582967544918
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 1818552.0,
+          "B_median_ns": 935526.5,
+          "delta_B_minus_A_ns": -883025.5,
+          "delta_percent": -48.556516393262335
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 1892389.0,
+          "B_median_ns": 934014.5,
+          "delta_B_minus_A_ns": -958374.5,
+          "delta_percent": -50.64363088138855
+        }
+      ],
+      "A_median_of_run_medians_ns": 1818552.0,
+      "B_median_of_run_medians_ns": 934014.5,
+      "A_run_median_range_ns": [
+        1696376.0,
+        1892389.0
+      ],
+      "B_run_median_range_ns": [
+        863161.5,
+        1145555.5
+      ],
+      "paired_delta_median_ns": -883025.5,
+      "paired_delta_range_ns": [
+        -976477.5,
+        -666626.0
+      ],
+      "all_five_B_lower": true,
+      "all_five_B_higher": false
+    },
+    "unrelated-origin/synthesis": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 152513.0,
+          "B_median_ns": 156813.5,
+          "delta_B_minus_A_ns": 4300.5,
+          "delta_percent": 2.819759627048186
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 163417.5,
+          "B_median_ns": 173572.0,
+          "delta_B_minus_A_ns": 10154.5,
+          "delta_percent": 6.2138387871555985
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 174885.5,
+          "B_median_ns": 175293.5,
+          "delta_B_minus_A_ns": 408.0,
+          "delta_percent": 0.23329549905509606
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 174070.0,
+          "B_median_ns": 164361.5,
+          "delta_B_minus_A_ns": -9708.5,
+          "delta_percent": -5.577353938070891
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 166236.0,
+          "B_median_ns": 167129.0,
+          "delta_B_minus_A_ns": 893.0,
+          "delta_percent": 0.5371880940349864
+        }
+      ],
+      "A_median_of_run_medians_ns": 166236.0,
+      "B_median_of_run_medians_ns": 167129.0,
+      "A_run_median_range_ns": [
+        152513.0,
+        174885.5
+      ],
+      "B_run_median_range_ns": [
+        156813.5,
+        175293.5
+      ],
+      "paired_delta_median_ns": 893.0,
+      "paired_delta_range_ns": [
+        -9708.5,
+        10154.5
+      ],
+      "all_five_B_lower": false,
+      "all_five_B_higher": false
+    },
+    "unrelated-origin/first-use-local": {
+      "pairs": [
+        {
+          "pair": 1,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 491637.0,
+          "B_median_ns": 502267.0,
+          "delta_B_minus_A_ns": 10630.0,
+          "delta_percent": 2.1621643611038226
+        },
+        {
+          "pair": 2,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 540894.0,
+          "B_median_ns": 552321.0,
+          "delta_B_minus_A_ns": 11427.0,
+          "delta_percent": 2.1126135619918136
+        },
+        {
+          "pair": 3,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 573365.5,
+          "B_median_ns": 555074.5,
+          "delta_B_minus_A_ns": -18291.0,
+          "delta_percent": -3.190111717569334
+        },
+        {
+          "pair": 4,
+          "order": [
+            "B",
+            "A"
+          ],
+          "A_median_ns": 572136.5,
+          "B_median_ns": 541199.5,
+          "delta_B_minus_A_ns": -30937.0,
+          "delta_percent": -5.40727606087009
+        },
+        {
+          "pair": 5,
+          "order": [
+            "A",
+            "B"
+          ],
+          "A_median_ns": 542240.5,
+          "B_median_ns": 532564.5,
+          "delta_B_minus_A_ns": -9676.0,
+          "delta_percent": -1.7844480447329183
+        }
+      ],
+      "A_median_of_run_medians_ns": 542240.5,
+      "B_median_of_run_medians_ns": 541199.5,
+      "A_run_median_range_ns": [
+        491637.0,
+        573365.5
+      ],
+      "B_run_median_range_ns": [
+        502267.0,
+        555074.5
+      ],
+      "paired_delta_median_ns": -9676.0,
+      "paired_delta_range_ns": [
+        -30937.0,
+        11427.0
+      ],
+      "all_five_B_lower": false,
+      "all_five_B_higher": false
+    }
+  },
+  "allocation_requested_size_diagnostic": {
+    "two-small/synthesis": {
+      "A": {
+        "baseline_live_requested_bytes": 590573,
+        "cumulative_requested_bytes": 247941,
+        "deallocations": 2896,
+        "end_live_requested_bytes": 624762,
+        "end_live_requested_delta_bytes": 34189,
+        "peak_incremental_live_requested_bytes": 93152,
+        "peak_live_requested_bytes": 683725,
+        "successful_allocations": 3174,
+        "successful_reallocations": 306,
+        "live_requested_after_product_drop": 590573,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 590573,
+        "cumulative_requested_bytes": 233721,
+        "deallocations": 2646,
+        "end_live_requested_bytes": 624762,
+        "end_live_requested_delta_bytes": 34189,
+        "peak_incremental_live_requested_bytes": 93152,
+        "peak_live_requested_bytes": 683725,
+        "successful_allocations": 2924,
+        "successful_reallocations": 219,
+        "live_requested_after_product_drop": 590573,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "two-small/first-use-local": {
+      "A": {
+        "baseline_live_requested_bytes": 591597,
+        "cumulative_requested_bytes": 374650,
+        "deallocations": 4083,
+        "end_live_requested_bytes": 629654,
+        "end_live_requested_delta_bytes": 38057,
+        "peak_incremental_live_requested_bytes": 102602,
+        "peak_live_requested_bytes": 694199,
+        "successful_allocations": 4385,
+        "successful_reallocations": 380,
+        "live_requested_after_product_drop": 591597,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 591597,
+        "cumulative_requested_bytes": 360430,
+        "deallocations": 3833,
+        "end_live_requested_bytes": 629654,
+        "end_live_requested_delta_bytes": 38057,
+        "peak_incremental_live_requested_bytes": 102602,
+        "peak_live_requested_bytes": 694199,
+        "successful_allocations": 4135,
+        "successful_reallocations": 293,
+        "live_requested_after_product_drop": 591597,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "two-wide/synthesis": {
+      "A": {
+        "baseline_live_requested_bytes": 1039904,
+        "cumulative_requested_bytes": 3158780,
+        "deallocations": 57318,
+        "end_live_requested_bytes": 1085702,
+        "end_live_requested_delta_bytes": 45798,
+        "peak_incremental_live_requested_bytes": 160137,
+        "peak_live_requested_bytes": 1200041,
+        "successful_allocations": 57729,
+        "successful_reallocations": 9399,
+        "live_requested_after_product_drop": 1039904,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 1039904,
+        "cumulative_requested_bytes": 1481020,
+        "deallocations": 32783,
+        "end_live_requested_bytes": 1085702,
+        "end_live_requested_delta_bytes": 45798,
+        "peak_incremental_live_requested_bytes": 160461,
+        "peak_live_requested_bytes": 1200365,
+        "successful_allocations": 33194,
+        "successful_reallocations": 1199,
+        "live_requested_after_product_drop": 1039904,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "two-wide/first-use-local": {
+      "A": {
+        "baseline_live_requested_bytes": 1039904,
+        "cumulative_requested_bytes": 3589966,
+        "deallocations": 61084,
+        "end_live_requested_bytes": 1105168,
+        "end_live_requested_delta_bytes": 65264,
+        "peak_incremental_live_requested_bytes": 350374,
+        "peak_live_requested_bytes": 1390278,
+        "successful_allocations": 61533,
+        "successful_reallocations": 9711,
+        "live_requested_after_product_drop": 1039904,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 1039904,
+        "cumulative_requested_bytes": 1912206,
+        "deallocations": 36549,
+        "end_live_requested_bytes": 1105168,
+        "end_live_requested_delta_bytes": 65264,
+        "peak_incremental_live_requested_bytes": 350374,
+        "peak_live_requested_bytes": 1390278,
+        "successful_allocations": 36998,
+        "successful_reallocations": 1511,
+        "live_requested_after_product_drop": 1039904,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "three-medium/synthesis": {
+      "A": {
+        "baseline_live_requested_bytes": 2000755,
+        "cumulative_requested_bytes": 12473197,
+        "deallocations": 276246,
+        "end_live_requested_bytes": 2066165,
+        "end_live_requested_delta_bytes": 65410,
+        "peak_incremental_live_requested_bytes": 243173,
+        "peak_live_requested_bytes": 2243928,
+        "successful_allocations": 276843,
+        "successful_reallocations": 46640,
+        "live_requested_after_product_drop": 2000755,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 2000755,
+        "cumulative_requested_bytes": 6246697,
+        "deallocations": 155524,
+        "end_live_requested_bytes": 2066165,
+        "end_live_requested_delta_bytes": 65410,
+        "peak_incremental_live_requested_bytes": 433480,
+        "peak_live_requested_bytes": 2434235,
+        "successful_allocations": 156121,
+        "successful_reallocations": 6300,
+        "live_requested_after_product_drop": 2000755,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "three-medium/first-use-local": {
+      "A": {
+        "baseline_live_requested_bytes": 2000755,
+        "cumulative_requested_bytes": 13423090,
+        "deallocations": 284457,
+        "end_live_requested_bytes": 2103492,
+        "end_live_requested_delta_bytes": 102737,
+        "peak_incremental_live_requested_bytes": 785439,
+        "peak_live_requested_bytes": 2786194,
+        "successful_allocations": 285110,
+        "successful_reallocations": 47374,
+        "live_requested_after_product_drop": 2000755,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 2000755,
+        "cumulative_requested_bytes": 7196590,
+        "deallocations": 163735,
+        "end_live_requested_bytes": 2103492,
+        "end_live_requested_delta_bytes": 102737,
+        "peak_incremental_live_requested_bytes": 785439,
+        "peak_live_requested_bytes": 2786194,
+        "successful_allocations": 164388,
+        "successful_reallocations": 7034,
+        "live_requested_after_product_drop": 2000755,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "five-large/synthesis": {
+      "A": {
+        "baseline_live_requested_bytes": 13040587,
+        "cumulative_requested_bytes": 1103670596,
+        "deallocations": 21918195,
+        "end_live_requested_bytes": 13343092,
+        "end_live_requested_delta_bytes": 302505,
+        "peak_incremental_live_requested_bytes": 1431282,
+        "peak_live_requested_bytes": 14471869,
+        "successful_allocations": 21921049,
+        "successful_reallocations": 3714071,
+        "live_requested_after_product_drop": 13040587,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 13040587,
+        "cumulative_requested_bytes": 415118196,
+        "deallocations": 11081839,
+        "end_live_requested_bytes": 13343092,
+        "end_live_requested_delta_bytes": 302505,
+        "peak_incremental_live_requested_bytes": 4860524,
+        "peak_live_requested_bytes": 17901111,
+        "successful_allocations": 11084693,
+        "successful_reallocations": 101111,
+        "live_requested_after_product_drop": 13040587,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "five-large/first-use-local": {
+      "A": {
+        "baseline_live_requested_bytes": 13040587,
+        "cumulative_requested_bytes": 1110662118,
+        "deallocations": 21975060,
+        "end_live_requested_bytes": 13627445,
+        "end_live_requested_delta_bytes": 586858,
+        "peak_incremental_live_requested_bytes": 5623261,
+        "peak_live_requested_bytes": 18663848,
+        "successful_allocations": 21978223,
+        "successful_reallocations": 3719600,
+        "live_requested_after_product_drop": 13040587,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 13040587,
+        "cumulative_requested_bytes": 422109718,
+        "deallocations": 11138704,
+        "end_live_requested_bytes": 13627445,
+        "end_live_requested_delta_bytes": 586858,
+        "peak_incremental_live_requested_bytes": 5623261,
+        "peak_live_requested_bytes": 18663848,
+        "successful_allocations": 11141867,
+        "successful_reallocations": 106640,
+        "live_requested_after_product_drop": 13040587,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "no-fields/synthesis": {
+      "A": {
+        "baseline_live_requested_bytes": 12509864,
+        "cumulative_requested_bytes": 77270,
+        "deallocations": 1408,
+        "end_live_requested_bytes": 12519215,
+        "end_live_requested_delta_bytes": 9351,
+        "peak_incremental_live_requested_bytes": 20611,
+        "peak_live_requested_bytes": 12530475,
+        "successful_allocations": 1490,
+        "successful_reallocations": 155,
+        "live_requested_after_product_drop": 12509864,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 12509864,
+        "cumulative_requested_bytes": 77270,
+        "deallocations": 1408,
+        "end_live_requested_bytes": 12519215,
+        "end_live_requested_delta_bytes": 9351,
+        "peak_incremental_live_requested_bytes": 20611,
+        "peak_live_requested_bytes": 12530475,
+        "successful_allocations": 1490,
+        "successful_reallocations": 155,
+        "live_requested_after_product_drop": 12509864,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "no-fields/first-use-local": {
+      "A": {
+        "baseline_live_requested_bytes": 12509864,
+        "cumulative_requested_bytes": 1563894,
+        "deallocations": 9648,
+        "end_live_requested_bytes": 12782171,
+        "end_live_requested_delta_bytes": 272307,
+        "peak_incremental_live_requested_bytes": 1082865,
+        "peak_live_requested_bytes": 13592729,
+        "successful_allocations": 9739,
+        "successful_reallocations": 1197,
+        "live_requested_after_product_drop": 12509864,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 12509864,
+        "cumulative_requested_bytes": 1563894,
+        "deallocations": 9648,
+        "end_live_requested_bytes": 12782171,
+        "end_live_requested_delta_bytes": 272307,
+        "peak_incremental_live_requested_bytes": 1082865,
+        "peak_live_requested_bytes": 13592729,
+        "successful_allocations": 9739,
+        "successful_reallocations": 1197,
+        "live_requested_after_product_drop": 12509864,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "unrelated-origin/synthesis": {
+      "A": {
+        "baseline_live_requested_bytes": 5317585,
+        "cumulative_requested_bytes": 82576,
+        "deallocations": 1180,
+        "end_live_requested_bytes": 5335043,
+        "end_live_requested_delta_bytes": 17458,
+        "peak_incremental_live_requested_bytes": 42160,
+        "peak_live_requested_bytes": 5359745,
+        "successful_allocations": 1334,
+        "successful_reallocations": 66,
+        "live_requested_after_product_drop": 5317585,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 5317585,
+        "cumulative_requested_bytes": 82600,
+        "deallocations": 1181,
+        "end_live_requested_bytes": 5335043,
+        "end_live_requested_delta_bytes": 17458,
+        "peak_incremental_live_requested_bytes": 42160,
+        "peak_live_requested_bytes": 5359745,
+        "successful_allocations": 1335,
+        "successful_reallocations": 66,
+        "live_requested_after_product_drop": 5317585,
+        "post_drop_delta_from_baseline": 0
+      }
+    },
+    "unrelated-origin/first-use-local": {
+      "A": {
+        "baseline_live_requested_bytes": 5317585,
+        "cumulative_requested_bytes": 1591301,
+        "deallocations": 9650,
+        "end_live_requested_bytes": 5600428,
+        "end_live_requested_delta_bytes": 282843,
+        "peak_incremental_live_requested_bytes": 1109855,
+        "peak_live_requested_bytes": 6427440,
+        "successful_allocations": 9842,
+        "successful_reallocations": 1155,
+        "live_requested_after_product_drop": 5317585,
+        "post_drop_delta_from_baseline": 0
+      },
+      "B": {
+        "baseline_live_requested_bytes": 5317585,
+        "cumulative_requested_bytes": 1591325,
+        "deallocations": 9651,
+        "end_live_requested_bytes": 5600428,
+        "end_live_requested_delta_bytes": 282843,
+        "peak_incremental_live_requested_bytes": 1109855,
+        "peak_live_requested_bytes": 6427440,
+        "successful_allocations": 9843,
+        "successful_reallocations": 1155,
+        "live_requested_after_product_drop": 5317585,
+        "post_drop_delta_from_baseline": 0
+      }
+    }
+  },
+  "accepted_manifest": {
+    "path": "/home/qvost/.cache/reify-builds/synth-leafreuse-20261207-accept01/accepted.json",
+    "sha256": "4752bab1c86c9613c3b5b36f1c61c48121a052e2f94328ee49fc09808cade9f9"
+  },
+  "build_interruption": {
+    "fourth_cargo_exit": "unknown",
+    "path": "/home/qvost/.cache/reify-builds/synth-leafreuse-20261207-attempt01/build/attempt01-build-identity-summary.json",
+    "sha256": "2ac9eed3fc29c6d9a0217e0efb8c18b7fe8c00f99063b022e0d216e8e11b258c"
+  },
+  "recovery": {
+    "path": "/home/qvost/.cache/reify-builds/synth-leafreuse-20261207-recovery01/cargo.receipt.json",
+    "sha256": "df07c88b086c6d6f2c7db03f6a6eecae4811f297d9222f9f9021869b8d5e0a8a"
+  },
+  "toolchain": {
+    "cargo": {
+      "path": "/usr/bin/cargo",
+      "sha256": "d1b9dc59610b1b9c85d8f549e98b38439e245f34304669c5ddae7318c5d41061",
+      "vV": "cargo 1.99.1 (5f94df478 2026-08-27) (Arch Linux rust 1:1.99.1-4)\nrelease: 1.99.1\ncommit-hash: 5f94df4789f005f9a352888e8355ffc645b7ed0e\ncommit-date: 2026-08-27\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.7 (sys:0.21.0 system)\nlibcurl: 8.23.0 (sys:0.4.90+curl-8.21.0 system ssl:OpenSSL/4.1.0)\nos: Arch Linux [64-bit]\n"
+    },
+    "rustc": {
+      "path": "/usr/bin/rustc",
+      "sha256": "3b588c38b5778de8795f6e833adf4ca1864946498ea266d045f0d629826f1a04",
+      "vV": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Arch Linux rust 1:1.99.1-4)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.5\n"
+    }
+  },
+  "binaries": {
+    "A-leaf_reuse": {
+      "mode": "0555",
+      "path": "/home/qvost/.cache/reify-builds/synth-leafreuse-20261207-accept01/executables/A-leaf_reuse",
+      "sha256": "348a2b904bed1a3de1060fa51ad1b819b52bff1ec2505d6930b4d8e90e16c80b"
+    },
+    "B-leaf_reuse": {
+      "mode": "0555",
+      "path": "/home/qvost/.cache/reify-builds/synth-leafreuse-20261207-accept01/executables/B-leaf_reuse",
+      "sha256": "14c230187e67f2ecedbd689d316970f5198d2b19ef816025c6e9b4780ada1619"
+    }
+  },
+  "timing_completion": {
+    "all_commands_exit_0": true,
+    "all_oracles_equal": true,
+    "rows_per_process": 360,
+    "total_rows": 3600,
+    "statuses": {
+      "pair0-A": "passed",
+      "pair0-B": "passed",
+      "pair1-B": "passed",
+      "pair1-A": "passed",
+      "pair2-A": "passed",
+      "pair2-B": "passed",
+      "pair3-B": "passed",
+      "pair3-A": "passed",
+      "pair4-A": "passed",
+      "pair4-B": "passed"
+    },
+    "identities_unchanged": true,
+    "all_children_reaped_groups_empty": true,
+    "no_repeated_slots": true,
+    "contract_sha256": "704dfa040ee458b2aaf6876347c1311e5bdb1839c89ea75a8099f2a3b7c03a76",
+    "artifacts_sha256": {
+      "pair4-B.stdout": "947c79188b59bb2efc1468029baabd749c49251586589b7a9ca14c3c8e45671c",
+      "pair0-A.receipt.json": "7d48ecd18b4ba6c6d36ade06514a2a203353400891b89bdf9def4147a1c4c8d3",
+      "pair2-A.receipt.json": "c6dabc872e2e6504f5c8f735f3705768d700235790f666bb519717ebe6253e14",
+      "after.json": "bd0ddb7fd576fa3ef373dd922f96bbbf7cdca5ccaab786c352e6715612a00593",
+      "pair4-A.receipt.json": "2752899399d65ecb20d6d81285dda5aa0f17ce1b8e55cf20d08b4a48fe772098",
+      "host-before.json": "16381fab693bb5e91b6dd438612e1e3193a8b8dbd9e7e6946c07555045e46d3d",
+      "pair2-B.stdout": "b2a96d8026d4d3dd41c608941e5784c01a664af85c5ccb24a5b1f697a900e2da",
+      "pair3-A.receipt.json": "94ac0ff08ebee84fc5a355d1c5967d760030bbb8035fad2fda39bd65671db564",
+      "paired-analysis.json": "591bee4f5915ef2f27dd69604eb480cfe4a30bc3dd7ce11a064f34d6195735d3",
+      "pair0-B.receipt.json": "014743cf5dbb7476aee31aede41dd66d742bd74102f888874a7d140f2942fe63",
+      "pair1-A.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pair1-B.stdout": "785a5dbbfbdfaebc74fa312a23204654b4ab6ea0c1e99a5910d2ce840ffb5c6a",
+      "pair4-B.receipt.json": "bbc7656a2f5169ce31b8f8e8cc471c209ccead92044d94c602e11dcfbd27ed52",
+      "pair3-B.receipt.json": "4d5cc6f989e714aad8925ebfd85d27f546007c2ad0c763c78c3fe40de7ffdd76",
+      "frozen-contract.json": "704dfa040ee458b2aaf6876347c1311e5bdb1839c89ea75a8099f2a3b7c03a76",
+      "pair2-A.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pair4-A.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pair3-A.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "before.json": "bd0ddb7fd576fa3ef373dd922f96bbbf7cdca5ccaab786c352e6715612a00593",
+      "pair4-A.stdout": "8b28a47b49022d0a973f47321d36df109b4802a07b856a18087ab1c3c08b7654",
+      "pair3-B.stdout": "b4c9f532fbb4b5efab248b256328446580e7330b513689b40583a8521b4ee054",
+      "pair2-B.receipt.json": "25e053db0deed85771a2aeb7593c25670c2a9f12d79e85fef5f1502b4f839a81",
+      "pair2-B.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pair4-B.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pair3-A.stdout": "764e3ed0deb4c15a26137489ba4fea481489b4dd5ab2b838539c3beb5b943fa0",
+      "pair0-B.stdout": "6024119b7d4da08a132603dc4cfde9949ed0328e19930ece213c75c9418939f8",
+      "pair1-B.receipt.json": "7c5ce64f13cfea9a4bf79d627b92642e96172742cd3ef2341213dbe6ba98b130",
+      "pair0-A.stdout": "b84bc23858062d69cc0149595d63409ad0abb955b031b48fdf85e9a11c7567c2",
+      "pair2-A.stdout": "f06a7f4ac0891bc8830c3593fef8b774ecf2d154979af97b5fbc5099dc60514a",
+      "pair1-A.stdout": "4ea39b415b31c66c4ad300d338af5c42613b5a331289189b537a5ddb6530bd6e",
+      "host-after.json": "930e67b7f0f8c09d3a4539e31824fa94c8769dd470de8309715160259a2cf862",
+      "invocation.json": "db0e93e67c03f8401381543b779efd8c946f9b0b0509e5e18a233e94cd1f229f",
+      "pair1-A.receipt.json": "530b258b99fac15cfdbad12cae87413cdca64ca29bd1a7b5f6947f7715296a2f",
+      "pair3-B.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pair0-B.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pair0-A.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "measure.py": "b9ca53c7025c8bee74e85210ee6f01c4a800986d3d18dd1d6f976edc503255be",
+      "pair1-B.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "evidence": "/home/qvost/.cache/reify-builds/synth-leafreuse-20261207-timing01",
+  "limitations": [
+    "Synthetic single-process local fixtures, six cases, five alternating process pairs, 30 samples per scope/case/process.",
+    "Peak live requested bytes increased for synthesis alone; no RSS or memory reduction claim.",
+    "Original fourth build exit unknown; separate recovery command exited zero with unchanged binary.",
+    "Small and no-field/unrelated controls have mixed paired timing signs."
+  ]
+}

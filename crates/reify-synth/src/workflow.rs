@@ -350,7 +350,11 @@ fn dependencies(
     next: &CapturedStep<'_>,
 ) -> Result<Option<Dependencies>, ReifyError> {
     let request = request_fields(next)?;
+    if request.is_empty() {
+        return Ok(None);
+    }
     let mut result = Dependencies::new();
+    let mut responses: Vec<Option<Vec<ResponseLeaf>>> = previous.iter().map(|_| None).collect();
     for field in request {
         let mut matches = Vec::new();
         for (index, step) in previous.iter().enumerate() {
@@ -360,12 +364,19 @@ fn dependencies(
             let Some(body) = &step.frame.response_body else {
                 continue;
             };
-            let mut response = Vec::new();
-            collect_response_leaves(body, "$".into(), Vec::new(), 0, &mut response)?;
-            matches.extend(response.into_iter().filter_map(|leaf| {
+            // Populate only when the original field/step traversal reaches this body.
+            let response = match &mut responses[index] {
+                Some(response) => response,
+                slot @ None => {
+                    let mut response = Vec::new();
+                    collect_response_leaves(body, "$".into(), Vec::new(), 0, &mut response)?;
+                    slot.insert(response)
+                }
+            };
+            matches.extend(response.iter().filter_map(|leaf| {
                 let score = relationship_score(&leaf.names, &field.names);
                 (same_observed_value(&leaf.value, &field.value) && score > 0)
-                    .then_some((score, index, leaf.path))
+                    .then(|| (score, index, leaf.path.clone()))
             }));
         }
         let best = matches.iter().map(|(score, _, _)| *score).max();
@@ -389,6 +400,8 @@ fn collect_response_leaves(
     depth: usize,
     output: &mut Vec<ResponseLeaf>,
 ) -> Result<(), ReifyError> {
+    #[cfg(test)]
+    dependency_tests::record_response_visit(value, depth);
     // An unrelated response branch outside JSONPath's addressable bounds must
     // not invalidate the ordinary tools or prevent a valid captured dependency.
     if path.len() > 1024 || depth > 64 {
@@ -1089,3 +1102,6 @@ pub fn recipe_schema() -> Value {
         "additionalProperties":false
     })
 }
+
+#[cfg(test)]
+mod dependency_tests;
