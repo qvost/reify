@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import selectors
+import shutil
 import signal
 import subprocess
 import sys
@@ -692,7 +693,9 @@ class NamespaceOwnership(TestCase):
     def run_namespace(self):
         if self.inside:
             return False
-        argv = ["/usr/bin/unshare", "--user", "--map-current-user", "--keep-caps", "--net", "--pid",
+        launcher = shutil.which("unshare")
+        self.assertIsNotNone(launcher, "unshare is required for namespace ownership tests")
+        argv = [launcher, "--user", "--map-current-user", "--keep-caps", "--net", "--pid",
                 "--fork", "--kill-child=SIGKILL", "--mount-proc", "--", sys.executable, "-B",
                 str(Path(__file__).resolve()), "NamespaceOwnership." + self._testMethodName]
         record = prep.run_bounded(argv, None, {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
@@ -901,6 +904,20 @@ class NamespaceOwnership(TestCase):
 
 
 class ObservationSafety(TestCase):
+    def test_namespace_launcher_uses_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            launcher = Path(temporary) / "unshare"
+            shutil.copyfile("/usr/bin/unshare", launcher)
+            launcher.chmod(0o700)
+            case = NamespaceOwnership("test_transport_observation_preserves_managed_nonzero_exit_status")
+            case.inside = False
+            record = {"exit_code": 0, "group_cleanup": {"survivors": []},
+                      "stdout": '{"remaining_non_driver":[]}'}
+            with patch.dict(os.environ, {"PATH": temporary}), \
+                    patch.object(prep, "run_bounded", return_value=record) as run:
+                self.assertTrue(case.run_namespace())
+            self.assertEqual(run.call_args.args[0][0], str(launcher))
+
     def test_host_observation_never_reaps_unrelated_caller_child(self):
         proc = subprocess.Popen([sys.executable, "-B", "-c", "import os;os._exit(43)"])
         try:
