@@ -443,6 +443,17 @@ struct BrowserPoolInner {
     idle_ttl: Duration,
     state: Arc<Mutex<BrowserPoolState>>,
     idle_changed: Arc<Notify>,
+    #[cfg(test)]
+    reaper_waiting: Arc<Notify>,
+}
+
+impl Drop for BrowserPoolInner {
+    fn drop(&mut self) {
+        // The reaper enables its waiter while holding a strong reference to us.
+        // Final destruction therefore either wakes that registered waiter or
+        // precedes the next weak upgrade, which then fails without waiting.
+        self.idle_changed.notify_waiters();
+    }
 }
 
 struct BrowserPoolState {
@@ -450,6 +461,8 @@ struct BrowserPoolState {
     probes: usize,
     idle_since: Option<Instant>,
     reaper_started: bool,
+    #[cfg(test)]
+    reaper_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 pub(crate) struct BrowserLease {
@@ -478,8 +491,12 @@ impl BrowserPool {
                     probes: 0,
                     idle_since: None,
                     reaper_started: false,
+                    #[cfg(test)]
+                    reaper_task: None,
                 })),
                 idle_changed: Arc::new(Notify::new()),
+                #[cfg(test)]
+                reaper_waiting: Arc::new(Notify::new()),
             }),
         }
     }
@@ -490,7 +507,9 @@ impl BrowserPool {
             state.reaper_started = true;
             let weak = Arc::downgrade(&self.inner);
             let idle_ttl = self.inner.idle_ttl;
-            tokio::spawn(async move {
+            #[cfg(test)]
+            let waiting = self.inner.reaper_waiting.clone();
+            let reaper = tokio::spawn(async move {
                 loop {
                     let Some(inner) = weak.upgrade() else {
                         break;
@@ -513,6 +532,8 @@ impl BrowserPool {
                             _ = &mut notified => false,
                         }
                     } else {
+                        #[cfg(test)]
+                        waiting.notify_one();
                         notified.await;
                         false
                     };
@@ -532,6 +553,12 @@ impl BrowserPool {
                     }
                 }
             });
+            #[cfg(test)]
+            {
+                state.reaper_task = Some(reaper);
+            }
+            #[cfg(not(test))]
+            drop(reaper);
         }
 
         let dead = state

@@ -174,6 +174,64 @@ mod pool_tests {
         .unwrap();
     }
 
+    // Observe this pool's registered indefinite wait, then join its exact task.
+    // Merely checking Weak::upgrade would miss a detached task holding Notify.
+    async fn assert_reaper_exits_on_drop(pool: BrowserPool) {
+        tokio::time::timeout(Duration::from_secs(3), pool.inner.reaper_waiting.notified())
+            .await
+            .expect("reaper must reach its registered indefinite wait");
+        let task = pool.inner.state.lock().await.reaper_task.take().unwrap();
+        drop(pool);
+        tokio::time::timeout(Duration::from_secs(3), task)
+            .await
+            .expect("destroyed pool must wake and finish its own reaper")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn reaper_exits_when_pool_dropped_after_idle_expiry() {
+        let temp = Temp::new();
+        let pool = pool(temp.browser(), 10, Duration::from_millis(30));
+        let lease = pool.acquire().await.unwrap();
+        let pid = lease.process_id().unwrap();
+        drop(lease);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if pool.inner.state.lock().await.process.is_none() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("idle expiry must retire the process before pool destruction");
+        assert_reaper_exits_on_drop(pool).await;
+        wait_until_reaped(pid).await;
+    }
+
+    #[tokio::test]
+    async fn reaper_exits_when_pool_dropped_after_dirty_retirement() {
+        let temp = Temp::new();
+        let pool = pool(temp.browser(), 10, Duration::from_secs(60));
+        let mut lease = pool.acquire().await.unwrap();
+        let pid = lease.process_id().unwrap();
+        lease.context_opening();
+        drop(lease);
+        assert_reaper_exits_on_drop(pool).await;
+        wait_until_reaped(pid).await;
+    }
+
+    #[tokio::test]
+    async fn reaper_exits_when_pool_dropped_after_failed_launch() {
+        let pool = pool(
+            PathBuf::from("/does/not/exist"),
+            10,
+            Duration::from_secs(60),
+        );
+        assert!(pool.acquire().await.is_err());
+        assert_reaper_exits_on_drop(pool).await;
+    }
+
     #[tokio::test]
     async fn reuses_then_recycles_at_the_probe_limit_and_reaps_on_drop() {
         let temp = Temp::new();
