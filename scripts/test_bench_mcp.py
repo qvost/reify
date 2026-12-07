@@ -773,14 +773,18 @@ class NamespaceOwnership(TestCase):
         ticks = sum(r["cpu_ticks"] for r in final.values())
         self.assertGreater(ticks, 0)
         self.assertEqual(totals["observed_cpu_seconds"], ticks / os.sysconf("SC_CLK_TCK"))
+        available_io = [r["io"] for r in final.values() if r["io"] is not None]
+        self.assertEqual(totals["io_unsupported_identities"], len(final) - len(available_io))
         for key in totals["io"]:
-            self.assertEqual(totals["io"][key], sum(r["io"][key] for r in final.values()))
-        self.assertGreater(totals["io"]["wchar"], 0)
+            self.assertEqual(totals["io"][key], sum(r[key] for r in available_io))
+        if available_io:
+            self.assertGreater(totals["io"]["wchar"], 0)
         self.assertEqual(summary["sampled_aggregate_rss_peak_bytes"],
                          max(sum(r["rss_bytes"] for r in sample["processes"]) for sample in self.owner.samples))
         self.evidence.update(batches=2, adopted_exits=132, before_each=67, after_each=1,
                              observed_identities=133, samples=13, simultaneous_sample_max=1,
-                             final_cpu_ticks=ticks, final_io=totals["io"])
+                             final_cpu_ticks=ticks, final_io=totals["io"],
+                             final_io_unsupported_identities=totals["io_unsupported_identities"])
 
     def test_real_present_processes_and_another_parents_zombies_still_fail_guard(self):
         if self.run_namespace():
@@ -904,6 +908,30 @@ class NamespaceOwnership(TestCase):
 
 
 class ObservationSafety(TestCase):
+    def test_final_profile_counters_account_for_mixed_and_unavailable_io(self):
+        fields = ("read_bytes", "write_bytes", "rchar", "wchar")
+        for available in ((True, False, True), (False, False, False)):
+            with self.subTest(available=available):
+                owner = bench.Owner(profile=True, namespace=False)
+                records = [{"pid": os.getpid() + index + 1, "ppid": os.getpid(),
+                            "start_ticks": index + 1, "state": "Z", "comm": "fixture",
+                            "cpu_ticks": index + 2, "rss_bytes": 0, "pss_bytes": None,
+                            "io": {key: (index + 1) * 4096 for key in fields} if supported else None}
+                           for index, supported in enumerate(available)]
+                owner.remember(records)
+                with patch.object(bench, "network_bytes", return_value=None):
+                    summary = bench.profile_summary(owner, None, None)
+                totals = summary["roles"]["product_child"]
+                self.assertEqual(totals["identities"], 3)
+                self.assertEqual(totals["io_unsupported_identities"], available.count(False))
+                self.assertEqual(totals["io"], {
+                    key: sum(record["io"][key] for record in records if record["io"] is not None)
+                    for key in fields})
+                self.assertEqual(totals["observed_cpu_seconds"], 9 / os.sysconf("SC_CLK_TCK"))
+                self.assertEqual(owner.samples, [])
+                self.assertEqual(summary["sampled_max_live_processes"], 0)
+                self.assertEqual(summary["sampled_aggregate_rss_peak_bytes"], 0)
+
     def test_namespace_launcher_uses_path(self):
         with tempfile.TemporaryDirectory() as temporary:
             launcher = Path(temporary) / "unshare"
