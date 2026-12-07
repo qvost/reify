@@ -40,6 +40,99 @@ jobs:
         run: rustup show active-toolchain
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Prepare native Chromium sandbox
+        if: runner.os == 'Linux'
+        run: |
+          [[ $(id -u) != 0 ]]
+          chromium=$(readlink -f /opt/google/chrome/chrome)
+          [[ "$chromium" == /opt/google/chrome/chrome && -f "$chromium" && -x "$chromium" ]]
+          for path in "$chromium" /opt/google/chrome /opt/google /opt /; do
+            [[ $(stat -c %u "$path") == 0 ]]
+            [[ $(( 8#$(stat -c %a "$path") & 8#022 )) == 0 ]]
+          done
+          chromium_state=$(mktemp -d "$RUNNER_TEMP/reify-chromium.XXXXXX")
+          printf 'REIFY_CI_CHROMIUM_STATE=%s\n' "$chromium_state" >> "$GITHUB_ENV"
+          profile="$chromium_state/apparmor.profile"
+          cleanup_failure() {
+            status=$?
+            trap - EXIT
+            if [[ "$status" != 0 && -f "$chromium_state/profile-attempted" ]]; then
+              if sudo apparmor_parser --remove "$profile"; then
+                rm -f -- "$chromium_state/profile-attempted"
+              else
+                status=1
+              fi
+            fi
+            exit "$status"
+          }
+          trap cleanup_failure EXIT
+          printf 'CI Chromium executable: %s\n' "$chromium"
+          sha256sum "$chromium"
+          timeout --kill-after=2s 5s "$chromium" --version
+          native_sandbox() {
+            python - "$chromium" "$chromium_state" <<'PY'
+          import os
+          from pathlib import Path
+          import signal
+          import subprocess
+          import sys
+          import tempfile
+          import time
+
+          def interrupted(signum, _frame):
+              raise SystemExit(128 + signum)
+
+          signal.signal(signal.SIGINT, interrupted)
+          signal.signal(signal.SIGTERM, interrupted)
+          browser, state = sys.argv[1:]
+          profile = Path(tempfile.mkdtemp(prefix="profile-", dir=state))
+          argv = [browser, "--headless=new", "--disable-gpu", "--disable-dev-shm-usage",
+                  "--disable-extensions", "--disable-background-networking", "--no-first-run",
+                  "--no-default-browser-check", f"--user-data-dir={profile}", "--dump-dom", "about:blank"]
+          with tempfile.TemporaryFile() as stderr:
+              child = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=stderr, start_new_session=True)
+              try:
+                  deadline = time.monotonic() + 15
+                  while time.monotonic() < deadline:
+                      ended = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                      if ended is not None:
+                          break
+                      time.sleep(0.02)
+              finally:
+                  try:
+                      os.killpg(child.pid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  status = child.wait(timeout=3)
+              stderr.seek(0)
+              unavailable = b"No usable sandbox!" in stderr.read(64 * 1024)
+          if status == 0:
+              print("Native Chromium sandbox startup completed")
+          elif unavailable:
+              print("Native Chromium sandbox requires a scoped userns permission", file=sys.stderr)
+              raise SystemExit(42)
+          else:
+              raise SystemExit("Native Chromium sandbox startup failed")
+          PY
+          }
+          if native_sandbox; then
+            :
+          else
+            status=$?
+            [[ "$status" == 42 ]] || exit "$status"
+            cat > "$profile" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile reify-chromium-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} "$chromium" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            touch "$chromium_state/profile-attempted"
+            # Add fails on an attachment collision; never replace another profile.
+            sudo apparmor_parser --add "$profile"
+            native_sandbox
+          fi
+          printf 'REIFY_CHROMIUM_PATH=%s\n' "$chromium" >> "$GITHUB_ENV"
       - name: Test the workspace
         run: cargo test --locked --workspace
       - name: Deny all Clippy warnings
@@ -80,6 +173,21 @@ jobs:
           sudo apparmor_parser --add "$profile"
           profile_loaded=1
           PATH="$namespace_bin:$PATH" python scripts/test_bench_mcp.py
+      - name: Remove the scoped Chromium sandbox permission
+        if: always() && runner.os == 'Linux'
+        run: |
+          state="${REIFY_CI_CHROMIUM_STATE:-}"
+          [[ -n "$state" ]] || exit 0
+          case "$state" in
+            "$RUNNER_TEMP"/reify-chromium.*) ;;
+            *) echo 'Refusing an unexpected Chromium state path' >&2; exit 1 ;;
+          esac
+          status=0
+          if [[ -f "$state/profile-attempted" ]]; then
+            sudo apparmor_parser --remove "$state/apparmor.profile" || status=1
+          fi
+          rm -rf -- "$state" || status=1
+          exit "$status"
 
   linux-release:
     name: Linux static package and container
