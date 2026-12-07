@@ -54,7 +54,32 @@ jobs:
         run: python scripts/test_verify_clients.py
       - name: Test actual-MCP comparison contracts without network access
         if: runner.os == 'Linux'
-        run: python scripts/test_bench_mcp.py
+        run: |
+          # Ubuntu requires an executable profile for user-namespace capabilities.
+          namespace_bin=$(mktemp -d "$RUNNER_TEMP/reify-userns.XXXXXX")
+          profile="$namespace_bin/apparmor.profile"
+          profile_loaded=0
+          cleanup() {
+            status=$?
+            trap - EXIT
+            if [[ "$profile_loaded" == 1 ]]; then
+              sudo apparmor_parser --remove "$profile" || status=1
+            fi
+            rm -rf -- "$namespace_bin" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          cp -- "$(command -v unshare)" "$namespace_bin/unshare"
+          cat > "$profile" <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile reify-mcp-ci "$namespace_bin/unshare" flags=(unconfined) {
+            userns,
+          }
+          EOF
+          sudo apparmor_parser --add "$profile"
+          profile_loaded=1
+          PATH="$namespace_bin:$PATH" python scripts/test_bench_mcp.py
 
   linux-release:
     name: Linux static package and container
