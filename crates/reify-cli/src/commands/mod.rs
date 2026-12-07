@@ -341,7 +341,7 @@ pub fn configured_telemetry(cli: &Cli) -> Result<Option<ReifyTelemetry>, CliErro
 
 /// Run a checked invocation with an explicitly configured telemetry owner.
 pub async fn run_with_shutdown_and_telemetry<F>(
-    cli: Cli,
+    mut cli: Cli,
     shutdown: F,
     telemetry: Option<ReifyTelemetry>,
 ) -> Result<(), CliError>
@@ -356,6 +356,44 @@ where
         shutdown.await;
         let _ = signal.send(true);
     }));
+    let timeout = Duration::from_secs(cli.timeout);
+    let color = ui::use_color(cli.color);
+    // Remote calls use the gateway's compiler and server, not local discovery state.
+    if let Some(Command::Call {
+        url,
+        tool_name,
+        json_arguments,
+        goal,
+        gateway: Some(endpoint),
+        mount,
+        list,
+        select,
+    }) = &mut cli.command
+    {
+        let mut arguments = json_arguments.take();
+        if !select.is_empty() {
+            arguments["_select"] = serde_json::json!(select);
+        }
+        let bearer = std::env::var("REIFY_GATEWAY_TOKEN").ok();
+        let result = tokio::select! {
+            result = gateway::invoke(endpoint, url, goal.take(), tool_name.as_deref(), arguments,
+                gateway::RemoteOptions {
+                    fresh: cli.fresh,
+                    mount: mount.as_deref(),
+                    list: *list,
+                    timeout,
+                    bearer: bearer.as_deref(),
+                    allowed_api_hosts: &cli.allowed_api_hosts,
+                }) => result?,
+            _ = wait_for_shutdown(stop) => return Err(CliError::Interrupted),
+        };
+        ui::write_json(&result)?;
+        return if result["isError"].as_bool() == Some(true) {
+            Err(CliError::ToolFailed)
+        } else {
+            Ok(())
+        };
+    }
     let probe = Arc::new(configured_probe(&cli));
     let profiles_used = !cli.fresh
         && matches!(
@@ -402,8 +440,6 @@ where
     {
         reify_server::warm_profiles()?;
     }
-    let timeout = Duration::from_secs(cli.timeout);
-    let color = ui::use_color(cli.color);
     let metrics = Arc::new(Mutex::new(None));
     let builder = Arc::new(CliBuilder {
         probe: probe.clone(),
@@ -522,7 +558,7 @@ where
             tool_name,
             json_arguments,
             goal,
-            gateway,
+            gateway: _,
             mount,
             list,
             select,
@@ -534,10 +570,7 @@ where
             let result = tokio::select! {
                 result=async {
                     let options = gateway::RemoteOptions { fresh: cli.fresh, mount: mount.as_deref(), list, timeout, bearer: None, allowed_api_hosts: &cli.allowed_api_hosts };
-                    if let Some(endpoint)=gateway {
-                        let bearer = std::env::var("REIFY_GATEWAY_TOKEN").ok();
-                        gateway::invoke(&endpoint,&url,goal,tool_name.as_deref(),arguments,gateway::RemoteOptions { bearer: bearer.as_deref(), ..options }).await
-                    } else {
+                    {
                         // Mount through the trusted API so local compilation
                         // errors retain their actionable browser diagnostics.
                         let target = Target::from_url_with_allowed_api_hosts(

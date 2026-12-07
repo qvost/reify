@@ -1,0 +1,541 @@
+{
+  "experiment": "cli-remote-ab-001",
+  "date": "2026-12-07",
+  "baseline_source_revision": "d6c55348641e255bdef24ebec7833fc0539c9e2b",
+  "source_delta": [
+    "crates/reify-cli/src/commands/mod.rs"
+  ],
+  "method": {
+    "metric": "exit_observed_ns - spawn_start_ns",
+    "unit": "nanoseconds",
+    "pairs_per_workflow": 5,
+    "order": [
+      "AB",
+      "BA",
+      "AB",
+      "BA",
+      "AB"
+    ],
+    "gateway_setup_outside_remote_interval": true,
+    "runtime_limiter": "unverified"
+  },
+  "summary": {
+    "local-one-shot": {
+      "baseline": {
+        "max_ns": 8231565,
+        "median_ns": 7402314,
+        "min_ns": 7220248
+      },
+      "candidate": {
+        "max_ns": 8191643,
+        "median_ns": 7877686,
+        "min_ns": 7124240
+      },
+      "median_paired_reduction_percent": -2.991490043001293,
+      "paired_delta_ns": {
+        "max": 789329,
+        "median": 215993,
+        "min": -1107325,
+        "negative_pairs": 2
+      }
+    },
+    "remote-mount": {
+      "baseline": {
+        "max_ns": 6348731,
+        "median_ns": 4934626,
+        "min_ns": 4615755
+      },
+      "candidate": {
+        "max_ns": 3149055,
+        "median_ns": 3030196,
+        "min_ns": 3013333
+      },
+      "median_paired_reduction_percent": 36.84971980999073,
+      "paired_delta_ns": {
+        "max": -1587779,
+        "median": -1815788,
+        "min": -3335398,
+        "negative_pairs": 5
+      }
+    },
+    "remote-startup-control": {
+      "baseline": {
+        "max_ns": 5022075,
+        "median_ns": 4663499,
+        "min_ns": 3642636
+      },
+      "candidate": {
+        "max_ns": 2336364,
+        "median_ns": 2100664,
+        "min_ns": 2034592
+      },
+      "median_paired_reduction_percent": 56.23074127726089,
+      "paired_delta_ns": {
+        "max": -1541972,
+        "median": -2628907,
+        "min": -2823950,
+        "negative_pairs": 5
+      }
+    }
+  },
+  "pairs": {
+    "local-one-shot": [
+      {
+        "baseline": {
+          "complete_ns": 7220248,
+          "exit_after_json_observed_ns": 443004,
+          "stdout_json_observed_ns_from_spawn": 6777244
+        },
+        "candidate": {
+          "complete_ns": 7436241,
+          "exit_after_json_observed_ns": 382737,
+          "stdout_json_observed_ns_from_spawn": 7053504
+        },
+        "candidate_minus_baseline_ns": 215993,
+        "order": "AB",
+        "pair": 1,
+        "reduction_percent": -2.991490043001293
+      },
+      {
+        "baseline": {
+          "complete_ns": 7402314,
+          "exit_after_json_observed_ns": 374023,
+          "stdout_json_observed_ns_from_spawn": 7028291
+        },
+        "candidate": {
+          "complete_ns": 8191643,
+          "exit_after_json_observed_ns": 461946,
+          "stdout_json_observed_ns_from_spawn": 7729697
+        },
+        "candidate_minus_baseline_ns": 789329,
+        "order": "BA",
+        "pair": 2,
+        "reduction_percent": -10.663273673610712
+      },
+      {
+        "baseline": {
+          "complete_ns": 7258764,
+          "exit_after_json_observed_ns": 391998,
+          "stdout_json_observed_ns_from_spawn": 6866766
+        },
+        "candidate": {
+          "complete_ns": 7877686,
+          "exit_after_json_observed_ns": 293943,
+          "stdout_json_observed_ns_from_spawn": 7583743
+        },
+        "candidate_minus_baseline_ns": 618922,
+        "order": "AB",
+        "pair": 3,
+        "reduction_percent": -8.526548045920766
+      },
+      {
+        "baseline": {
+          "complete_ns": 8231565,
+          "exit_after_json_observed_ns": 455261,
+          "stdout_json_observed_ns_from_spawn": 7776304
+        },
+        "candidate": {
+          "complete_ns": 7124240,
+          "exit_after_json_observed_ns": 396532,
+          "stdout_json_observed_ns_from_spawn": 6727708
+        },
+        "candidate_minus_baseline_ns": -1107325,
+        "order": "BA",
+        "pair": 4,
+        "reduction_percent": 13.452180721405954
+      },
+      {
+        "baseline": {
+          "complete_ns": 8191767,
+          "exit_after_json_observed_ns": 391289,
+          "stdout_json_observed_ns_from_spawn": 7800478
+        },
+        "candidate": {
+          "complete_ns": 8065476,
+          "exit_after_json_observed_ns": 435982,
+          "stdout_json_observed_ns_from_spawn": 7629494
+        },
+        "candidate_minus_baseline_ns": -126291,
+        "order": "AB",
+        "pair": 5,
+        "reduction_percent": 1.5416820327042993
+      }
+    ],
+    "remote-mount": [
+      {
+        "baseline": {
+          "complete_ns": 4615755,
+          "exit_after_json_observed_ns": 198879,
+          "stdout_json_observed_ns_from_spawn": 4416876
+        },
+        "candidate": {
+          "complete_ns": 3027976,
+          "exit_after_json_observed_ns": 186989,
+          "stdout_json_observed_ns_from_spawn": 2840987
+        },
+        "candidate_minus_baseline_ns": -1587779,
+        "order": "AB",
+        "pair": 1,
+        "reduction_percent": 34.39911780412955
+      },
+      {
+        "baseline": {
+          "complete_ns": 5469311,
+          "exit_after_json_observed_ns": 183623,
+          "stdout_json_observed_ns_from_spawn": 5285688
+        },
+        "candidate": {
+          "complete_ns": 3030196,
+          "exit_after_json_observed_ns": 209642,
+          "stdout_json_observed_ns_from_spawn": 2820554
+        },
+        "candidate_minus_baseline_ns": -2439115,
+        "order": "BA",
+        "pair": 2,
+        "reduction_percent": 44.596385175390466
+      },
+      {
+        "baseline": {
+          "complete_ns": 4934626,
+          "exit_after_json_observed_ns": 261162,
+          "stdout_json_observed_ns_from_spawn": 4673464
+        },
+        "candidate": {
+          "complete_ns": 3149055,
+          "exit_after_json_observed_ns": 178915,
+          "stdout_json_observed_ns_from_spawn": 2970140
+        },
+        "candidate_minus_baseline_ns": -1785571,
+        "order": "AB",
+        "pair": 3,
+        "reduction_percent": 36.18452543313313
+      },
+      {
+        "baseline": {
+          "complete_ns": 6348731,
+          "exit_after_json_observed_ns": 267414,
+          "stdout_json_observed_ns_from_spawn": 6081317
+        },
+        "candidate": {
+          "complete_ns": 3013333,
+          "exit_after_json_observed_ns": 188234,
+          "stdout_json_observed_ns_from_spawn": 2825099
+        },
+        "candidate_minus_baseline_ns": -3335398,
+        "order": "BA",
+        "pair": 4,
+        "reduction_percent": 52.5364517728031
+      },
+      {
+        "baseline": {
+          "complete_ns": 4927549,
+          "exit_after_json_observed_ns": 230736,
+          "stdout_json_observed_ns_from_spawn": 4696813
+        },
+        "candidate": {
+          "complete_ns": 3111761,
+          "exit_after_json_observed_ns": 208483,
+          "stdout_json_observed_ns_from_spawn": 2903278
+        },
+        "candidate_minus_baseline_ns": -1815788,
+        "order": "AB",
+        "pair": 5,
+        "reduction_percent": 36.84971980999073
+      }
+    ],
+    "remote-startup-control": [
+      {
+        "baseline": {
+          "complete_ns": 4698844,
+          "exit_after_json_observed_ns": 179578,
+          "stdout_json_observed_ns_from_spawn": 4519266
+        },
+        "candidate": {
+          "complete_ns": 2050576,
+          "exit_after_json_observed_ns": 198098,
+          "stdout_json_observed_ns_from_spawn": 1852478
+        },
+        "candidate_minus_baseline_ns": -2648268,
+        "order": "AB",
+        "pair": 1,
+        "reduction_percent": 56.35998981877245
+      },
+      {
+        "baseline": {
+          "complete_ns": 3642636,
+          "exit_after_json_observed_ns": 207775,
+          "stdout_json_observed_ns_from_spawn": 3434861
+        },
+        "candidate": {
+          "complete_ns": 2100664,
+          "exit_after_json_observed_ns": 194116,
+          "stdout_json_observed_ns_from_spawn": 1906548
+        },
+        "candidate_minus_baseline_ns": -1541972,
+        "order": "BA",
+        "pair": 2,
+        "reduction_percent": 42.331212890884515
+      },
+      {
+        "baseline": {
+          "complete_ns": 4654118,
+          "exit_after_json_observed_ns": 238730,
+          "stdout_json_observed_ns_from_spawn": 4415388
+        },
+        "candidate": {
+          "complete_ns": 2336364,
+          "exit_after_json_observed_ns": 245834,
+          "stdout_json_observed_ns_from_spawn": 2090530
+        },
+        "candidate_minus_baseline_ns": -2317754,
+        "order": "AB",
+        "pair": 3,
+        "reduction_percent": 49.800069529822835
+      },
+      {
+        "baseline": {
+          "complete_ns": 4663499,
+          "exit_after_json_observed_ns": 326171,
+          "stdout_json_observed_ns_from_spawn": 4337328
+        },
+        "candidate": {
+          "complete_ns": 2034592,
+          "exit_after_json_observed_ns": 153913,
+          "stdout_json_observed_ns_from_spawn": 1880679
+        },
+        "candidate_minus_baseline_ns": -2628907,
+        "order": "BA",
+        "pair": 4,
+        "reduction_percent": 56.3719859273048
+      },
+      {
+        "baseline": {
+          "complete_ns": 5022075,
+          "exit_after_json_observed_ns": 248389,
+          "stdout_json_observed_ns_from_spawn": 4773686
+        },
+        "candidate": {
+          "complete_ns": 2198125,
+          "exit_after_json_observed_ns": 198387,
+          "stdout_json_observed_ns_from_spawn": 1999738
+        },
+        "candidate_minus_baseline_ns": -2823950,
+        "order": "AB",
+        "pair": 5,
+        "reduction_percent": 56.23074127726089
+      }
+    ]
+  },
+  "limitations": [
+    "External observations include process startup, complete useful work, stdout draining and observed exit; they are not disjoint internal CPU phases.",
+    "Synthetic loopback no-browser workload with isolated empty HOME/XDG and two Tokio workers. Local discovery and real mounted remote calls are separate workflows.",
+    "Startup control performs one exact synthetic MCP call; it is not the real mounted gateway workload.",
+    "No profiling or causal bottleneck attribution was authorized. Five pairs provide descriptive evidence, not a general production speedup claim.",
+    "Host has 16 logical CPUs. Preflight load was about 1.7 and one rustc process was active while the wrapper queued. Shared campaign work was serialized by the internal flock; unrelated host activity is not excluded.",
+    "All pairs retained with exact success/output/count/cache/rotation/tenant/redaction/cleanup gates unchanged."
+  ],
+  "inputs": {
+    "baseline_binary": {
+      "path": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/baseline/snapshots/reify",
+      "sha256": "961f7b935b05c10c70e856d0c8f12ad85ea374afe980ad719518508ed55bdfb5"
+    },
+    "baseline_identity": {
+      "path": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/baseline/build-identity.json",
+      "sha256": "d659a45e322ad0478a0da942d52432f233fdbd458202d6d38ad0473415486770"
+    },
+    "baseline_validation": {
+      "path": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/validate/baseline.json",
+      "sha256": "54ea47a053f193af88831c2149fa1a750d04072a0e26c27a49ad3d2d5aebaafe"
+    },
+    "candidate_binary": {
+      "path": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/candidate/snapshots/reify",
+      "sha256": "fb4f761b11f15e976f69b65ceeee41751708428db2a71e19d1df67ff7c63c1e6"
+    },
+    "candidate_identity": {
+      "path": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/candidate/build-identity.json",
+      "sha256": "1e5b7ddd7ad2ea19802015dd343ea14a67411a4f01315abdaa7a9d0527c082f7"
+    },
+    "candidate_validation": {
+      "path": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/validate/candidate.json",
+      "sha256": "3684fe95bb1651bde136e66e0d5f68f0520550485eb39049c8c1c8d3e36f9510"
+    },
+    "driver": {
+      "path": "/home/qvost/.t3/worktrees/reify/perf-cli-bridge/scripts/bench_cli_bridge.py",
+      "sha256": "de925257ef7ebe92a766dbacb91fcf5348e69daf7e6a7df38d6ac319444991ea"
+    },
+    "root_preview_commands": {
+      "path": "/home/qvost/Projects/reify/crates/reify-cli/src/commands/mod.rs",
+      "sha256": "d44a5a7f14f3389cbee0fa75b9031455d6d2919dccc5883afd3e5e022464899f"
+    },
+    "wrapper": {
+      "path": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-fast-branch-001/ab-pairs-recipe.py",
+      "sha256": "428aa47a124ba97ec42c3ce1bf9b9cde285ee7d057e23fc6a6744cc403ecf8a0"
+    }
+  },
+  "raw_receipts": [
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-01-baseline.json",
+      "schema_checks": 6,
+      "sha256": "e722a13dca468e5c4b94561f8ce847c1c852e3701c4f13cde98c91f574c2ca6c",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    },
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-01-candidate.json",
+      "schema_checks": 6,
+      "sha256": "7b4f89a092542b79ab8aab32e08cc812a1d8a41210e108c1b7604bf05907778c",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    },
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-02-baseline.json",
+      "schema_checks": 6,
+      "sha256": "8141286d64735ff1de18a28b41eac8d4b780de6e672b40216bb3f0cd71f9a61b",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    },
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-02-candidate.json",
+      "schema_checks": 6,
+      "sha256": "2f3f88409d19152047dbeaeadf9910e9794482fa7e9de998569d0c6996ca9435",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    },
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-03-baseline.json",
+      "schema_checks": 6,
+      "sha256": "06dad4db5690d2b424d140c3e2f18ab22d11ab70c130a9bcac8cadae21cfe218",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    },
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-03-candidate.json",
+      "schema_checks": 6,
+      "sha256": "4788e51f974dc76d611022b3921a9dcaf087b66a5511b521f363680ba6f40129",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    },
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-04-baseline.json",
+      "schema_checks": 6,
+      "sha256": "3a83ac8b4fd62d8507a6794eb10de93e9791b83f211bd3fa51a1bb4c590c4158",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    },
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-04-candidate.json",
+      "schema_checks": 6,
+      "sha256": "22c8e24412c838bd4c0a0376da7699d8f45ea0fd99d9e5c251c3fd5ead21f3cd",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    },
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-05-baseline.json",
+      "schema_checks": 6,
+      "sha256": "1e3731a091e42e7f43d766defcf67c6d979cac4d656939c593d6b50fefbd1450",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    },
+    {
+      "children_clean": 5,
+      "lookups": 17,
+      "receipt": "/home/qvost/Projects/reify/target/reify-evidence/performance-campaign/cli-remote-ab-001/paired/pair-05-candidate.json",
+      "schema_checks": 6,
+      "sha256": "50a7ba1578736644e43906b17ca49e4cb401e21d769d29cb253d3c7f1bc22de4",
+      "status": "passed",
+      "stub": 1,
+      "upstream": 15
+    }
+  ],
+  "acceptance": {
+    "status": "passed",
+    "failed_or_excluded_pairs": 0,
+    "input_hashes_unchanged": true,
+    "owned_product_pids_after": [],
+    "private_directories_after": []
+  },
+  "evidence": {
+    "build-receipt.json": "df108c497248fa4c771d2511c8e14110ce191e32cbfd71874e29727de9948cc3",
+    "validate-summary.json": "33392163f15d1e492d484bc2199cb12bae1aabf958f0c6bd7a66f69bf6be47e7",
+    "paired-report.md": "3dc019cdc7326ae5414048f64b0ab8e7b611ee7f31a671eca0ac767a28fb9fbf",
+    "paired-analysis.json": "955071f16e6c28c9d3780ffa1561f5a05e6cb96c2c90d7b42632c3a7b6d8e484",
+    "paired-before.json": "3ceb6834a14252e5eaf5a9d4c382c27c4280d50071f89f8562cc47ad495b0ea2",
+    "paired-after.json": "a65263048de593ce0b68992aea9cba5d26d369702177390b708a51ecdecf7cf9"
+  },
+  "source_bound_tests": {
+    "checks": [
+      {
+        "name": "clean",
+        "argv": [
+          "cargo",
+          "clean",
+          "-p",
+          "reify-probe",
+          "-p",
+          "reify-server",
+          "-p",
+          "reify-cli",
+          "--profile",
+          "dev"
+        ],
+        "exit": 0
+      },
+      {
+        "name": "remote",
+        "argv": [
+          "cargo",
+          "test",
+          "--offline",
+          "--locked",
+          "-p",
+          "reify-cli",
+          "--test",
+          "remote_call_dispatch"
+        ],
+        "exit": 0
+      },
+      {
+        "name": "call",
+        "argv": [
+          "cargo",
+          "test",
+          "--offline",
+          "--locked",
+          "-p",
+          "reify-cli",
+          "--test",
+          "call"
+        ],
+        "exit": 0
+      }
+    ],
+    "sources_unchanged": true
+  }
+}
