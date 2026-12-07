@@ -59,6 +59,7 @@ async fn browser(renderer: &SearchRenderer) -> (String, Value) {
 #[tokio::test]
 #[ignore = "requires pinned Chromium and serialized diagnostic lane"]
 async fn real_mcp_queries_reuse_process_isolate_storage_and_cancel_retires() {
+    let _guard = super::super::SEARCH_RENDER_TEST_LOCK.lock().await;
     let executable =
         std::env::var_os("REIFY_CHROMIUM_PATH").expect("explicit pinned browser required");
     let probe = ProbeEngine::with_chromium(std::path::PathBuf::from(executable));
@@ -222,6 +223,7 @@ async fn real_mcp_queries_reuse_process_isolate_storage_and_cancel_retires() {
 
 #[tokio::test]
 async fn global_admission_refuses_across_builders_without_launching() {
+    let _guard = super::super::SEARCH_RENDER_TEST_LOCK.lock().await;
     let permits = super::super::SEARCH_RENDER_SLOTS
         .try_acquire_many(2)
         .unwrap();

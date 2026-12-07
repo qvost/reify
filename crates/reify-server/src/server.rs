@@ -31,6 +31,10 @@ pub(crate) const SEARCH_RENDER_BUDGET: Duration = Duration::from_secs(12);
 static SEARCH_RENDER_SLOTS: std::sync::LazyLock<Semaphore> =
     std::sync::LazyLock::new(|| Semaphore::new(2));
 
+// These unit fixtures exercise the same process-wide admission and retention pools.
+#[cfg(test)]
+static SEARCH_RENDER_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Injectable asynchronous compiler boundary; production and fixture builders use
 /// the same mount and healing paths. No external mocking runtime is required.
 pub trait AppBuilder: Send + Sync + 'static {
@@ -989,6 +993,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn search_renderer_preserves_builder_policy_and_enabled_default_wrapper() {
+        let _guard = SEARCH_RENDER_TEST_LOCK.lock().await;
         use reify_probe::ChromiumSandbox;
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 

@@ -178,6 +178,7 @@ async fn serve_connection(
 
 #[tokio::test]
 async fn rejected_or_unanswered_disposal_retires_process_before_replacement() {
+    let _guard = crate::server::SEARCH_RENDER_TEST_LOCK.lock().await;
     for (name, disposal) in [
         ("rejected", FirstDisposal::Reject),
         ("unanswered", FirstDisposal::Ignore),
