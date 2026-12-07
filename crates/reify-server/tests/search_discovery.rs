@@ -126,7 +126,7 @@ async fn chromium_reveal_canonical_search_synthesis_and_mcp_execution_use_a_fres
                 .iter()
                 .map(|tool| tool["name"].as_str().unwrap())
                 .collect();
-            assert_eq!(names, ["reify", "search_endpoint"]);
+            assert_eq!(names, ["reify", "reify_call", "search_endpoint"]);
         } else {
             assert_ne!(body["result"]["isError"], true, "{body}");
             let text = body["result"]["content"][0]["text"].as_str().unwrap();
