@@ -148,8 +148,8 @@ disk), invalidated automatically on drift recovery, and bypassed with `--fresh`.
 `tools/call` also supports per-call `_select` field projection and surfaces root
 pagination hints when large repetitive payloads are compacted.
 
-For repeated browser-backed discovery, start the gateway with
-`reify serve --warm-browser`. This opt-in warm standby Chromium pool reuses one
+`reify serve` enables browser pooling by default. Use
+`reify serve --warm-browser=false` to disable it. The pool reuses one Chromium
 process and gives each probe a fresh incognito context. Browser-backed probes run
 one at a time; the process is recycled after 100 probes or 60 seconds idle.
 
