@@ -93,11 +93,12 @@ struct CliBuilder {
     profiles_enabled: bool,
     community_profiles: Arc<ProfileCatalog>,
     render_search: bool,
+    renderer: Arc<reify_server::server::search_renderer::SearchRenderer>,
 }
 impl AppBuilder for CliBuilder {
     fn render_document(
         &self,
-        _tenant: reify_core::tenant::TenantContext,
+        tenant: reify_core::tenant::TenantContext,
         url: url::Url,
         html: Arc<str>,
         budget: Duration,
@@ -109,13 +110,10 @@ impl AppBuilder for CliBuilder {
                 + '_,
         >,
     > {
-        Box::pin(reify_server::server::render_search_document_with_options(
-            url,
-            html,
-            budget,
-            self.render_search,
-            self.probe.chromium_options().clone(),
-        ))
+        Box::pin(
+            self.renderer
+                .render(tenant, url, html, budget, self.render_search),
+        )
     }
     fn build_for_tenant(
         &self,
@@ -134,6 +132,7 @@ impl AppBuilder for CliBuilder {
                 profiles_enabled: self.profiles_enabled,
                 community_profiles: self.community_profiles.clone(),
                 render_search: self.render_search,
+                renderer: self.renderer.clone(),
             };
             if fresh {
                 scoped.build_live_with_telemetry(target, telemetry).await
@@ -415,6 +414,9 @@ where
         profiles_enabled: !cli.fresh,
         community_profiles: community_profiles.clone(),
         render_search: cli.render_search,
+        renderer: Arc::new(reify_server::server::search_renderer::SearchRenderer::new(
+            probe.chromium_options().clone(),
+        )),
     });
     let server = ReifyServer::with_builder(builder.clone());
     let server = if let Some(Command::Serve {
@@ -820,6 +822,9 @@ mod tests {
                 profiles_enabled: false,
                 community_profiles: Arc::default(),
                 render_search: false,
+                renderer: Arc::new(reify_server::server::search_renderer::SearchRenderer::new(
+                    fixture.options(sandbox),
+                )),
             };
             let url = url::Url::parse("http://127.0.0.1:9/search?q=sandbox").unwrap();
             let html: Arc<str> = "<html><main>Search results</main></html>".into();
@@ -860,6 +865,9 @@ mod tests {
             profiles_enabled: true,
             community_profiles: Arc::default(),
             render_search: false,
+            renderer: Arc::new(reify_server::server::search_renderer::SearchRenderer::new(
+                Default::default(),
+            )),
         };
         builder
             .build(Target::new("https://news.ycombinator.com", None).unwrap())

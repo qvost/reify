@@ -433,7 +433,7 @@ impl ChromiumProcess {
 
 /// A serialized, bounded owner for one reusable headless Chromium process.
 #[derive(Clone)]
-pub(crate) struct BrowserPool {
+pub struct BrowserPool {
     inner: Arc<BrowserPoolInner>,
 }
 
@@ -465,7 +465,8 @@ struct BrowserPoolState {
     reaper_task: Option<tokio::task::JoinHandle<()>>,
 }
 
-pub(crate) struct BrowserLease {
+/// Exclusive process lease. An unacknowledged context is retired on drop.
+pub struct BrowserLease {
     state: OwnedMutexGuard<BrowserPoolState>,
     launched: bool,
     max_probes: NonZeroUsize,
@@ -476,7 +477,8 @@ pub(crate) struct BrowserLease {
 }
 
 impl BrowserPool {
-    pub(crate) fn new(
+    /// Construct a pool with fixed launch policy and bounded retention.
+    pub fn new(
         options: ChromiumLaunchOptions,
         max_probes: NonZeroUsize,
         idle_ttl: Duration,
@@ -501,7 +503,8 @@ impl BrowserPool {
         }
     }
 
-    pub(crate) async fn acquire(&self) -> Result<BrowserLease, ReifyError> {
+    /// Acquire exclusive ownership, starting a browser when necessary.
+    pub async fn acquire(&self) -> Result<BrowserLease, ReifyError> {
         let mut state = self.inner.state.clone().lock_owned().await;
         if !state.reaper_started && !self.inner.idle_ttl.is_zero() {
             state.reaper_started = true;
@@ -598,7 +601,8 @@ impl BrowserLease {
         self.launched
     }
 
-    pub(crate) fn endpoint(&self) -> Result<&Url, ReifyError> {
+    /// Borrow the leased browser endpoint.
+    pub fn endpoint(&self) -> Result<&Url, ReifyError> {
         self.state
             .process
             .as_ref()
@@ -606,11 +610,13 @@ impl BrowserLease {
             .ok_or_else(|| failure("browser pool", "lease has no process"))
     }
 
-    pub(crate) fn context_opening(&mut self) {
+    /// Mark context creation before awaiting it, including cancellation ambiguity.
+    pub fn context_opening(&mut self) {
         self.context_open = true;
     }
 
-    pub(crate) fn context_disposed(&mut self) {
+    /// Acknowledge successful disposal before allowing reuse.
+    pub fn context_disposed(&mut self) {
         self.context_open = false;
     }
 

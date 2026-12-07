@@ -1,0 +1,299 @@
+{
+  "experiment": "renderer-003-ab-001",
+  "date": "2026-12-07",
+  "scope": "Loopback actual HTTP MCP complete calls, concurrency one; five alternating blocks, ten warm calls per block and arm.",
+  "baseline_commit": "b74b9df76ab4c7f50df9318de096aaed6193683b",
+  "baseline_binary_sha256": "487657a54c1da77593488f6c624b70b3fa1b98f0ef69fadf4a3d8f0a865",
+  "candidate_binary_sha256": "18c22cce294793e1577141744cc275b82096ac2d3ef5a772f61222c7f067f8a4",
+  "accepted_manifest_sha256": "089395b66f0f4786f65d101ab6e681809ef55aed5824dee73f1b03741c380eb5",
+  "validation_sessions": 8,
+  "measurement_sessions": 40,
+  "measurement_failures": 0,
+  "results": {
+    "document": {
+      "baseline": {
+        "block_warm_medians_ms": [
+          1.8971,
+          1.7417704999999999,
+          1.7171165,
+          1.7837205,
+          1.6608465
+        ],
+        "cold_ms": [
+          8.290774,
+          8.193661,
+          7.785144,
+          6.371008,
+          7.971608
+        ],
+        "warm_range_ms": [
+          1.531937,
+          2.563443
+        ]
+      },
+      "candidate": {
+        "block_warm_medians_ms": [
+          1.8041559999999999,
+          1.772326,
+          1.7785294999999999,
+          1.704083,
+          1.7604890000000002
+        ],
+        "cold_ms": [
+          8.245861,
+          8.028708,
+          7.780057,
+          8.529779,
+          8.04252
+        ],
+        "warm_range_ms": [
+          1.430836,
+          2.339238
+        ]
+      }
+    },
+    "search": {
+      "baseline": {
+        "block_warm_medians_ms": [
+          604.5730185,
+          606.3350215,
+          614.741316,
+          609.6696035,
+          608.889967
+        ],
+        "cold_ms": [
+          1460.335871,
+          1366.218137,
+          1370.530833,
+          1359.792635,
+          1386.496278
+        ],
+        "warm_range_ms": [
+          589.354695,
+          722.332457
+        ]
+      },
+      "candidate": {
+        "block_warm_medians_ms": [
+          453.3427905,
+          453.4994325,
+          454.4326285,
+          503.2025815,
+          454.32353
+        ],
+        "cold_ms": [
+          1371.933547,
+          1467.112427,
+          1378.021349,
+          1368.810182,
+          1478.466852
+        ],
+        "warm_range_ms": [
+          449.328332,
+          554.619422
+        ]
+      }
+    },
+    "records": {
+      "baseline": {
+        "block_warm_medians_ms": [
+          2.383452,
+          2.2672295,
+          2.5900939999999997,
+          2.3493885,
+          2.7373979999999998
+        ],
+        "cold_ms": [
+          640.228432,
+          644.485929,
+          654.092496,
+          663.330698,
+          644.128059
+        ],
+        "warm_range_ms": [
+          1.609193,
+          3.168797
+        ]
+      },
+      "candidate": {
+        "block_warm_medians_ms": [
+          2.467786,
+          2.3532415,
+          2.678999,
+          2.692864,
+          2.1224740000000004
+        ],
+        "cold_ms": [
+          653.273946,
+          653.043376,
+          652.400819,
+          699.263817,
+          645.828916
+        ],
+        "warm_range_ms": [
+          1.564978,
+          3.091827
+        ]
+      }
+    }
+  },
+  "regression_gates": {
+    "document": {
+      "block_warm_ns": {
+        "baseline": [
+          1897100.0,
+          1741770.5,
+          1717116.5,
+          1783720.5,
+          1660846.5
+        ],
+        "candidate": [
+          1804156.0,
+          1772326.0,
+          1778529.5,
+          1704083.0,
+          1760489.0
+        ]
+      },
+      "median_block_warm_ns": {
+        "baseline": 1741770.5,
+        "candidate": 1772326.0
+      },
+      "status": "passed"
+    },
+    "records": {
+      "block_warm_ns": {
+        "baseline": [
+          2383452.0,
+          2267229.5,
+          2590094.0,
+          2349388.5,
+          2737398.0
+        ],
+        "candidate": [
+          2467786.0,
+          2353241.5,
+          2678999.0,
+          2692864.0,
+          2122474.0
+        ]
+      },
+      "median_block_warm_ns": {
+        "baseline": 2383452.0,
+        "candidate": 2467786.0
+      },
+      "status": "passed"
+    }
+  },
+  "retained_report_sha256": "f926a60a62f2189eaa481e9267569bc51e8bf6b8697f785e094599caf63f4dce",
+  "raw_evidence_directory": "/home/qvost/.t3/worktrees/reify/perf-feature-benchmark-audit/target/reify-evidence/renderer-003-ab-001",
+  "limitations": [
+    "Loopback fixture, anonymous rendering, concurrency one.",
+    "No demonstrated cold-latency benefit.",
+    "Configured browser lifetime is not runtime attestation in the timing campaign.",
+    "Separate lifecycle tests prove fresh-context disposal, storage isolation and cancellation retirement.",
+    "Memory benefit and stage-level causal attribution remain unverified."
+  ],
+  "separate_resource_profile": {
+    "report_sha256": "177df843192800d54ce891ec73f2593ec24999ac44b9d5a94da90d2d690e06c2",
+    "accepted_sessions": 8,
+    "search": [
+      {
+        "session": "block-0-search-baseline",
+        "interval_ms": 20,
+        "roles": {
+          "browser": {
+            "identities": 72,
+            "io": {
+              "rchar": 10362228,
+              "read_bytes": 0,
+              "wchar": 10974115,
+              "write_bytes": 12914688
+            },
+            "io_unsupported_identities": 0,
+            "observed_cpu_seconds": 4.029999999999997
+          },
+          "driver_fixture": {
+            "identities": 1,
+            "io": {
+              "rchar": 5709494,
+              "read_bytes": 0,
+              "wchar": 2580984,
+              "write_bytes": 2789376
+            },
+            "io_unsupported_identities": 0,
+            "observed_cpu_seconds": 1.24
+          },
+          "product": {
+            "identities": 1,
+            "io": {
+              "rchar": 5501781,
+              "read_bytes": 0,
+              "wchar": 6190783,
+              "write_bytes": 7491584
+            },
+            "io_unsupported_identities": 0,
+            "observed_cpu_seconds": 0.02
+          }
+        },
+        "cpu_boundary": "Observed product/browser ticks since birth, including retained exit counters; driver/fixture delta through the last observation. No child-CPU rollup is added.",
+        "memory_boundary": "Periodic product-work samples. Teardown can update final CPU/I/O without adding memory samples. Sampled peaks are lower bounds; summed RSS counts shared pages more than once.",
+        "pss_complete": false,
+        "sampled_aggregate_rss_peak_bytes": 3589148672,
+        "sampled_max_live_processes": 34,
+        "sampled_observed_pss_peak_bytes": 831415296,
+        "unsupported": [
+          "Exact exited-between-samples CPU/I/O and exact process-tree memory peaks"
+        ]
+      },
+      {
+        "session": "block-0-search-candidate",
+        "interval_ms": 20,
+        "roles": {
+          "browser": {
+            "identities": 44,
+            "io": {
+              "rchar": 5431632,
+              "read_bytes": 0,
+              "wchar": 5474596,
+              "write_bytes": 6397952
+            },
+            "io_unsupported_identities": 0,
+            "observed_cpu_seconds": 2.879999999999998
+          },
+          "driver_fixture": {
+            "identities": 1,
+            "io": {
+              "rchar": 4449596,
+              "read_bytes": 0,
+              "wchar": 1294474,
+              "write_bytes": 1372160
+            },
+            "io_unsupported_identities": 0,
+            "observed_cpu_seconds": 1.21
+          },
+          "product": {
+            "identities": 1,
+            "io": {
+              "rchar": 17978,
+              "read_bytes": 0,
+              "wchar": 9237,
+              "write_bytes": 0
+            },
+            "io_unsupported_identities": 0,
+            "observed_cpu_seconds": 0.01
+          }
+        },
+        "cpu_boundary": "Observed product/browser ticks since birth, including retained exit counters; driver/fixture delta through the last observation. No child-CPU rollup is added.",
+        "memory_boundary": "Periodic product-work samples. Teardown can update final CPU/I/O without adding memory samples. Sampled peaks are lower bounds; summed RSS counts shared pages more than once.",
+        "pss_complete": false,
+        "sampled_aggregate_rss_peak_bytes": 3588804608,
+        "sampled_max_live_processes": 33,
+        "sampled_observed_pss_peak_bytes": 843339776,
+        "unsupported": [
+          "Exact exited-between-samples CPU/I/O and exact process-tree memory peaks"
+        ]
+      }
+    ]
+  }
+}

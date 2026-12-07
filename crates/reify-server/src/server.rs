@@ -25,7 +25,11 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+pub mod search_renderer;
+
 pub(crate) const SEARCH_RENDER_BUDGET: Duration = Duration::from_secs(12);
+static SEARCH_RENDER_SLOTS: std::sync::LazyLock<Semaphore> =
+    std::sync::LazyLock::new(|| Semaphore::new(2));
 
 /// Injectable asynchronous compiler boundary; production and fixture builders use
 /// the same mount and healing paths. No external mocking runtime is required.
@@ -109,6 +113,7 @@ pub struct BrowserAppBuilder {
     community_profiles: Arc<ProfileCatalog>,
     local_profiles: Option<LocalProfileCache>,
     render_search: bool,
+    renderer: Arc<search_renderer::SearchRenderer>,
 }
 impl BrowserAppBuilder {
     /// Limit live build pipelines to two across bootstrap and recovery.
@@ -116,6 +121,9 @@ impl BrowserAppBuilder {
     /// browser reaping can lag cancellation of the owning probe future.
     pub fn new(probe: Arc<ProbeEngine>, synth: Arc<SynthEngine>) -> Self {
         Self {
+            renderer: Arc::new(search_renderer::SearchRenderer::new(
+                probe.chromium_options().clone(),
+            )),
             probe,
             synth,
             slots: Arc::new(Semaphore::new(2)),
@@ -150,7 +158,7 @@ impl BrowserAppBuilder {
 impl AppBuilder for BrowserAppBuilder {
     fn render_document(
         &self,
-        _tenant: TenantContext,
+        tenant: TenantContext,
         url: url::Url,
         html: Arc<str>,
         budget: Duration,
@@ -161,13 +169,10 @@ impl AppBuilder for BrowserAppBuilder {
                 + '_,
         >,
     > {
-        Box::pin(render_search_document_with_options(
-            url,
-            html,
-            budget,
-            self.render_search,
-            self.probe.chromium_options().clone(),
-        ))
+        Box::pin(
+            self.renderer
+                .render(tenant, url, html, budget, self.render_search),
+        )
     }
     fn local_profile_cache(&self) -> Option<LocalProfileCache> {
         self.profiles_enabled
@@ -191,6 +196,7 @@ impl AppBuilder for BrowserAppBuilder {
                 // ServerStore already decided restoration in publication order.
                 local_profiles: None,
                 render_search: self.render_search,
+                renderer: self.renderer.clone(),
             };
             if fresh {
                 scoped.build_live_with_telemetry(target, telemetry).await
@@ -359,14 +365,24 @@ pub async fn render_search_document_with_options(
     enabled: bool,
     chromium: ChromiumLaunchOptions,
 ) -> Result<Option<reify_probe::RenderedDocument>, ReifyError> {
+    render_search_document_inner(url, html, budget, enabled, chromium, None).await
+}
+
+async fn render_search_document_inner(
+    url: url::Url,
+    html: Arc<str>,
+    budget: Duration,
+    enabled: bool,
+    chromium: ChromiumLaunchOptions,
+    pool: Option<&reify_probe::process::BrowserPool>,
+) -> Result<Option<reify_probe::RenderedDocument>, ReifyError> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use reify_probe::{cdp::CdpClient, process::ChromiumProcess};
     use serde_json::json;
-    static SLOTS: std::sync::LazyLock<Semaphore> = std::sync::LazyLock::new(|| Semaphore::new(2));
     if !enabled {
         return Ok(None);
     }
-    let Ok(_permit) = SLOTS.try_acquire() else {
+    let Ok(_permit) = SEARCH_RENDER_SLOTS.try_acquire() else {
         return Ok(None);
     };
     if !matches!(url.scheme(), "http" | "https")
@@ -379,12 +395,24 @@ pub async fn render_search_document_with_options(
     }
     let budget = budget.min(SEARCH_RENDER_BUDGET);
     tokio::time::timeout(budget, async {
-        let browser = ChromiumProcess::launch_with_options(chromium).await?;
+        let mut lease = match pool {
+            Some(pool) => Some(pool.acquire().await?),
+            None => None,
+        };
+        // Any cancellation or error after acquisition retires this process.
+        if let Some(lease) = &mut lease { lease.context_opening(); }
+        let browser = if lease.is_none() { Some(ChromiumProcess::launch_with_options(chromium).await?) } else { None };
+        let endpoint = match (&lease, &browser) {
+            (Some(lease), _) => lease.endpoint()?,
+            (_, Some(browser)) => browser.endpoint(),
+            _ => return Err(failure("renderer browser unavailable")),
+        };
         let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(budget).build().map_err(|_| failure("renderer HTTP client unavailable"))?;
-        let mut cdp = CdpClient::connect(browser.endpoint().as_str()).await?;
+        let mut cdp = CdpClient::connect(endpoint.as_str()).await?;
         let mut events = cdp.take_events().ok_or_else(|| failure("renderer events unavailable"))?;
         let created = cdp.command("Target.createBrowserContext", json!({}), None).await?;
         let context = created["browserContextId"].as_str().ok_or_else(|| failure("renderer context unavailable"))?;
+        let result = async {
         let created = cdp.command("Target.createTarget", json!({"url":"about:blank", "browserContextId":context}), None).await?;
         let target = created["targetId"].as_str().ok_or_else(|| failure("renderer target unavailable"))?;
         let attached = cdp.command("Target.attachToTarget", json!({"targetId":target, "flatten":true}), None).await?;
@@ -465,6 +493,12 @@ pub async fn render_search_document_with_options(
                 }
             }
         }
+        }.await;
+        if result.is_ok() {
+            cdp.command("Target.disposeBrowserContext", json!({"browserContextId":context}), None).await?;
+            if let Some(lease) = &mut lease { lease.context_disposed(); }
+        }
+        result
     }).await.map_err(|_| failure("search rendering deadline exceeded"))?
 }
 

@@ -567,6 +567,9 @@ async fn mount(
         profiles_enabled: false,
         community_profiles: Arc::default(),
         render_search: false,
+        renderer: Arc::new(reify_server::server::search_renderer::SearchRenderer::new(
+            probe.chromium_options().clone(),
+        )),
     }));
     let serving = OwnedServer::start(server.router()).await?;
     let result = async {
