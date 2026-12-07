@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     num::NonZeroUsize,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -211,6 +211,10 @@ impl ProbeEngine {
             tenant: Default::default(),
             deep: false,
         }
+    }
+    /// Borrow the explicit executable override without discovering or launching Chromium.
+    pub fn chromium_override(&self) -> Option<&Path> {
+        self.binary.as_deref()
     }
     /// Reuse one serialized Chromium process, recycling it after the given
     /// number of probes or the idle timeout. Every probe still gets a new
@@ -1616,6 +1620,28 @@ impl Capture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn chromium_override_is_retained_by_clones_and_tenant_scoping() {
+        use reify_core::tenant::{TenantContext, TenantId};
+        let tenant = TenantContext::new(TenantId::new("renderer-config").unwrap());
+        for (engine, expected) in [
+            (ProbeEngine::new(), None),
+            (
+                ProbeEngine::with_chromium("/missing/explicit-chromium"),
+                Some(Path::new("/missing/explicit-chromium")),
+            ),
+        ] {
+            let cloned = engine.clone();
+            let configured = engine
+                .with_deep(true)
+                .with_pool(NonZeroUsize::MIN, Duration::from_secs(1));
+            let scoped = configured.for_tenant(tenant.clone());
+            for probe in [&cloned, &configured, &scoped] {
+                assert_eq!(probe.chromium_override(), expected);
+            }
+        }
+    }
+
     fn event(method: &str, params: Value) -> CdpEvent {
         CdpEvent {
             method: method.into(),

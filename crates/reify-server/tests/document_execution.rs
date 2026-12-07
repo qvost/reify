@@ -662,7 +662,7 @@ async fn search_call_with_query(
 }
 async fn search_mount(
     base: &str,
-    builder: Arc<SearchRenderer>,
+    builder: Arc<dyn reify_server::AppBuilder>,
     kind: reify_core::domain::ToolKind,
     observed: bool,
     auth: reify_core::domain::AuthContext,
@@ -1457,4 +1457,199 @@ async fn chromium_search_resource_limit_returns_an_incomplete_tool_error() {
     assert_eq!(reads.load(Ordering::SeqCst), 1);
     assert_eq!(builder.calls.load(Ordering::SeqCst), 1);
     upstream.abort();
+}
+
+mod renderer_configuration {
+    use super::*;
+    use reify_server::{AppBuilder, BrowserAppBuilder};
+    use std::{path::PathBuf, time::Duration};
+
+    struct PrivateEnvironment(PathBuf);
+    impl Drop for PrivateEnvironment {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "opt-in Chromium execution; set REIFY_CHROMIUM_PATH"]
+    async fn browser_builder_preserves_explicit_renderer_configuration() {
+        let chromium = std::env::var_os("REIFY_CHROMIUM_PATH").unwrap();
+        for case in ["explicit", "invalid", "disabled"] {
+            let private = PrivateEnvironment(
+                std::env::temp_dir().join(format!("r009-builder-{}", uuid::Uuid::new_v4())),
+            );
+            for name in ["home", "path", "tmp"] {
+                std::fs::create_dir_all(private.0.join(name)).unwrap();
+            }
+            let output = tokio::time::timeout(
+                Duration::from_secs(35),
+                tokio::process::Command::new(std::env::current_exe().unwrap())
+                    .kill_on_drop(true)
+                    .args([
+                        "--ignored",
+                        "--exact",
+                        "renderer_configuration::browser_builder_configuration_child",
+                        "--nocapture",
+                    ])
+                    .env_clear()
+                    .env("HOME", private.0.join("home"))
+                    .env("PATH", private.0.join("path"))
+                    .env("TMPDIR", private.0.join("tmp"))
+                    .env("REIFY_TEST_RENDERER_CASE", case)
+                    .env("REIFY_TEST_CHROMIUM", &chromium)
+                    .env("REIFY_RENDER_SEARCH", "1")
+                    .env(
+                        "REIFY_CHROMIUM_PATH",
+                        if case == "explicit" {
+                            std::ffi::OsStr::new("/missing/environment-chromium")
+                        } else {
+                            &chromium
+                        },
+                    )
+                    .output(),
+            )
+            .await
+            .expect("bounded builder configuration check")
+            .unwrap();
+            eprintln!("case={case}: {}", String::from_utf8_lossy(&output.stdout));
+            eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+            assert!(
+                output.status.success(),
+                "case={case}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let profiles: Vec<_> = std::fs::read_dir(private.0.join("tmp"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .filter(|name| name.to_string_lossy().starts_with("reify-chromium-"))
+                .collect();
+            assert!(profiles.is_empty(), "browser profiles remain: {profiles:?}");
+            let directory = private.0.clone();
+            drop(private);
+            assert!(!directory.exists());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "isolated child of browser_builder_preserves_explicit_renderer_configuration"]
+    async fn browser_builder_configuration_child() {
+        let case = std::env::var("REIFY_TEST_RENDERER_CASE").unwrap();
+        let chromium = PathBuf::from(std::env::var_os("REIFY_TEST_CHROMIUM").unwrap());
+        if case == "explicit" {
+            assert!(reify_probe::process::discover().is_err());
+        } else {
+            assert_eq!(reify_probe::process::discover().unwrap(), chromium);
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let base = format!("http://{address}");
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = requests.clone();
+        let mut upstream = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().fallback(axum::routing::any(move |request: Request<Body>| {
+                    let recorded = recorded.clone();
+                    async move {
+                        assert_eq!(request.method(), "GET");
+                        assert!(!request.headers().contains_key("cookie"));
+                        assert!(!request.headers().contains_key("authorization"));
+                        let path = request.uri().path();
+                        recorded.lock().unwrap().push(path.to_owned());
+                        let (mime, body) = match path {
+                            "/search.html" => ("text/html", SEARCH_SHELL),
+                            "/searchtools.js" => (
+                                "application/javascript",
+                                "window.addEventListener('load',()=>fetch('/data').then(r=>r.text()).then(t=>document.querySelector('main').innerHTML=t));",
+                            ),
+                            "/data" => (
+                                "text/html",
+                                "<h2>Search results</h2><p>Search finished, found 1 page.</p><a href='/rust'>Configured Rust reference</a>",
+                            ),
+                            _ => ("text/plain", ""),
+                        };
+                        ([("content-type", mime)], body)
+                    }
+                })),
+            )
+            .await
+            .unwrap();
+        });
+        let probe = reify_probe::ProbeEngine::with_chromium(if case == "explicit" {
+            chromium
+        } else {
+            PathBuf::from("/missing/instance-chromium")
+        });
+        let builder = Arc::new(
+            BrowserAppBuilder::new(probe.into(), reify_synth::SynthEngine::new().into())
+                .with_local_profile_cache(None)
+                .with_render_search(case != "disabled"),
+        );
+        let direct = builder
+            .render_document(
+                Default::default(),
+                format!("{base}/search.html?q=rust").parse().unwrap(),
+                Arc::from(SEARCH_SHELL),
+                Duration::from_secs(12),
+            )
+            .await;
+        match case.as_str() {
+            "explicit" => {
+                let rendered = direct.unwrap().expect("configured browser renders");
+                assert!(rendered.html.contains("Configured Rust reference"));
+                assert!(rendered.html.contains("Search finished, found 1 page."));
+            }
+            "invalid" => assert!(direct.unwrap_err().to_string().contains("spawn Chromium")),
+            "disabled" => assert_eq!(direct.unwrap(), None),
+            _ => panic!("unexpected fixture case"),
+        }
+        let (server, token) = search_mount(
+            &base,
+            builder,
+            reify_core::domain::ToolKind::DocumentReader,
+            true,
+            Default::default(),
+        )
+        .await;
+        let result = search_call(&server, &token, "application/json").await;
+        assert_eq!(result["isError"], case != "explicit", "{result}");
+        assert_eq!(result["resultType"], "complete", "{result}");
+        if case == "explicit" {
+            assert!(result.to_string().contains("Configured Rust reference"));
+            assert!(
+                result
+                    .to_string()
+                    .contains("Search finished, found 1 page.")
+            );
+        } else {
+            assert!(result.to_string().contains("Search results are incomplete"));
+            assert!(!result.to_string().contains("Configured Rust reference"));
+        }
+        let requests = requests.lock().unwrap().clone();
+        eprintln!("case={case}, requests={requests:?}, result={result}");
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|path| *path == "/search.html")
+                .count(),
+            1
+        );
+        for path in ["/searchtools.js", "/data"] {
+            assert_eq!(
+                requests.iter().filter(|request| *request == path).count(),
+                if case == "explicit" { 2 } else { 0 },
+                "rejected rendering must not fetch resources: {requests:?}"
+            );
+        }
+        tokio::task::spawn_blocking(|| {
+            reify_probe::process::wait_for_cleanup(Duration::from_secs(3))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        upstream.abort();
+        let _ = (&mut upstream).await;
+        assert!(tokio::net::TcpStream::connect(address).await.is_err());
+    }
 }

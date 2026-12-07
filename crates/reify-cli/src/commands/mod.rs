@@ -109,11 +109,12 @@ impl AppBuilder for CliBuilder {
                 + '_,
         >,
     > {
-        Box::pin(reify_server::server::render_search_document_with_policy(
+        Box::pin(reify_server::server::render_search_document_with_chromium(
             url,
             html,
             budget,
             self.render_search,
+            self.probe.chromium_override().map(ToOwned::to_owned),
         ))
     }
     fn build_for_tenant(

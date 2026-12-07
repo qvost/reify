@@ -18,6 +18,7 @@ use std::{
     collections::HashMap,
     future::Future,
     net::SocketAddr,
+    path::PathBuf,
     pin::Pin,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -160,11 +161,12 @@ impl AppBuilder for BrowserAppBuilder {
                 + '_,
         >,
     > {
-        Box::pin(render_search_document_with_policy(
+        Box::pin(render_search_document_with_chromium(
             url,
             html,
             budget,
             self.render_search,
+            self.probe.chromium_override().map(ToOwned::to_owned),
         ))
     }
     fn local_profile_cache(&self) -> Option<LocalProfileCache> {
@@ -324,6 +326,17 @@ pub async fn render_search_document_with_policy(
     budget: Duration,
     enabled: bool,
 ) -> Result<Option<reify_probe::RenderedDocument>, ReifyError> {
+    render_search_document_with_chromium(url, html, budget, enabled, None).await
+}
+
+/// Render with an explicit executable override, falling back to discovery only when absent.
+pub async fn render_search_document_with_chromium(
+    url: url::Url,
+    html: Arc<str>,
+    budget: Duration,
+    enabled: bool,
+    chromium: Option<PathBuf>,
+) -> Result<Option<reify_probe::RenderedDocument>, ReifyError> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use reify_probe::{
         cdp::CdpClient,
@@ -347,7 +360,10 @@ pub async fn render_search_document_with_policy(
     }
     let budget = budget.min(SEARCH_RENDER_BUDGET);
     tokio::time::timeout(budget, async {
-        let binary = tokio::task::spawn_blocking(discover).await.map_err(|_| failure("renderer discovery failed"))??;
+        let binary = match chromium {
+            Some(binary) => binary,
+            None => tokio::task::spawn_blocking(discover).await.map_err(|_| failure("renderer discovery failed"))??,
+        };
         let browser = ChromiumProcess::launch(&binary).await?;
         let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(budget).build().map_err(|_| failure("renderer HTTP client unavailable"))?;
         let mut cdp = CdpClient::connect(browser.endpoint().as_str()).await?;

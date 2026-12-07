@@ -253,3 +253,250 @@ async fn remote_incomplete_search_is_printed_and_exits_unsuccessfully() {
             .contains("--render-search")
     );
 }
+
+mod search_renderer_configuration {
+    use super::*;
+    use axum::{http::Request, routing::any};
+    use std::path::{Path, PathBuf};
+
+    const EXECUTION_QUERY: &str = "renderer009";
+    const RESULT: &str = "Renderer009 ownership reference";
+    const COMPLETE: &str = "Search finished, found 1 page.";
+
+    struct SearchFixture {
+        base: String,
+        requests: Arc<Mutex<Vec<String>>>,
+        task: JoinHandle<()>,
+    }
+    impl Drop for SearchFixture {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+    impl SearchFixture {
+        async fn start() -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let router = Router::new()
+                .fallback(any(search_reply))
+                .with_state(requests.clone());
+            let task = tokio::spawn(async move {
+                axum::serve(listener, router).await.unwrap();
+            });
+            Self {
+                base,
+                requests,
+                task,
+            }
+        }
+    }
+
+    async fn search_reply(
+        State(requests): State<Arc<Mutex<Vec<String>>>>,
+        request: Request<Body>,
+    ) -> Response<Body> {
+        assert_eq!(request.method(), "GET");
+        assert!(!request.headers().contains_key("cookie"));
+        assert!(!request.headers().contains_key("authorization"));
+        let uri = request.uri();
+        requests.lock().unwrap().push(uri.to_string());
+        let url = Url::parse(&format!("http://fixture{uri}")).unwrap();
+        let query = url
+            .query_pairs()
+            .find(|(name, _)| name == "query")
+            .map(|(_, value)| value.into_owned())
+            .unwrap_or_default();
+        let (mime, body) = match url.path() {
+            "/" => (
+                "text/html",
+                "<main><h1>Documentation</h1><form action='/search/docs' method='get'><input type='search' name='query' required><button>Search</button></form></main>".into(),
+            ),
+            "/search/docs" => (
+                "text/html",
+                format!(
+                    "<main><h2>Search results</h2><div id='search-results' aria-busy='true'></div></main><script src='/searchtools.js?query={query}'></script>"
+                ),
+            ),
+            "/searchtools.js" if query == EXECUTION_QUERY => (
+                "application/javascript",
+                format!(
+                    "window.addEventListener('load',()=>fetch('/result-data?query={EXECUTION_QUERY}').then(r=>r.text()).then(t=>{{const out=document.querySelector('#search-results');out.innerHTML=t;out.setAttribute('aria-busy','false');}}));"
+                ),
+            ),
+            "/searchtools.js" => ("application/javascript", String::new()),
+            "/result-data" => (
+                "text/html",
+                format!("<p class='search-summary'>{COMPLETE}</p><a href='/ownership'>{RESULT}</a>"),
+            ),
+            _ => ("text/plain", String::new()),
+        };
+        Response::builder()
+            .header("content-type", mime)
+            .body(Body::from(body))
+            .unwrap()
+    }
+
+    struct PrivateEnvironment(PathBuf);
+    impl PrivateEnvironment {
+        fn new() -> Self {
+            let path =
+                std::env::temp_dir().join(format!("reify-search-cli-{}", uuid::Uuid::new_v4()));
+            for name in ["home", "path", "tmp"] {
+                std::fs::create_dir_all(path.join(name)).unwrap();
+            }
+            Self(path)
+        }
+        fn command(&self, chromium: &Path) -> tokio::process::Command {
+            let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_reify"));
+            command
+                .kill_on_drop(true)
+                .env_clear()
+                .env("HOME", self.0.join("home"))
+                .env("XDG_CACHE_HOME", self.0.join("home/.cache"))
+                .env("XDG_CONFIG_HOME", self.0.join("home/.config"))
+                .env("PATH", self.0.join("path"))
+                .env("TMPDIR", self.0.join("tmp"))
+                .env("RUST_LOG", "warn")
+                .args([
+                    "--fresh",
+                    "--timeout",
+                    "20",
+                    "--color",
+                    "never",
+                    "--chromium",
+                ])
+                .arg(chromium);
+            command
+        }
+    }
+    impl Drop for PrivateEnvironment {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "opt-in Chromium execution; set REIFY_CHROMIUM_PATH"]
+    async fn explicit_chromium_completes_search_with_an_isolated_environment() {
+        let chromium = PathBuf::from(std::env::var_os("REIFY_CHROMIUM_PATH").unwrap());
+        for conflicting_environment in [false, true] {
+            let mut fixture = SearchFixture::start().await;
+            let private = PrivateEnvironment::new();
+            if !conflicting_environment {
+                let listing = tokio::time::timeout(
+                    Duration::from_secs(35),
+                    private
+                        .command(&chromium)
+                        .args([
+                            "call",
+                            &fixture.base,
+                            "--list",
+                            "--goal",
+                            "search discovery",
+                        ])
+                        .output(),
+                )
+                .await
+                .expect("bounded CLI discovery")
+                .unwrap();
+                assert!(
+                    listing.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&listing.stderr)
+                );
+                let listing: Value = serde_json::from_slice(&listing.stdout).unwrap();
+                let tool = listing["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|tool| tool["name"] == "search_docs")
+                    .expect("observed HTML search operation");
+                eprintln!("selected_tool={tool}");
+                let provenance = &tool["_meta"]["reify/provenance"];
+                assert_eq!(
+                    provenance["sourceEndpoint"],
+                    format!("{}/search/docs", fixture.base)
+                );
+                assert_eq!(provenance["tags"], json!(["observed", "get"]));
+                assert!(
+                    tool["description"]
+                        .as_str()
+                        .unwrap()
+                        .contains("HTML search results")
+                );
+                fixture.requests.lock().unwrap().clear();
+            }
+            let mut command = private.command(&chromium);
+            if conflicting_environment {
+                command.env(
+                    "REIFY_CHROMIUM_PATH",
+                    "/missing/renderer-environment-chromium",
+                );
+            }
+            let output = tokio::time::timeout(
+                Duration::from_secs(35),
+                command
+                    .args([
+                        "--render-search",
+                        "call",
+                        &fixture.base,
+                        "search_docs",
+                        r#"{"query":"renderer009"}"#,
+                        "--goal",
+                        "search discovery",
+                    ])
+                    .output(),
+            )
+            .await
+            .expect("bounded CLI invocation")
+            .unwrap();
+            let result: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+                panic!("{error}: {}", String::from_utf8_lossy(&output.stderr))
+            });
+            let requests = fixture.requests.lock().unwrap().clone();
+            eprintln!(
+                "conflicting_environment={conflicting_environment}, requests={requests:?}, result={result}"
+            );
+            assert!(requests.contains(&"/search/docs?query=discovery".into()));
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|uri| *uri == "/search/docs?query=renderer009")
+                    .count(),
+                1,
+                "execution must fetch a new HTML shell: {requests:?}"
+            );
+            assert!(
+                output.status.success(),
+                "explicit Chromium must complete the observed HTML search: {result}; {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(result["isError"], false, "{result}");
+            assert_eq!(result["resultType"], "complete", "{result}");
+            let text = result["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains(RESULT), "{result}");
+            assert!(text.contains(COMPLETE), "{result}");
+            assert!(!text.contains("Search results are incomplete"), "{result}");
+            for resource in [
+                "/searchtools.js?query=renderer009",
+                "/result-data?query=renderer009",
+            ] {
+                assert_eq!(requests.iter().filter(|uri| *uri == resource).count(), 1);
+            }
+            let profiles: Vec<_> = std::fs::read_dir(private.0.join("tmp"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .filter(|name| name.to_string_lossy().starts_with("reify-chromium-"))
+                .collect();
+            assert!(profiles.is_empty(), "browser profiles remain: {profiles:?}");
+            fixture.task.abort();
+            let address = fixture.base.trim_start_matches("http://");
+            let _ = (&mut fixture.task).await;
+            assert!(tokio::net::TcpStream::connect(address).await.is_err());
+            let directory = private.0.clone();
+            drop(private);
+            assert!(!directory.exists());
+        }
+    }
+}
