@@ -488,39 +488,55 @@ async fn full_dns_admission_keeps_warm_h2_usable_and_does_not_suppress_h3_recove
     assert_eq!(peer.h2_calls.load(Ordering::SeqCst), 2);
     assert_eq!(peer.h3_calls.load(Ordering::SeqCst), 1);
 }
-#[tokio::test]
+#[tokio::test(flavor = "current_thread")]
 async fn a_native_resolution_timeout_does_not_release_a_running_dns_job() {
     let peer = Peer::new().await;
     let (hold, release) = Hold::new();
+    let (entered_tx, entered_rx) = mpsc::sync_channel(1);
     let backend = hold.clone();
-    let resolver = resolver(1, move |host| backend.lookup(host));
+    let resolver = resolver(1, move |_| {
+        backend.calls.fetch_add(1, Ordering::SeqCst);
+        entered_tx.send(()).unwrap();
+        let mut open = backend.open.lock().unwrap();
+        while !*open {
+            open = backend.changed.wait(open).unwrap();
+        }
+        Ok(addresses())
+    });
     let client = client_with(&peer.client, resolver.clone());
     let mut url = peer.url.clone();
     url.set_host(Some("held.test")).unwrap();
     let origin = client.origin(&url).unwrap();
+    tokio::time::pause();
     origin.state.lock().await.hint = Some(Instant::now() + Duration::from_secs(60));
     let request = client.get(url).build().unwrap();
-    let execution = client.execute(
-        request,
-        Instant::now() + Duration::from_millis(80),
-        EarlyDataPolicy::Disabled,
-    );
-    let (result, ()) = tokio::join!(execution, async {
-        timeout(Duration::from_secs(3), hold.entered.notified())
-            .await
-            .unwrap();
-    });
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(80);
+    let mut execution = Box::pin(client.execute(request, deadline, EarlyDataPolicy::Disabled));
+    assert!(execution.as_mut().now_or_never().is_none());
+    // Block this runtime thread so virtual time cannot auto-advance while the
+    // real blocking pool starts the admitted native lookup.
+    entered_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(Instant::now(), started);
+    assert_eq!(resolver.slots.available_permits(), 0);
+    assert_eq!(hold.calls.load(Ordering::SeqCst), 1);
+    // Expire the 40 ms native opportunity, leaving the caller's 80 ms budget.
+    tokio::time::advance(Duration::from_millis(41)).await;
+    let result = execution.await;
     // The native opportunity expires while physical work is held. Cold fallback
     // cannot admit another hostname job and retains its typed local rejection.
-    assert!(matches!(
-        result,
-        Err(ReifyError::CapacityExceeded(CAPACITY))
-    ));
+    assert!(
+        matches!(result, Err(ReifyError::CapacityExceeded(CAPACITY))),
+        "expected DNS capacity rejection after native timeout, got {result:?}"
+    );
+    assert!(Instant::now() < deadline);
     assert_eq!(resolver.slots.available_permits(), 0);
     assert_eq!(hold.calls.load(Ordering::SeqCst), 1);
     assert!(origin.state.lock().await.suppressed.is_some());
+    tokio::time::resume();
     drop(release);
     available(&resolver, 1).await;
+    assert_eq!(resolver.slots.available_permits(), 1);
     assert_eq!(peer.h2_calls.load(Ordering::SeqCst), 0);
     assert_eq!(peer.h3_calls.load(Ordering::SeqCst), 0);
 }
