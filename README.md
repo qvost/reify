@@ -9,7 +9,11 @@ Most web agents burn tens of thousands of tokens clicking through rendered HTML.
 2. **Zero-browser SSR & schema synthesis:** Extracts Next.js, Nuxt, and Remix hydration payloads plus same-origin OpenAPI 3.x / Swagger 2.0 specs without launching a browser.
 3. **Managed Chromium CDP capture:** Falls back to headless Chromium for debounced SPA inputs, GraphQL, SSE, WebSockets, shadow DOM, and multi-step `workflow_*` macro synthesis.
 
-Extracted outputs are framed in `<untrusted-upstream-content>`, credentials stay isolated from tool schemas and caches, and upstream `404` / schema drift triggers passive background self-healing. Live API execution still requires network access and any credentials expected by the upstream service.
+Document text and non-JSON response text are framed in `<untrusted-upstream-content>`.
+Credentials remain in tenant-scoped process memory, separate from tool schemas.
+The disk-profile cache checks public URLs, bindings, and literals and rejects
+tool sets with declared authentication keys.
+Upstream `404` / schema drift triggers passive background self-healing. Live API execution still requires network access and any credentials expected by the upstream service.
 
 ## Start a local gateway
 

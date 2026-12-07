@@ -110,7 +110,7 @@ reify --fresh https://news.ycombinator.com 'search stories'
 reify serve --no-profile
 ```
 
-The 25 embedded profiles provide 39 typed tools, including Hacker News, GitHub,
+The 25 embedded profiles provide 40 read operations, including Hacker News, GitHub,
 Linear, DummyJSON, Wikipedia, Open-Meteo, Reddit, and Stripe. Matching goals select the
 relevant tools. Profile mounts require no browser or network discovery; private
 API calls still require credentials for the actual API origin. `reify probe`

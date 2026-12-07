@@ -37,21 +37,31 @@ module, search-form, GET-form, or script-loading signals fall back to Chromium.
 SSR gets at most 500ms or one quarter of the caller's budget; both paths share
 one overall deadline.
 
-`ssr::extract_states` recognizes nonempty JSON objects/arrays in inline script IDs
-`__NEXT_DATA__`, `__NUXT_DATA__`, `__remixContext`, and `__INITIAL_STATE__`. It also
-accepts strict JSON assignments to those globals (bare declarations, `window`,
-`self`, or `globalThis`) and `JSON.parse` with a JSON string literal. It does not
-execute JavaScript, infer unobserved endpoints, evaluate expressions, or decode
-Nuxt reference tables. The original JSON is retained. Next's Pages Router
+`ssr::extract_states` recognizes eight hydration markers: `__NEXT_DATA__`,
+`__NUXT_DATA__`, `__remixContext`, `__INITIAL_STATE__`, `__reactRouterContext`,
+`__next_f`, `__remixContext.stream`, and `__reactRouterContext.stream`. It accepts
+nonempty inline JSON state and strict JSON assignments to supported state globals
+(bare declarations, `window`, `self`, or `globalThis`), including `JSON.parse`
+with a JSON string literal. Next's Pages Router
 [documents its JSON state](https://nextjs.org/docs/messages/large-page-data);
 Nuxt's [payload reader](https://github.com/nuxt/nuxt/blob/main/packages/nuxt/src/app/composables/payload.ts)
 reads the inline `__NUXT_DATA__` script.
 
+Supported Nuxt reference tables are decoded with a depth limit of 32 and a 1 MiB
+output budget. If decoding fails, the original table is retained. The parser
+collects supported Next `__next_f.push` chunks and literal Remix and React Router
+`streamController.enqueue` strings in document order. JSON chunks are parsed;
+other chunks retain their text and boundaries. Router streams require an
+initialized global context. Nested router updates also require existing parent
+objects. Restricted function wrappers containing only supported statements are
+accepted. The parser does not execute JavaScript or infer unobserved endpoints.
+
 The scanner borrows script/attribute slices, skips comments, inactive templates,
 external scripts, strings, and raw-text elements, and avoids DOM construction. It bounds
-HTML to 8 MiB, each encoded state to 1 MiB, and output to one state per marker
-(first valid value, in document order). JavaScript object literals, streamed
-React/Remix hydration, external payloads, non-UTF-8 HTML, XHTML, and compressed
+HTML to 8 MiB and encoded input to 1 MiB per marker, shared across chunks and
+updates. At most 256 hydration updates produce at most one state per marker.
+JavaScript object literals beyond strict JSON, unsupported hydration expressions
+and stream formats, external payloads, non-UTF-8 HTML, XHTML, and compressed
 responses are left to Chromium. HTML entities inside script JSON remain untouched;
 the optional page title decodes common named and numeric entities.
 
