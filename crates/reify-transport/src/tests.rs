@@ -460,7 +460,8 @@ impl Peer {
     }
 }
 // TCP and UDP ephemeral allocation are independent. Reserve both before making
-// any other endpoint, and retry only a genuine cross-protocol fixture collision.
+// any other endpoint. Windows can deny a TCP port selected by UDP; retry that
+// pair allocation too, without treating permission errors as IPv6 unavailability.
 async fn fixture_sockets() -> (TcpListener, UdpSocket) {
     fixture_sockets_on(std::net::Ipv4Addr::LOCALHOST.into())
         .await
@@ -471,7 +472,12 @@ async fn fixture_sockets_on(ip: std::net::IpAddr) -> std::io::Result<(TcpListene
         let front = UdpSocket::bind(std::net::SocketAddr::new(ip, 0)).await?;
         match TcpListener::bind(front.local_addr().unwrap()).await {
             Ok(listener) => return Ok((listener, front)),
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse
+                    || cfg!(windows) && error.raw_os_error() == Some(10013) =>
+            {
+                continue;
+            }
             Err(error) => return Err(error),
         }
     }
