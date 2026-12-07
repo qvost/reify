@@ -20,7 +20,7 @@ import sys
 import time
 from urllib.parse import unquote, urlsplit
 
-from mcp_benchmark_fixture import (COLUMNS, FACTS, POSITIVE, RECORDS, WORKLOADS, Fixture,
+from mcp_benchmark_fixture import (COLUMNS, CONNECTION_POLICY, FACTS, POSITIVE, RECORDS, WORKLOADS, Fixture,
                                    check_requests)
 from prepare_mcp_comparator import (ARCHIVE_LIMITS, MIB, PINS, Failure, canonical, digest,
                                     file_identity, isolated_env, json_load, read_regular,
@@ -28,6 +28,7 @@ from prepare_mcp_comparator import (ARCHIVE_LIMITS, MIB, PINS, Failure, canonica
                                     wait_unreaped, kill_owned_group)
 
 VERSION = 1
+METHOD_VERSION = 2
 PROTOCOL = "2025-11-25"
 OWNED = ("scripts/bench_mcp.py", "scripts/mcp_benchmark_fixture.py",
          "scripts/prepare_mcp_comparator.py", "scripts/test_bench_mcp.py",
@@ -54,7 +55,7 @@ NORMALIZATION = {"capabilities": "<MOUNT_1>, <MOUNT_2>, in bootstrap order",
                  "framing": "sorted keys, compact separators, schema_version 1 events document"}
 LIMITS = ["Network and PID namespaces do not provide filesystem isolation or equal launch security.",
           "Playwright keeps core unsafe tools advertised. Only client calls are restricted.",
-          "Playwright Chromium sandbox is enabled. Reify retains its existing no-sandbox launch policy.",
+          "Both products explicitly request Chromium sandboxing. Effective OS sandbox protections are unverified.",
           "The process guard samples at 100 ms, can miss bursts and can overshoot; it is not an OS quota.",
           "Reify warm server search calls include each product-created fresh renderer browser.",
           "Sampled PID observations do not establish exact browser launch totals or readiness.",
@@ -1053,14 +1054,16 @@ def close_trial(owner, transport, adapter, fixture, root, trial_end):
                 stream.close()
     record["survivors"] = [r for pid, r in census().items() if pid != os.getpid()]
     record["product_exit_code"] = owner.proc.returncode if owner.proc else None
-    record["fixture"] = fixture.close() if fixture else {"not_started": True}
+    record["fixture"] = fixture.close(deadline=end) if fixture else {"not_started": True}
     for directory in ("tmp", "home"):
         shutil.rmtree(root / directory)
         (root / directory).mkdir(mode=0o700)
     record["private_roots_empty"] = all(not any((root / p).iterdir()) for p in ("tmp", "home"))
     record["normal_cleanup"] = not record["survivors"] and record["private_roots_empty"] and \
         not record.get("drain_failure") and (record["mcp_close"] in ("passed", "not_applicable")) and \
-        record["fixture"].get("listener_closed", True) and record["fixture"].get("thread_stopped", True)
+        record["fixture"].get("listener_closed", True) and record["fixture"].get("thread_stopped", True) and \
+        not any(record["fixture"].get(key, 0) for key in
+                ("active_connections", "worker_threads", "worker_failures", "accept_failures"))
     return record
 
 
@@ -1071,7 +1074,8 @@ def run_worker(spec):
     sanitizer = Sanitizer([(str(root), "<TRIAL>"), (spec["setup_root"], "<SETUP>"),
                            (spec["reify"], "<REIFY>"), (spec["chromium"], "<CHROMIUM>"),
                            (spec["tokenizer"], "<TOKENIZER>")])
-    report = {"schema_version": 1, "side": spec["side"], "workload": spec["workload"], "block": spec["block"],
+    report = {"schema_version": 1, "method_version": METHOD_VERSION,
+              "side": spec["side"], "workload": spec["workload"], "block": spec["block"],
               "mode": spec["mode"], "calls": [], "status": "failed", "limits": LIMITS}
     negative = spec["workload"] == "pending-search"
     phases = ["negative"] if negative else ["cold", "warmup"] + [f"warm-{i:02}" for i in range(spec["warm_calls"])]
@@ -1103,11 +1107,13 @@ def run_worker(spec):
                     "--config", str(root / "config.json")]
             report["overrides"] = config
         else:
-            argv = [spec["reify"], "--chromium", spec["chromium"], "--fresh", "--render-search", "--color", "never",
+            argv = [spec["reify"], "--chromium", spec["chromium"], "--chromium-sandbox", "enabled",
+                    "--fresh", "--render-search", "--color", "never",
                     "serve", "--port", "0", "--warm-browser=true"]
             report["overrides"] = {"private_store": True, "fresh_discovery": True, "render_search": True,
                                    "warm_probe_pool": True, "renderer_browser": "fresh per search execution",
-                                   "chromium_sandbox": False}
+                                   "chromium_sandbox_requested": "enabled",
+                                   "chromium_sandbox_attestation": "unverified"}
         report["launch"] = {"argv": argv, "env": env, "cwd": str(root / "output")}
         phase = "setup"
         report["host_load_start"] = list(os.getloadavg())
@@ -1219,6 +1225,10 @@ def run_worker(spec):
             report["cleanup"]["failure_class"] = "cleanup_failure"
         if fixture:
             report["fixture_requests"], report["fixture_violations"] = fixture.requests(), fixture.violations
+            if report["cleanup"].get("fixture", {}).get("capacity_rejections", 0):
+                report["status"] = "failed"
+                report["fixture_failure"] = {"phase": "fixture", "failure_class": "resource_limit",
+                                             "detail": "fixture connection admission bound"}
         if transport:
             report["protocol_ledger"] = transport.protocol
             report["events"] = transport.events
@@ -1240,7 +1250,8 @@ def run_worker(spec):
             report["accounting_failure"] = failure_record(exc, "accounting")
             report["status"] = "failed"
         safe = sanitizer.clean(report) if not sanitizer.quarantined else {
-            "schema_version": 1, "side": spec["side"], "workload": spec["workload"], "block": spec["block"],
+            "schema_version": 1, "method_version": METHOD_VERSION,
+            "side": spec["side"], "workload": spec["workload"], "block": spec["block"],
             "mode": spec["mode"], "status": "failed", "calls": [
                 {"phase": call["phase"], "outcome": call["outcome"],
                  **({"elapsed_ns": call["elapsed_ns"]} if "elapsed_ns" in call else {})}
@@ -1355,11 +1366,12 @@ def cpu_identity():
 
 def frozen_contract(args, setup):
     root = Path(args.comparator_setup).resolve()
-    return {"schema_version": 1, "source": source_identity(), "bounds": BOUNDS, "thresholds": THRESHOLDS,
+    return {"schema_version": 1, "method_version": METHOD_VERSION,
+            "source": source_identity(), "bounds": BOUNDS, "thresholds": THRESHOLDS,
             "normalization": NORMALIZATION, "protocol": PROTOCOL, "seed": 20261207,
             "order": [block_order(block) for block in range(5)], "blocks": 5,
             "calls_per_positive_session": {"cold": 1, "warmup": 1, "timed_warm": 10, "pace_ms": 100},
-            "fixture": {"records": RECORDS, "workloads": WORKLOADS,
+            "fixture": {"records": RECORDS, "workloads": WORKLOADS, "connection_policy": CONNECTION_POLICY,
                         "sha256": digest(read_regular(Path(__file__).with_name("mcp_benchmark_fixture.py"), MIB))},
             "binaries": {role: file_identity(getattr(args, role)) for role in ("reify", "chromium", "tokenizer")},
             "setup": {"sha256": digest(read_regular(root / "setup.json", 2 * MIB)), "identity": setup},
@@ -1377,7 +1389,8 @@ def frozen_contract(args, setup):
             "host": {"os": os.uname().sysname, "machine": os.uname().machine, "kernel": os.uname().release,
                      "logical_cpus": os.cpu_count(), "cpu": cpu_identity()},
             "reify_launch": {"fresh": True, "render_search": True, "warm_browser": True,
-                             "sandbox": "existing no-sandbox policy", "transport": "HTTP"},
+                             "chromium_sandbox_requested": "enabled",
+                             "chromium_sandbox_attestation": "unverified", "transport": "HTTP"},
             "tokenizer": "tiktoken-rs=0.12.1/cl100k_base/ordinary",
             "framing": {"schema_version": 1, "events": "ordered complete list/call pairs, notifications, errors and necessary artifact text"},
             "prerequisites": {"linux_namespaces": True, "filesystem_isolation": "unverified"}}
@@ -1414,7 +1427,8 @@ def main():
             "setup_error", "measurement requires an explicit experiment ID")
     root = args.output_dir.absolute()
     root.mkdir(mode=0o700)
-    reports, result, code = [], {"schema_version": 1, "mode": mode_name, "experiment_id": args.experiment_id}, 1
+    reports, result, code = [], {"schema_version": 1, "method_version": METHOD_VERSION,
+                                "mode": mode_name, "experiment_id": args.experiment_id}, 1
     safe = Sanitizer()
     try:
         setup = verify_setup(args.comparator_setup.resolve())

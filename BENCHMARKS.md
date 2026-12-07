@@ -30,9 +30,14 @@ cache, and PATH. Compilation and the baseline use the same resolved executable.
 No internet access, API key, browser account, or model inference is required at
 runtime. Unset `REIFY_BRIDGE_TOKEN`; companion credentials are rejected before
 any fixture or browser starts. HTTP clients disable proxies and redirects.
-Chromium uses the existing managed headless launcher and an isolated temporary
-profile, including its current `--no-sandbox` launch policy. Run only in an
-appropriate local environment for that existing launcher.
+Chromium uses the managed headless launcher and an isolated temporary profile.
+The current native CLI requests Chromium's platform sandbox by default for both
+benchmark sides. `--chromium-sandbox disabled` or
+`REIFY_CHROMIUM_SANDBOX=disabled` explicitly requests `--no-sandbox`; the CLI option
+overrides the environment. A startup failure does not trigger a retry with the
+sandbox disabled. Reports record the requested policy, which does not attest
+which sandbox protections the operating system actually applies. Historical
+runs below retain their original launch policies and measured values.
 
 ## Experiment
 
@@ -985,8 +990,10 @@ and gate logs are in `/home/qvost/.cache/reify-targets/v02-audit/`.
 `scripts/bench_mcp.py` compares two external MCP products on four local anonymous
 GET scenarios. It uses Reify's HTTP MCP endpoint and the actual published
 Microsoft Playwright MCP CLI over stdio. This is a separate report format,
-`schema_version: 1`. The native benchmark formats and historical results above
-remain separate. Functional validation supplies no latency benefit or ranking.
+`schema_version: 1`, with an explicit `method_version: 2` in current contracts
+and experiment/session reports. Earlier contracts without this field are method
+version 1. The native benchmark formats and historical results above remain
+separate. Functional validation supplies no latency benefit or ranking.
 
 The tooling requires Linux user, network and PID namespaces, `unshare`, `ip`,
 Python 3, supplied Node 24.12.0 and npm 11.6.2, and supplied Chrome for Testing
@@ -1047,6 +1054,25 @@ busy without completion, rows or a generation. Its report separates discovery,
 actual pending execution, expected refusal, false completion and driver failures.
 A discovery rejection or harness deadline does not pass the negative control.
 
+Method 2 gives each fixture at most eight admitted handler connections, a listen
+backlog of eight, and one transient accepted connection. An excess accepted
+socket is closed without parsing a request, starting a handler, or recording GET
+work. Both products use the same policy. The existing one-second read timeout,
+request limits, route authority, response bytes and oracles are preserved.
+Fixture close stops admission, closes owned sockets and joins owned threads
+against one two-second deadline, shortened by any remaining trial deadline.
+Success requires zero admission rejections, no unexpected fixture failures, and
+no owned connections or threads remaining. Capacity exhaustion fails the session
+as a resource limit even when useful calls otherwise pass.
+
+Method 1 handled accepted connections serially. The retained search diagnosis
+observed an idle accepted connection delaying useful requests for approximately
+one second. Those historical search timings include that fixture wait. Method 2
+changes the benchmark method; a lower duration alone would not establish a
+product speedup. It requires new functional validation and a newly frozen
+manifest before measurement. Method-1 manifests cannot authorize method-2 runs.
+No method-2 performance result is reported here.
+
 The driver initializes protocol 2025-11-25 and retains the full actual catalog.
 Reify bootstraps the fixed goal, selects a unique returned schema/provenance and
 calls ordinary `reify_call` with the returned mount and name. Playwright uses no
@@ -1057,14 +1083,18 @@ fallback snapshot, and browser close. Complete automatic output is consumed
 before another action. A necessary linked snapshot is read in full. No evaluate,
 unsafe code, private API shortcut or invented element reference is allowed.
 
-Effective comparator overrides include isolated headless Chromium with its
+Effective comparator overrides request isolated headless Chromium with its
 sandbox enabled, a 1280 by 720 viewport, downloads disabled, blocked service
 workers, no granted permissions, strict TLS, fixture-origin filtering, full
 snapshots, private output and an 8 MiB output setting. Action and expect timeouts
 are 5 seconds, navigation 15 seconds, settle 500 ms and idle 60 seconds. These
-overrides are distinct from the no-extra-capabilities catalog. Reify retains its
-existing launch security and fresh renderer browser per search execution. That
-renderer startup counts inside warm server call latency.
+overrides are distinct from the no-extra-capabilities catalog. Current Reify
+managed launches request the enabled sandbox by default, with the explicit CLI
+or environment opt-out described above. The historical actual-MCP method-1 runs
+used Reify's then-existing `--no-sandbox` policy while Playwright explicitly
+requested its enabled sandbox. Neither setting attests effective OS isolation.
+Reify uses a fresh renderer browser per search execution, and that startup
+counts inside warm server call latency.
 
 Each independent session runs as PID 1 inside fresh combined user, network and
 PID namespaces. Netlink checks require only loopback interfaces and routes. Both

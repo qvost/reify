@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Network-free contracts for the actual-MCP tooling, including hostile streams."""
 
+from contextlib import contextmanager
+import errno
+import http.client
 import io
 import json
 import os
@@ -8,6 +11,7 @@ from pathlib import Path
 import selectors
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tarfile
@@ -502,7 +506,7 @@ class Streams(TestCase):
 
 
 class RecoveryContracts(TestCase):
-    def worker_pacing(self, mode, warm_calls=1):
+    def worker_pacing(self, mode, warm_calls=1, fixture_cleanup=None, side="playwright"):
         actual_pump = bench.Transport.pump
         clock, dispatched, armed, injected = [100.0], [], [], []
         class Transport:
@@ -510,6 +514,7 @@ class RecoveryContracts(TestCase):
                 self.trial_end, self.owner = trial_end, SimpleNamespace(profile=False, observe=lambda: None)
                 self.events, self.protocol, self.outstanding = [], [], None
                 self.streams, self.alive = {"stdout": bytearray(), "stderr": bytearray()}, True
+                self.endpoint = "http://127.0.0.1:12346/mcp"
                 self.output_root = None
                 def select(timeout):
                     clock[0] += timeout
@@ -533,6 +538,12 @@ class RecoveryContracts(TestCase):
             def solve(self):
                 dispatched.append(self.transport.phase)
                 return envelope(), None
+        class ReifyAdapter(Adapter):
+            def __init__(self, transport, catalog, sanitizer, obj):
+                super().__init__(transport)
+                self.sanitizer, self.tool = sanitizer, {"name": "test_read_only"}
+            def setup(self):
+                self.sanitizer.bootstrap({"result": {"structuredContent": {"mount": "test-policy-capability"}}})
         with tempfile.TemporaryDirectory() as temporary:
             obj = bare_fixture("document")
             original_arm = obj.arm
@@ -546,7 +557,7 @@ class RecoveryContracts(TestCase):
                 if mode == "finished_task" and armed[-1] == "warmup":
                     clock[0] = 144.999
                 return {"authority_ok": True, "fresh_work": True}
-            spec = {"root": temporary, "side": "playwright", "mode": "validate", "block": 0,
+            spec = {"root": temporary, "side": side, "mode": "validate", "block": 0,
                     "workload": "document", "warm_calls": warm_calls, "setup_root": "/setup",
                     "setup": {"node": {"path": "/node"}}, "reify": "/reify",
                     "chromium": "/chromium", "tokenizer": "/tokenizer"}
@@ -554,8 +565,10 @@ class RecoveryContracts(TestCase):
                     patch.object(bench, "Fixture", return_value=obj), \
                     patch.object(bench.subprocess, "Popen", return_value=SimpleNamespace(pid=123, poll=lambda: None)), \
                     patch.object(bench, "Transport", Transport), patch.object(bench, "Playwright", Adapter), \
+                    patch.object(bench, "Reify", ReifyAdapter), \
                     patch.object(bench, "census", return_value={123: {"start_ticks": 1}}), \
-                    patch.object(bench, "close_trial", return_value={"normal_cleanup": True}), \
+                    patch.object(bench, "close_trial", return_value={"normal_cleanup": True,
+                        **({"fixture": fixture_cleanup} if fixture_cleanup is not None else {})}), \
                     patch.object(bench, "account_context", return_value={}), \
                     patch.object(bench, "check_answer", return_value={"complete": True}), \
                     patch.object(bench, "check_requests", side_effect=requests), \
@@ -563,6 +576,53 @@ class RecoveryContracts(TestCase):
                     patch.object(bench.time, "monotonic_ns", side_effect=lambda: int(clock[0] * 1_000_000_000)):
                 code = bench.run_worker(spec)
             return code, json.loads((Path(temporary) / "report.json").read_bytes()), dispatched, armed
+
+    def test_worker_requests_enabled_sandbox_without_inheriting_host_opt_out(self):
+        for side in ("reify", "playwright"):
+            with self.subTest(side=side), patch.dict(os.environ, {"REIFY_CHROMIUM_SANDBOX": "disabled"}):
+                code, report, dispatched, _ = self.worker_pacing("normal", side=side)
+                self.assertEqual(code, 0)
+                self.assertEqual(report["schema_version"], 1)
+                self.assertEqual(report["method_version"], 2)
+                self.assertEqual(dispatched, ["cold", "warmup", "warm-00"])
+                self.assertNotIn("REIFY_CHROMIUM_SANDBOX", report["launch"]["env"])
+                if side == "reify":
+                    argv = report["launch"]["argv"]
+                    self.assertEqual(argv.count("--chromium-sandbox"), 1)
+                    self.assertEqual(argv[argv.index("--chromium-sandbox") + 1], "enabled")
+                    self.assertEqual(report["overrides"]["chromium_sandbox_requested"], "enabled")
+                    self.assertEqual(report["overrides"]["chromium_sandbox_attestation"], "unverified")
+                else:
+                    self.assertIs(report["overrides"]["browser"]["launchOptions"]["chromiumSandbox"], True)
+
+    def test_frozen_contract_records_requested_policy_and_rejects_prior_launch_claim(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "setup.json").write_text("{}")
+            for name in ("reify", "chromium", "tokenizer"):
+                (root / name).write_bytes(name.encode())
+            args = SimpleNamespace(comparator_setup=root, **{name: root / name for name in
+                                   ("reify", "chromium", "tokenizer")})
+            with patch.object(bench, "source_identity", return_value={"head": "current-policy"}):
+                contract = bench.frozen_contract(args, {})
+            self.assertEqual(contract["schema_version"], 1)
+            self.assertEqual(contract["method_version"], 2)
+            self.assertEqual(contract["reify_launch"]["chromium_sandbox_requested"], "enabled")
+            self.assertEqual(contract["reify_launch"]["chromium_sandbox_attestation"], "unverified")
+            self.assertIs(contract["comparator_overrides"]["browser"]["launchOptions"]["chromiumSandbox"], True)
+            self.assertEqual(contract["fixture"]["connection_policy"], fixture.CONNECTION_POLICY)
+            outcomes = [{"side": side, "workload": workload, "status": "passed",
+                         "execution_exercised": True, "expected_refusal": True}
+                        for side in ("reify", "playwright") for workload in fixture.WORKLOADS]
+            manifest = {"schema_version": 1, "contract": contract,
+                        "validation": {"accepted": True, "outcomes": outcomes}}
+            bench.validate_manifest(manifest, contract)
+            prior_contract = json.loads(prep.canonical(contract))
+            prior_contract["reify_launch"].pop("chromium_sandbox_requested")
+            prior_contract["reify_launch"].pop("chromium_sandbox_attestation")
+            prior_contract["reify_launch"]["sandbox"] = "existing no-sandbox policy"
+            manifest["contract"] = prior_contract
+            self.fails("setup_error", bench.validate_manifest, manifest, contract)
 
     def test_pacing_scheduling_expiry_is_normal_on_actual_worker_path(self):
         for mode in ("normal", "finished_task"):
@@ -573,6 +633,14 @@ class RecoveryContracts(TestCase):
                 self.assertEqual(armed, dispatched)
                 self.assertEqual([c["outcome"] for c in report["calls"]], ["passed"] * 3)
                 self.assertEqual(report["calls"][-1]["elapsed_ns"], 0)
+
+    def test_fixture_admission_rejection_prevents_successful_session_acceptance(self):
+        code, report, dispatched, _ = self.worker_pacing("normal", fixture_cleanup={"capacity_rejections": 1})
+        self.assertEqual(code, 1)
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(dispatched, ["cold", "warmup", "warm-00"])
+        self.assertEqual([call["outcome"] for call in report["calls"]], ["passed"] * 3)
+        self.assertEqual(report["fixture_failure"]["failure_class"], "resource_limit")
 
     def test_between_phase_failures_keep_all_planned_calls_without_attempting_warm(self):
         for mode, kind in (("trial", "harness_deadline"), ("stream", "resource_limit"), ("arm", "protocol_error")):
@@ -974,6 +1042,214 @@ class ObservationSafety(TestCase):
         owner.samples = [{}] * 33001
         self.assertEqual(self.fails("resource_limit", owner.observe, True).detail, "profile sample bound")
         self.assertEqual(len(owner.samples), 33001)
+
+
+class FixtureConnections(unittest.TestCase):
+    def test_dispatch_failure_is_retained_and_the_accepted_socket_is_closed(self):
+        dispatch = fixture.BoundedHTTPServer.process_request
+        attempts = []
+
+        def fail_once(server, request, address):
+            attempts.append(True)
+            if len(attempts) == 1:
+                raise RuntimeError("injected dispatch failure")
+            return dispatch(server, request, address)
+
+        with patch.object(fixture.BoundedHTTPServer, "process_request", fail_once):
+            obj = fixture.Fixture("document")
+            connection = http.client.HTTPConnection("127.0.0.1", obj.server.server_port, timeout=2)
+            try:
+                with socket.create_connection(("127.0.0.1", obj.server.server_port), timeout=2) as first:
+                    self.assertEqual(first.recv(1), b"")
+                oracle, baseline = obj.arm("dispatch-proof")
+                connection.request("GET", "/document")
+                response = connection.getresponse()
+                body = response.read()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(body, obj.render("/document")[2])
+                self.assertIn(oracle["generation"].encode(), body)
+                self.assertEqual([record["target"] for record in obj.requests(baseline)], ["/document"])
+            finally:
+                connection.close()
+                cleanup = obj.close()
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(cleanup["worker_failures"], 1)
+        self.assertTrue(cleanup["thread_stopped"])
+        self.assertTrue(cleanup["listener_closed"])
+        self.assertEqual(cleanup["active_connections"], 0)
+        self.assertEqual(cleanup["worker_threads"], 0)
+
+    def test_accept_failure_is_retained_after_a_fresh_successful_get(self):
+        accept = fixture.HTTPServer.get_request
+        attempts = []
+
+        def fail_once(server):
+            attempts.append(True)
+            if len(attempts) == 1:
+                raise OSError(errno.EMFILE, "injected accept failure")
+            return accept(server)
+
+        with patch.object(fixture.HTTPServer, "get_request", fail_once):
+            obj = fixture.Fixture("document")
+            connection = http.client.HTTPConnection("127.0.0.1", obj.server.server_port, timeout=2)
+            try:
+                oracle, baseline = obj.arm("accept-proof")
+                connection.request("GET", "/document")
+                response = connection.getresponse()
+                body = response.read()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(body, obj.render("/document")[2])
+                self.assertIn(oracle["generation"].encode(), body)
+                self.assertEqual([record["target"] for record in obj.requests(baseline)], ["/document"])
+            finally:
+                connection.close()
+                cleanup = obj.close()
+        self.assertGreaterEqual(len(attempts), 2)
+        self.assertEqual(cleanup["accept_failures"], 1)
+        self.assertTrue(cleanup["thread_stopped"])
+        self.assertTrue(cleanup["listener_closed"])
+        self.assertEqual(cleanup["active_connections"], 0)
+        self.assertEqual(cleanup["worker_threads"], 0)
+
+    @contextmanager
+    def held_handlers(self, count):
+        """Hold real accepted handlers before their normal one-second read."""
+        entered = threading.Condition()
+        release, expired = threading.Event(), threading.Event()
+        state = {"entered": 0, "clients": []}
+        make_handler = fixture.Fixture.handler
+
+        def handler(obj):
+            base = make_handler(obj)
+
+            class HeldHandler(base):
+                def handle_one_request(self):
+                    with entered:
+                        state["entered"] += 1
+                        held = state["entered"] <= count
+                        entered.notify_all()
+                    if held and not release.wait(5):
+                        expired.set()
+                    return super().handle_one_request()
+
+            return HeldHandler
+
+        with patch.object(fixture.Fixture, "handler", handler):
+            obj = fixture.Fixture("search")
+            state.update(fixture=obj, entered_condition=entered,
+                         release=release, expired=expired)
+            try:
+                yield state
+            finally:
+                release.set()
+                for client in state["clients"]:
+                    client.close()
+                state["cleanup"] = obj.close()
+
+    def connect_idle(self, state):
+        obj = state["fixture"]
+        client = socket.create_connection(("127.0.0.1", obj.server.server_port), timeout=2)
+        state["clients"].append(client)
+        return client
+
+    def test_real_get_completes_while_first_accepted_idle_handler_is_held(self):
+        result, done = {}, threading.Event()
+        worker = None
+        with self.held_handlers(1) as state:
+            self.connect_idle(state)
+            with state["entered_condition"]:
+                self.assertTrue(state["entered_condition"].wait_for(lambda: state["entered"] == 1, 2))
+            obj = state["fixture"]
+            oracle, baseline = obj.arm("proof")
+
+            def get():
+                connection = http.client.HTTPConnection("127.0.0.1", obj.server.server_port, timeout=2)
+                try:
+                    connection.request("GET", "/search/data?q=kitchen")
+                    response = connection.getresponse()
+                    result.update(status=response.status, body=response.read(),
+                                  before_release=not state["release"].is_set())
+                except Exception as exc:
+                    result["failure"] = type(exc).__name__
+                finally:
+                    connection.close()
+                    done.set()
+
+            worker = threading.Thread(target=get, daemon=True)
+            worker.start()
+            try:
+                self.assertTrue(done.wait(3), "useful GET waited for the idle handler release")
+                self.assertNotIn("failure", result)
+                self.assertTrue(result["before_release"])
+                self.assertFalse(state["release"].is_set())
+                self.assertFalse(state["expired"].is_set())
+                self.assertEqual(result["status"], 200)
+                self.assertEqual(result["body"], obj.render("/search/data?q=kitchen")[2])
+                self.assertIn(oracle["generation"].encode(), result["body"])
+                self.assertEqual([r["target"] for r in obj.requests(baseline)], ["/search/data?q=kitchen"])
+                self.assertFalse(obj.violations)
+            finally:
+                state["release"].set()
+                worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(state["cleanup"]["listener_closed"])
+        self.assertTrue(state["cleanup"]["thread_stopped"])
+
+    def test_capacity_rejects_without_another_worker_and_close_owns_idle_sockets(self):
+        with self.held_handlers(8) as state:
+            obj = state["fixture"]
+            for count in range(1, 9):
+                self.connect_idle(state)
+                with state["entered_condition"]:
+                    self.assertTrue(state["entered_condition"].wait_for(
+                        lambda: state["entered"] == count, 2))
+            workers = obj.server.workers()
+            self.assertEqual(len(workers), 8)
+            rejected = self.connect_idle(state)
+            try:
+                self.assertEqual(rejected.recv(1), b"")
+            except ConnectionResetError:
+                pass
+            self.assertEqual(state["entered"], 8)
+            self.assertEqual(len(obj.server.workers()), 8)
+            stats = obj.server.connection_state()
+            self.assertEqual(stats["active_connections"], 8)
+            self.assertEqual(stats["capacity_rejections"], 1)
+            self.assertEqual(stats["max_active_connections"], 8)
+            self.assertFalse(obj.requests())
+            self.assertFalse(state["expired"].is_set())
+            state["release"].set()
+            cleanup = obj.close()
+            self.assertTrue(cleanup["listener_closed"])
+            self.assertTrue(cleanup["thread_stopped"])
+            self.assertEqual(cleanup["active_connections"], 0)
+            self.assertEqual(cleanup["worker_threads"], 0)
+            self.assertEqual(cleanup["worker_failures"], 0)
+            self.assertEqual(cleanup["accept_failures"], 0)
+            self.assertFalse(any(worker.is_alive() for worker in workers))
+            for client in state["clients"]:
+                try:
+                    self.assertEqual(client.recv(1), b"")
+                except ConnectionResetError:
+                    pass
+            self.assertEqual(obj.close(), cleanup)
+        self.assertEqual(state["cleanup"], cleanup)
+
+    def test_close_reports_a_held_worker_when_its_deadline_has_expired(self):
+        with self.held_handlers(1) as state:
+            self.connect_idle(state)
+            with state["entered_condition"]:
+                self.assertTrue(state["entered_condition"].wait_for(lambda: state["entered"] == 1, 2))
+            obj = state["fixture"]
+            incomplete = obj.close(deadline=time.monotonic())
+            self.assertTrue(incomplete["listener_closed"])
+            self.assertEqual(incomplete["worker_threads"], 1)
+            self.assertEqual(incomplete["active_connections"], 1)
+            state["release"].set()
+            complete = obj.close()
+            self.assertTrue(complete["thread_stopped"])
+            self.assertEqual(complete["worker_threads"], 0)
+            self.assertEqual(complete["active_connections"], 0)
 
 
 class Archives(TestCase):

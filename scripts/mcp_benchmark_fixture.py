@@ -8,7 +8,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import re
 import secrets
+import socket
 import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 
 RECORDS = (
@@ -28,6 +30,123 @@ WORKLOADS = {
     "pending-search": {"path": "/search", "goal": "search inventory", "input": "kitchen"},
 }
 POSITIVE = ("document", "search", "records")
+CONNECTION_POLICY = {"admitted_handlers": 8, "listen_backlog": 8,
+                     "transient_accepts": 1, "read_timeout_seconds": 1,
+                     "accept_poll_seconds": 0.05, "close_seconds": 2,
+                     "excess": "close without parsing or starting a handler"}
+
+
+class BoundedHTTPServer(HTTPServer):
+    """Own every admitted connection and worker without blocking the accept loop."""
+    request_queue_size = CONNECTION_POLICY["listen_backlog"]
+
+    def __init__(self, address, handler):
+        self.ownership = threading.Lock()
+        self.closing = threading.Event()
+        self.active, self.owned_workers = set(), set()
+        self.capacity_rejections = self.max_active_connections = 0
+        self.worker_failures = self.accept_failures = 0
+        super().__init__(address, handler)
+        self.timeout = CONNECTION_POLICY["accept_poll_seconds"]
+
+    def get_request(self):
+        try:
+            return super().get_request()
+        except OSError:
+            # BaseServer consumes accept errors before serve() can observe them.
+            with self.ownership:
+                if not self.closing.is_set():
+                    self.accept_failures += 1
+            raise
+
+    def handle_error(self, request, address):
+        # BaseServer also consumes dispatch failures after accepting a socket.
+        with self.ownership:
+            self.worker_failures += 1
+
+    def workers(self):
+        with self.ownership:
+            self.owned_workers = {worker for worker in self.owned_workers if worker.is_alive()}
+            return list(self.owned_workers)
+
+    def connection_state(self):
+        with self.ownership:
+            return {"active_connections": len(self.active),
+                    "worker_threads": sum(worker.is_alive() for worker in self.owned_workers),
+                    "capacity_rejections": self.capacity_rejections,
+                    "max_active_connections": self.max_active_connections,
+                    "worker_failures": self.worker_failures, "accept_failures": self.accept_failures}
+
+    @staticmethod
+    def close_connection(request):
+        try:
+            request.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        request.close()
+
+    def process_request(self, request, address):
+        with self.ownership:
+            self.owned_workers = {worker for worker in self.owned_workers if worker.is_alive()}
+            if not self.closing.is_set() and len(self.owned_workers) < CONNECTION_POLICY["admitted_handlers"]:
+                self.active.add(request)
+                self.max_active_connections = max(self.max_active_connections, len(self.active))
+                worker = threading.Thread(target=self.serve_request, args=(request, address), daemon=True)
+                self.owned_workers.add(worker)
+                try:
+                    worker.start()
+                    return
+                except RuntimeError:
+                    self.owned_workers.remove(worker)
+                    self.active.remove(request)
+                    self.worker_failures += 1
+            elif not self.closing.is_set():
+                self.capacity_rejections += 1
+        self.close_connection(request)
+
+    def serve_request(self, request, address):
+        try:
+            self.finish_request(request, address)
+        except (ConnectionError, TimeoutError):
+            pass
+        except OSError:
+            with self.ownership:
+                if not self.closing.is_set():
+                    self.worker_failures += 1
+        except Exception:
+            with self.ownership:
+                self.worker_failures += 1
+        finally:
+            self.close_connection(request)
+            with self.ownership:
+                self.active.remove(request)
+
+    def serve(self):
+        while not self.closing.is_set():
+            try:
+                self.handle_request()
+            except Exception as exc:
+                with self.ownership:
+                    if not self.closing.is_set() or not isinstance(exc, (OSError, ValueError)):
+                        self.accept_failures += 1
+                break
+
+    def close_owned(self, accept_thread, deadline=None):
+        end = time.monotonic() + CONNECTION_POLICY["close_seconds"]
+        if deadline is not None:
+            end = min(end, deadline)
+        with self.ownership:
+            self.closing.set()
+            requests = list(self.active)
+        self.server_close()
+        for request in requests:
+            self.close_connection(request)
+        accept_thread.join(max(0, end - time.monotonic()))
+        for worker in self.workers():
+            worker.join(max(0, end - time.monotonic()))
+        state = self.connection_state()
+        return {"listener_closed": self.fileno() == -1,
+                "thread_stopped": not accept_thread.is_alive(), **state}
 
 
 def expected_answer(workload, marker):
@@ -93,10 +212,9 @@ class Fixture:
         self.lock = threading.Lock()
         self.ledger, self.violations = [], []
         self.phase, self.marker, self.baseline = "discovery", secrets.token_hex(16), 0
-        self.server = HTTPServer(("127.0.0.1", 0), self.handler())
+        self.server = BoundedHTTPServer(("127.0.0.1", 0), self.handler())
         self.origin = "http://127.0.0.1:" + str(self.server.server_port)
-        self.thread = threading.Thread(target=self.server.serve_forever,
-                                       kwargs={"poll_interval": 0.05}, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve, daemon=True)
         self.thread.start()
 
     def arm(self, phase):
@@ -108,11 +226,8 @@ class Fixture:
         with self.lock:
             return list(self.ledger[baseline:])
 
-    def close(self):
-        self.server.shutdown()
-        self.thread.join(timeout=1)
-        self.server.server_close()
-        return {"listener_closed": self.server.fileno() == -1, "thread_stopped": not self.thread.is_alive()}
+    def close(self, deadline=None):
+        return self.server.close_owned(self.thread, deadline)
 
     def render(self, target):
         url = urlsplit(target)
@@ -178,7 +293,7 @@ class Fixture:
             protocol_version = "HTTP/1.1"
 
             def handle_one_request(self):
-                self.connection.settimeout(1)
+                self.connection.settimeout(CONNECTION_POLICY["read_timeout_seconds"])
                 super().handle_one_request()
 
             def do_GET(self):
