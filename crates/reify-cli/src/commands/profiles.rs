@@ -234,6 +234,7 @@ pub fn install(
         )),
         fs::TryLockError::Error(error) => error.into(),
     })?;
+    let lock = InstallationLock(lock);
     let mut state = read_state(paths)?;
     let mut changed = true;
     if let Some(record) = state
@@ -290,6 +291,16 @@ fn private_file(options: &mut OpenOptions) {
     #[cfg(not(unix))]
     let _ = options;
 }
+struct InstallationLock(File);
+
+impl Drop for InstallationLock {
+    fn drop(&mut self) {
+        // A duplicated or inherited descriptor can retain the open file description.
+        // Release ownership at the operation boundary, before closing our file.
+        let _ = self.0.unlock();
+    }
+}
+
 struct AtomicFile {
     path: PathBuf,
     file: Option<File>,
@@ -427,4 +438,54 @@ pub(super) async fn pull(
     tokio::task::spawn_blocking(move || install(&paths, &options.domain, &envelope, Utc::now()))
         .await
         .map_err(|_| failure("profile installation worker failed"))?
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installation_lock_releases_ownership_while_a_duplicate_descriptor_remains_open()
+    -> Result<(), Box<dyn std::error::Error>> {
+        struct Directory(PathBuf);
+        impl Drop for Directory {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let path =
+            std::env::temp_dir().join(format!("reify-installation-lock-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&path)?;
+        let directory = Directory(path);
+        let path = directory.0.join(".install.lock");
+        let original = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        original.try_lock()?;
+        let duplicate = original.try_clone()?;
+        let competing = OpenOptions::new().read(true).write(true).open(&path)?;
+        assert!(matches!(
+            competing.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(original);
+        // A plain close retains ownership while the duplicate description lives.
+        assert!(matches!(
+            competing.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        let lock = InstallationLock(duplicate);
+        // This has the same lock ownership as a descriptor inherited at fork.
+        let inherited = lock.0.try_clone()?;
+        drop(lock);
+        assert!(
+            competing.try_lock().is_ok(),
+            "installation ownership must end while a duplicate remains open"
+        );
+        competing.unlock()?;
+        drop(inherited);
+        Ok(())
+    }
 }

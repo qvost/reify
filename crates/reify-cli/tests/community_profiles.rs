@@ -419,6 +419,7 @@ fn lock_contention_and_malformed_state_never_overwrite_an_incumbent() {
         ))
     ));
     assert_eq!(fixture.state(), original);
+    lock.unlock().unwrap();
     drop(lock);
     fixture.install(&payload, now).unwrap();
     fs::write(
