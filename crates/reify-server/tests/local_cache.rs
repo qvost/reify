@@ -518,6 +518,29 @@ async fn coordinator_rebuild_replaces_the_disk_generation() {
     })
     .await
     .unwrap();
+    // Rename makes the row visible before the writer releases its lock. Wait
+    // for a validated read so restart does not intentionally skip a busy cache.
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let cache = directory.cache();
+            let restored = tokio::task::spawn_blocking(move || cache.load_checked(&target()))
+                .await
+                .unwrap();
+            match restored {
+                Ok(Some(profile)) => {
+                    assert_eq!(serde_json::to_value(profile.tools).unwrap(), expected);
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    tokio::task::yield_now().await;
+                }
+                Ok(None) => panic!("published profile disappeared"),
+                Err(error) => panic!("published profile was not readable: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
     let restarted = ReifyServer::with_builder(builder.clone())
         .mount(target())
         .await
