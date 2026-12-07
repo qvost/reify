@@ -15,6 +15,9 @@ The disk-profile cache checks public URLs, bindings, and literals and rejects
 tool sets with declared authentication keys.
 Upstream `404` / schema drift triggers passive background self-healing. Live API execution still requires network access and any credentials expected by the upstream service.
 
+See the [documentation index](docs/README.md) for setup, API contracts,
+architecture, verification, and performance reports.
+
 ## Start a local gateway
 
 Install Rust through [rustup](https://rustup.rs/), plus a C compiler and linker.
@@ -203,6 +206,11 @@ p95s, five-trial medians and ranges, digests, live checks, and evidence paths.
 These local observations do not establish a general speedup. The separate process
 sample did not isolate the warm latency limiter, so a causal performance claim
 remains inconclusive.
+
+The [December performance campaign](docs/performance/README.md) records later
+changes to rendered search, records, remote CLI calls, and synthesis. It also
+records rejected candidates, exact measurement scopes, and remaining coverage
+gaps. Those results are separate from the v0.2 benchmark above.
 
 ## Check completion on public sites
 

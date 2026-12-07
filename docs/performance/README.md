@@ -2,6 +2,8 @@
 
 This campaign compares exact useful outputs before accepting speed changes. Published measurements describe their fixtures and host. They do not establish a universal performance optimum. Historical benchmarks and failed attempts remain unchanged.
 
+Use the [documentation index](../README.md) for the other project guides.
+
 ## Integrated changes
 
 | Area | Result | Evidence |

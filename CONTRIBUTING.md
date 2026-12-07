@@ -4,6 +4,9 @@ Start with a [starter issue](GOOD_FIRST_ISSUES.md), or open a focused bug report
 or profile request. Small pull requests with a local reproduction are welcome.
 Comment on an issue before starting so contributors can avoid duplicate work.
 
+The [documentation index](docs/README.md) links the API contracts, design notes,
+verification guides, and a [repository map](docs/README.md#repository-map).
+
 ## Prepare your checkout
 
 Run commands from the repository root. Install Rust through rustup, a C compiler,
