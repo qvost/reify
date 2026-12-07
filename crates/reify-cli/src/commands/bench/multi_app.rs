@@ -545,7 +545,7 @@ fn task_tools(app: App, all_tools: &[Value]) -> Result<Vec<(String, Value)>, Cli
         App::TrackerV1 => {
             let discovered: Vec<_> = all_tools
                 .iter()
-                .filter(|tool| tool["name"].as_str() != Some("reify"))
+                .filter(|tool| !matches!(tool["name"].as_str(), Some("reify" | "reify_call")))
                 .collect();
             if discovered.len() != 2
                 || discovered.iter().any(|tool| {
@@ -1253,7 +1253,7 @@ pub(super) async fn run(
         scopes: vec![
             "Four isolated loopback application fixtures (shop-v1 REST + array compaction + cart mutation, tracker-v1 GraphQL introspection + query + mutation, booking-v1 multi-step flight workflow, docs-v1 static HTML + Cloudflare XOR email fallback). No external internet or LLM calls.",
             "The serialized warm browser pool is reused across Reify discovery trials; every probe uses a new incognito context, and the pool is released and reaped after the suite. Browser baseline processes are dropped after each trial and reaped at suite cleanup.",
-            "Reify counts compact tools/list discovery tokens plus exact compacted post-call MCP content tokens; Scripted Chromium counts rendered body HTML (script/style stripped) plus raw returned JSON/extraction output tokens.",
+            "Reify counts the complete compact tools/list discovery, including reify and reify_call, plus exact compacted post-call MCP content tokens; Scripted Chromium counts rendered body HTML (script/style stripped) plus raw returned JSON/extraction output tokens.",
             "Output hash equality compares Reify's normalized task output (with bounded repetitive-array compaction on shop-v1 and untrusted-content delimiter unwrapping on docs-v1) against the identically normalized Chromium task output.",
         ],
         fixtures: fixture_reports,

@@ -259,5 +259,95 @@ class ClientProcessTests(unittest.TestCase):
         self.assert_descendant_stopped(details)
 
 
+class ClientTransitionTests(unittest.TestCase):
+    def setUp(self):
+        self.evidence = verifier.client_evidence()
+        self.names = ["mcp__reify__reify", "mcp__reify__reify_call"]
+        self.token = "r1." + "A" * 86
+        self.definition = {"name": "returned_document_operation",
+                           "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}
+        self.mounted = {"mount": self.token, "primaryToolName": self.definition["name"],
+                        "tools": [self.definition]}
+
+    def message(self, results=(), names=None):
+        return {"model": "fixture", "tools": [{"name": name} for name in self.names if names is None or name in names],
+                "messages": [{"role": "user", "content": list(results)}]}
+
+    def bootstrap_result(self):
+        return {"type": "tool_result", "tool_use_id": "call_reify_bootstrap", "content": [
+            {"type": "text", "text": json.dumps({"structuredContent": self.mounted})}]}
+
+    def turn(self, results=(), names=None):
+        return verifier.model_turn(self.message(results, names), self.evidence, "http://127.0.0.1:12345")
+
+    def test_unmounted_bootstrap_then_actual_returned_token_name_and_useful_result(self):
+        blocks, reason = self.turn()
+        self.assertEqual(reason, "tool_use")
+        self.assertEqual(blocks[0]["name"], "mcp__reify__reify")
+        self.assertEqual(blocks[0]["input"], {"url": "http://127.0.0.1:12345/"})
+        blocks, reason = self.turn([self.bootstrap_result()])
+        self.assertEqual(reason, "tool_use")
+        self.assertEqual(blocks[0]["name"], "mcp__reify__reify_call")
+        self.assertEqual(blocks[0]["input"], {"mount": self.token, "tool": self.definition["name"], "arguments": {}})
+        useful = {"type": "tool_result", "tool_use_id": "call_reify_dispatch", "content": [
+            {"type": "text", "text": verifier.MARKER}]}
+        blocks, reason = self.turn([self.bootstrap_result(), useful])
+        self.assertEqual(reason, "end_turn")
+        self.assertIn(verifier.MARKER, blocks[0]["text"])
+        self.assertTrue(self.evidence["useful_tool_result"])
+        self.assertEqual(self.evidence["model_requests"], 3)
+        self.assertNotIn(self.token, json.dumps(self.evidence))
+        self.assertIn("<redacted-mount>", json.dumps(self.evidence))
+        self.assertEqual(self.evidence["transitions"][1]["selected_definition"], self.definition)
+
+    def test_unadvertised_dispatcher_is_never_invented(self):
+        self.turn(names=[self.names[0]])
+        blocks, reason = self.turn([self.bootstrap_result()], names=[self.names[0]])
+        self.assertEqual(reason, "end_turn")
+        self.assertFalse(self.evidence["dispatch_requested"])
+        self.assertNotIn(verifier.MARKER, blocks[0]["text"])
+
+    def test_bootstrap_or_error_marker_cannot_count_as_useful_dispatch(self):
+        self.turn()
+        bootstrap = self.bootstrap_result()
+        bootstrap["content"].append({"type": "text", "text": verifier.MARKER})
+        self.turn([bootstrap])
+        self.assertFalse(self.evidence["useful_tool_result"])
+        error = {"type": "tool_result", "tool_use_id": "call_reify_dispatch", "is_error": True,
+                 "content": verifier.MARKER}
+        blocks, reason = self.turn([bootstrap, error])
+        self.assertEqual(reason, "end_turn")
+        self.assertFalse(self.evidence["useful_tool_result"])
+        self.assertNotIn(verifier.MARKER, blocks[0]["text"])
+
+    def test_missing_schema_or_nonempty_required_arguments_cannot_be_guessed(self):
+        for invalid in [{**self.mounted, "tools": []},
+                        {**self.mounted, "tools": [{**self.definition, "inputSchema": {"type": "object", "required": ["query"]}}]}]:
+            with self.subTest(mounted=invalid):
+                self.evidence = verifier.client_evidence()
+                result = {"type": "tool_result", "content": json.dumps(invalid)}
+                with self.assertRaises(ValueError):
+                    self.turn([result])
+                self.assertFalse(self.evidence["dispatch_requested"])
+
+    def test_model_request_limit_records_failure_and_stops_tool_requests(self):
+        for _ in range(5):
+            blocks, reason = self.turn()
+        self.assertTrue(self.evidence["request_limit_exceeded"])
+        self.assertEqual(reason, "end_turn")
+        self.assertEqual(blocks[0]["type"], "text")
+
+    def test_streaming_tool_input_contains_actual_bootstrap_arguments(self):
+        import urllib.request
+        with verifier.fixture_server(verifier.model_handler(self.evidence, "http://127.0.0.1:12345")) as endpoint:
+            request = urllib.request.Request(endpoint + "/v1/messages", data=json.dumps({
+                **self.message(), "stream": True}).encode(), headers={"Content-Type": "application/json"})
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(request, timeout=5) as response:
+                events = [json.loads(line[5:]) for line in response.read().decode().splitlines() if line.startswith("data:")]
+        delta = next(event["delta"] for event in events if event["type"] == "content_block_delta")
+        self.assertEqual(json.loads(delta["partial_json"]), {"url": "http://127.0.0.1:12345/"})
+
+
 if __name__ == "__main__":
     unittest.main()

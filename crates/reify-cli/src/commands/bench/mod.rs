@@ -349,7 +349,7 @@ async fn reify_trial(
             .map_err(|error| failure(error.to_string()))?;
         let compiled: Vec<_> = tools
             .iter()
-            .filter(|tool| tool["name"] != "reify")
+            .filter(|tool| !matches!(tool["name"].as_str(), Some("reify" | "reify_call")))
             .collect();
         if compiled.len() != 1 {
             return Err(failure(format!(
@@ -372,7 +372,7 @@ async fn reify_trial(
             .ok_or_else(|| failure("benchmark API tool has no name"))?;
         let schema = tool["inputSchema"].clone();
         let context = Context::new(
-            "compact tools/list.result.tools JSON (includes bootstrap tool)",
+            "compact tools/list.result.tools JSON (includes reify and reify_call)",
             serde_json::to_string(&listing["tools"])?,
             tokenizer,
         );

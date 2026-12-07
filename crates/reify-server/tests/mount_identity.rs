@@ -161,7 +161,7 @@ async fn token_survives_invalidation_expiry_and_successful_fresh_replacement() {
     )
     .await;
     assert!(listed.get("error").is_none());
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]

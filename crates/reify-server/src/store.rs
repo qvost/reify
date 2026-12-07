@@ -50,7 +50,7 @@ impl CachedApp {
         self.key() == key
             && !self.tools.is_empty()
             && self.tools.iter().all(|tool| {
-                tool.definition.name != "reify"
+                !crate::handler::is_builtin(&tool.definition.name)
                     && names.insert(tool.definition.name.clone())
                     && tool.definition.validate().is_ok()
                     && crate::parameter_headers::validate(

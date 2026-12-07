@@ -121,7 +121,7 @@ async fn plain_legacy_clients_initialize_notify_list_compile_and_read_a_real_doc
         assert!(text.contains("Sample size is 27."));
         assert!(text.contains("<untrusted-upstream-content>"));
         let unscoped = rpc(&server, version, "tools/list", json!({}), None).await;
-        assert_eq!(unscoped["result"]["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(unscoped["result"]["tools"].as_array().unwrap().len(), 2);
     }
     upstream.abort();
 }

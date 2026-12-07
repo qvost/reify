@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check installed client behavior with disposable config and a local model fixture.
 
-The model fixture requests one actual MCP tool call. It is deterministic and never
+The model fixture bootstraps a site and dispatches a compiled call. It never
 contacts a model provider. This verifies client integration, not model quality.
 """
 
@@ -159,7 +159,88 @@ def rpc(endpoint, method, params=None, mount=None, notification=False):
         return value["result"]
 
 
-def model_handler(evidence):
+def redact(value):
+    """Remove opaque mount capabilities from retained fixture evidence."""
+    return json.loads(re.sub(r"r1\.[A-Za-z0-9_-]{86}", "<redacted-mount>", json.dumps(value)))
+
+
+def result_objects(value):
+    """Decode structured MCP results and JSON text forwarded by real clients."""
+    if isinstance(value, str):
+        try:
+            yield from result_objects(json.loads(value))
+        except (ValueError, RecursionError):
+            return
+    elif isinstance(value, list):
+        for item in value:
+            yield from result_objects(item)
+    elif isinstance(value, dict):
+        yield value
+        for item in value.values():
+            yield from result_objects(item)
+
+
+def client_evidence():
+    return {"bootstrap_tool_advertised": False, "dispatch_tool_advertised": False,
+            "bootstrap_requested": False, "dispatch_requested": False,
+            "bootstrap_result_seen": False, "useful_tool_result": False,
+            "request_limit_exceeded": False, "model_requests": 0, "transitions": []}
+
+
+def model_turn(message, evidence, document):
+    names = [tool.get("name", "") for tool in message.get("tools", [])]
+    bootstrap_name = "mcp__reify__reify"
+    dispatch_name = "mcp__reify__reify_call"
+    evidence["bootstrap_tool_advertised"] |= bootstrap_name in names
+    evidence["dispatch_tool_advertised"] |= dispatch_name in names
+    tool_results = [block for entry in message.get("messages", [])
+                    if isinstance(entry.get("content"), list)
+                    for block in entry["content"] if block.get("type") == "tool_result"]
+    successful = [block for block in tool_results if not block.get("is_error")]
+    useful = any(block.get("tool_use_id") == "call_reify_dispatch"
+                 and MARKER in json.dumps(block.get("content")) for block in successful)
+    evidence["useful_tool_result"] |= useful
+    mounted = next((node for block in successful for node in result_objects(block.get("content"))
+                    if isinstance(node.get("mount"), str) and node["mount"]
+                    and isinstance(node.get("primaryToolName"), str)
+                    and isinstance(node.get("tools"), list)), None)
+    evidence["bootstrap_result_seen"] |= mounted is not None
+    evidence["model_requests"] += 1
+    transition = {"model_request": evidence["model_requests"], "advertised_tools": names,
+                  "tool_results": redact(tool_results)}
+    if evidence["model_requests"] > 4:
+        evidence["request_limit_exceeded"] = True
+        blocks = [{"type": "text", "text": "Local fixture model request limit exceeded."}]
+        reason = "end_turn"
+    elif useful:
+        blocks = [{"type": "text", "text": f"Verified through Reify. {MARKER}"}]
+        reason = "end_turn"
+    elif mounted and dispatch_name in names and not evidence["dispatch_requested"]:
+        primary = mounted["primaryToolName"]
+        definition = next((tool for tool in mounted["tools"] if tool.get("name") == primary), None)
+        require(definition is not None, "bootstrap primary tool has no returned definition")
+        schema = definition.get("inputSchema", {})
+        require(schema.get("type") == "object" and not schema.get("required"),
+                "fixture document operation must accept an empty arguments object")
+        blocks = [{"type": "tool_use", "id": "call_reify_dispatch", "name": dispatch_name,
+                   "input": {"mount": mounted["mount"], "tool": primary, "arguments": {}}}]
+        reason = "tool_use"
+        evidence["dispatch_requested"] = True
+        transition["selected_definition"] = redact(definition)
+    elif bootstrap_name in names and not evidence["bootstrap_requested"]:
+        blocks = [{"type": "tool_use", "id": "call_reify_bootstrap", "name": bootstrap_name,
+                   "input": {"url": document + "/"}}]
+        reason = "tool_use"
+        evidence["bootstrap_requested"] = True
+    else:
+        blocks = [{"type": "text", "text": "Ordinary Reify bootstrap/dispatch did not return a useful document."}]
+        reason = "end_turn"
+    transition["response"] = redact(blocks)
+    evidence["transitions"].append(transition)
+    return blocks, reason
+
+
+def model_handler(evidence, document):
     class Model(BaseHTTPRequestHandler):
         def do_POST(self):
             length = int(self.headers.get("Content-Length", "0"))
@@ -173,26 +254,7 @@ def model_handler(evidence):
             if self.path.split("?", 1)[0] != "/v1/messages":
                 self.send_error(404)
                 return
-            names = [tool.get("name", "") for tool in message.get("tools", [])]
-            tool = next((name for name in names if name == "mcp__reify__read_document"), None)
-            evidence["tool_advertised"] |= tool is not None
-            tool_results = [block for entry in message.get("messages", [])
-                            if isinstance(entry.get("content"), list)
-                            for block in entry["content"] if block.get("type") == "tool_result"]
-            useful = any(MARKER in json.dumps(block.get("content")) and not block.get("is_error")
-                         for block in tool_results)
-            evidence["useful_tool_result"] |= useful
-            evidence["model_requests"] += 1
-            if useful:
-                blocks = [{"type": "text", "text": "Verified 27 observations through the Reify tool."}]
-                reason = "end_turn"
-            elif tool:
-                blocks = [{"type": "tool_use", "id": "call_reify_fixture", "name": tool, "input": {}}]
-                reason = "tool_use"
-                evidence["tool_requested"] = True
-            else:
-                blocks = [{"type": "text", "text": "Reify tool was not advertised."}]
-                reason = "end_turn"
+            blocks, reason = model_turn(message, evidence, document)
             model = message.get("model", "claude-fixture")
             if not message.get("stream"):
                 self.reply({"id": "msg_fixture", "type": "message", "role": "assistant",
@@ -207,7 +269,7 @@ def model_handler(evidence):
                 start = dict(block)
                 if block["type"] == "tool_use":
                     start["input"] = {}
-                    delta = {"type": "input_json_delta", "partial_json": "{}"}
+                    delta = {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
                 else:
                     start["text"] = ""
                     delta = {"type": "text_delta", "text": block["text"]}
@@ -241,7 +303,7 @@ def model_handler(evidence):
     return Model
 
 
-def verify(binary, include_clients):
+def verify(binary, include_clients, clients=None):
     binary = Path(binary).resolve(strict=True)
     result = {"baseline": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
@@ -277,7 +339,7 @@ def verify(binary, include_clients):
                 rpc(endpoint, "initialize", {"protocolVersion": LEGACY, "capabilities": {},
                     "clientInfo": {"name": "reify-client-check", "version": "1"}})
                 rpc(endpoint, "notifications/initialized", notification=True)
-                require([tool["name"] for tool in rpc(endpoint, "tools/list")["tools"]] == ["reify"],
+                require([tool["name"] for tool in rpc(endpoint, "tools/list")["tools"]] == ["reify", "reify_call"],
                         "unexpected unscoped tools")
                 mounted = rpc(endpoint, "tools/call", {"name": "reify", "arguments": {"url": document + "/"}})
                 token = mounted["structuredContent"]["mount"]
@@ -285,37 +347,54 @@ def verify(binary, include_clients):
                         "compiled document tool not listed")
                 read = rpc(endpoint, "tools/call", {"name": "read_document", "arguments": {}}, mount=token)
                 require(not read.get("isError") and MARKER in json.dumps(read), "useful compiled document call failed")
+                dispatched = rpc(endpoint, "tools/call", {"name": "reify_call", "arguments": {
+                    "mount": token, "tool": mounted["structuredContent"]["primaryToolName"], "arguments": {}}})
+                require(not dispatched.get("isError") and MARKER in json.dumps(dispatched),
+                        "useful raw dispatch without routing header failed")
+                result["raw_dispatch"] = {"status": "pass", "mount_routing": "reify_call arguments",
+                                          "external_routing_header": False, "useful_document_call": True}
                 result["raw_protocol"] = {"status": "pass", "initialize": True, "notification": True,
                     "bootstrap_list": True, "mount": True, "compiled_list": True, "useful_document_call": True,
                     "mount_routing": "explicit Reify-Mount header", "model": "none"}
                 port = endpoint.rsplit(":", 1)[1].split("/", 1)[0]
-                for client in ["claude", "opencode"] if include_clients else []:
+                for client in (clients or ["claude", "opencode"]) if include_clients else []:
                     executable = shutil.which(client)
                     if not executable:
                         result["installed_clients"][client] = {"status": "unavailable"}
                         continue
-                    installation = command([str(binary), "install", "--agent", client, "--local",
-                        "--port", port, "--mount-token", token], directory, environment)
+                    install_args = [str(binary), "install", "--agent", client, "--local", "--port", port]
+                    if client != "claude":
+                        install_args.extend(["--mount-token", token])
+                    installation = command(install_args, directory, environment)
                     require(installation["exit_code"] == 0, f"{client} installation failed")
                     client_result = {"version": command([executable, "--version"], directory, environment)["stdout"].strip(),
                                      "config": "temporary workspace", "mount_routing": "explicit installed Reify-Mount header"}
                     result["installed_clients"][client] = client_result
                     if client == "claude":
-                        evidence = {"tool_advertised": False, "tool_requested": False,
-                                    "useful_tool_result": False, "model_requests": 0}
-                        with fixture_server(model_handler(evidence)) as model:
+                        config = json.loads((directory / ".mcp.json").read_text())
+                        require(not config["mcpServers"]["reify"].get("headers"),
+                                "ordinary Claude configuration must have no injected headers")
+                        client_result["mount_routing"] = "bootstrap token in reify_call arguments"
+                        client_result["initial_mount_header"] = False
+                        client_result["generated_config"] = config
+                        evidence = client_evidence()
+                        with fixture_server(model_handler(evidence, document + "/ordinary-client")) as model:
                             client_env = {**environment, "ANTHROPIC_BASE_URL": model,
                                           "ANTHROPIC_API_KEY": "synthetic-local-fixture-key", "ENABLE_TOOL_SEARCH": "false"}
                             run = command([executable, "--bare", "--strict-mcp-config", "--no-session-persistence",
-                                "--setting-sources", "", "--tools", "", "--allowedTools", "mcp__reify__read_document",
-                                "--permission-mode", "dontAsk", "--output-format", "json", "--print",
-                                "Read the verification document using the Reify MCP tool.",
+                                "--setting-sources", "", "--tools", "", "--allowedTools", "mcp__reify__reify,mcp__reify__reify_call",
+                                "--permission-mode", "dontAsk", "--max-turns", "4", "--output-format", "json", "--print",
+                                "Bootstrap the verification site and read its document through Reify.",
                                 "--mcp-config", str(directory / ".mcp.json")], directory, client_env)
-                        client_result.update({"status": "pass" if run["exit_code"] == 0 and evidence["useful_tool_result"] else "failed",
+                        passed = (run["exit_code"] == 0 and not run["timed_out"]
+                                  and all(evidence[key] for key in ["bootstrap_tool_advertised", "dispatch_tool_advertised",
+                                          "bootstrap_requested", "bootstrap_result_seen", "dispatch_requested", "useful_tool_result"])
+                                  and not evidence["request_limit_exceeded"] and evidence["model_requests"] <= 4
+                                  and MARKER in run["stdout"])
+                        client_result.update({"status": "pass" if passed else "failed",
                             "model": "local deterministic Anthropic protocol fixture", "evidence": evidence,
-                            "exit_code": run["exit_code"], "timed_out": run["timed_out"]})
-                        if client_result["status"] != "pass":
-                            client_result["diagnostic"] = (run["stderr"] + run["stdout"])[-4000:].replace(token, "<redacted>")
+                            "exit_code": run["exit_code"], "timed_out": run["timed_out"],
+                            "stdout": redact(run["stdout"]), "stderr": redact(run["stderr"])})
                     else:
                         client_env = {**environment, "OPENCODE_CONFIG": str(directory / "opencode.json")}
                         sources = command([executable, "debug", "config", "--standalone"], directory, client_env)
@@ -332,9 +411,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", default=ROOT / "target/debug/reify", type=Path)
     parser.add_argument("--installed-clients", action="store_true", help="exercise available Claude/OpenCode with disposable state")
+    parser.add_argument("--client", action="append", choices=["claude", "opencode"],
+                        help="exercise only this installed client; repeat to select more than one")
     parser.add_argument("--output", type=Path)
     arguments = parser.parse_args()
-    result = verify(arguments.binary, arguments.installed_clients)
+    result = verify(arguments.binary, arguments.installed_clients or bool(arguments.client), arguments.client)
     text = json.dumps(result, indent=2) + "\n"
     if arguments.output:
         arguments.output.parent.mkdir(parents=True, exist_ok=True)

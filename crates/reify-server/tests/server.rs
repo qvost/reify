@@ -166,8 +166,9 @@ async fn test_initialize_and_tools_list() {
             assert_eq!(body["result"]["protocolVersion"], PROTOCOL_VERSION);
         }
         if method == "tools/list" {
-            assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 1);
+            assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 2);
             assert_eq!(body["result"]["tools"][0]["name"], "reify");
+            assert_eq!(body["result"]["tools"][1]["name"], "reify_call");
         }
     }
 }
@@ -258,7 +259,7 @@ async fn test_meta_tool_bootstrap() {
     )
     .await;
     let tools = body["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 3);
     for value in tools {
         let tool: reify_core::mcp::ToolDefinition = serde_json::from_value(value.clone()).unwrap();
         tool.validate().unwrap();
@@ -271,7 +272,7 @@ async fn test_meta_tool_bootstrap() {
             .as_array()
             .unwrap()
             .len(),
-        1
+        2
     );
 }
 #[tokio::test]
@@ -510,7 +511,7 @@ async fn test_drift_detection_and_self_healing() {
                 rpc("tools/list", json!({"_meta":{"reify/mount":token}})),
             )
             .await;
-            if body["result"]["tools"][1]["name"] == "items_v2" {
+            if body["result"]["tools"][2]["name"] == "items_v2" {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -666,7 +667,7 @@ async fn schema_404_rebuilds_without_retrying_the_upstream_mutation() {
                 rpc("tools/list", json!({"_meta":{"reify/mount":token}})),
             )
             .await;
-            if body["result"]["tools"][1]["name"] == "items_v2" {
+            if body["result"]["tools"][2]["name"] == "items_v2" {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -720,7 +721,7 @@ async fn static_mount_header_lists_scoped_tools_without_custom_client_metadata()
     let body: Value =
         serde_json::from_slice(&to_bytes(response.into_body(), 1024 * 1024).await.unwrap())
             .unwrap();
-    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]

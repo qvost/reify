@@ -72,8 +72,14 @@ command and endpoint.
 target. Obtain the token from the running gateway's mount result or direct-mount
 summary. Tokens route within that server instance and expire when it exits.
 `--bearer-token <token>` supplies gateway authentication when tenant tokens are
-configured. Dry runs redact both values. An unscoped configuration lists the
-root `reify` tool; compiled tools require the returned mount token on later calls.
+configured. Dry runs redact both values. An ordinary unscoped configuration
+lists `reify` and `reify_call`. Call `reify` with a URL, then call `reify_call`
+with `{ "mount": "<returned token>", "tool": "<returned name>", "arguments": {} }`.
+Populate nested arguments from that returned tool's `inputSchema`. No mount
+header or post-bootstrap configuration change is needed. The generic dispatcher
+validates the selected schema at runtime; it does not give the client a separate
+statically typed definition for every compiled operation. `--mount-token` is an
+advanced option for listing and calling those definitions directly.
 
 The Windsurf entry uses `mcpServers.reify.serverUrl` in its legacy user
 configuration. `--local` is rejected because that path is not a workspace
@@ -136,7 +142,8 @@ The printed Claude Code `.mcp.json`, Cursor `.cursor/mcp.json`, and OpenCode v2
 `opencode.json` configurations carry `Reify-Mount` in request headers so clients
 immediately discover the warmed tools. Every HTTP request remains independently
 scoped; no connection session is created. OpenCode's snippet explicitly selects
-protocol `2026-07-28`. `reify` remains listed alongside the compiled tools.
+protocol `2026-07-28`. Both `reify` and `reify_call` remain listed before the
+compiled tools.
 
 Configuration shapes follow the primary [Claude Code](https://code.claude.com/docs/en/mcp),
 [Cursor](https://cursor.com/docs/mcp), and [OpenCode](https://opencode.ai/docs/mcp-servers/)
@@ -153,15 +160,22 @@ repository root:
 python3 scripts/verify_clients.py --binary ./target/debug/reify
 python3 scripts/verify_clients.py --binary ./target/debug/reify --installed-clients \
 	--output /tmp/reify-client-check.json
+python3 scripts/verify_clients.py --binary ./target/debug/reify --client claude \
+	--output /tmp/reify-claude-check.json
 ```
 
-The first command uses a disposable gateway and document fixture. The second
-also checks available Claude Code and OpenCode installations through temporary
-configuration. Claude uses a local deterministic model-response fixture to
-request an actual compiled tool call. It needs no provider account. A connected
-status alone cannot pass. Exit status 2 records an unavailable or unverified
-requested client. These checks do not establish Cursor, Windsurf, or Claude
-Desktop runtime compatibility.
+The raw check uses a disposable gateway and document fixture. It preserves the
+advanced header lifecycle and also makes a useful `reify_call` without routing
+headers. `--installed-clients` checks available Claude Code and OpenCode through
+temporary configuration; `--client claude` selects only Claude. The Claude fixture
+starts with installer-generated unmounted config, bootstraps through `reify`,
+reads the returned token and schema, and calls the advertised `reify_call`.
+It requires the useful document marker in the final output, caps model requests
+at four, bounds output, and retains a redacted transition trace. The model
+fixture is local and deterministic and needs no provider account. This checks
+client integration, not model quality. Exit status 2 records an unavailable or
+unverified requested client. These checks do not establish Cursor, Windsurf,
+or Claude Desktop runtime compatibility.
 
 ## Gateway, probe, and call
 
@@ -176,7 +190,7 @@ reify call https://example.com search_flights '{"q":"KTM"}' --goal 'search fligh
 ```
 
 `serve` binds the requested hostname/IP and port, prints the actual endpoint
-(including ephemeral port 0), and exposes the root meta-tool. `--warm-browser`
+(including ephemeral port 0), and exposes both stable built-ins. `--warm-browser`
 keeps one Chromium process available between probes, recycling it after 100
 browser-backed probes or 60 seconds idle. Each probe still receives a fresh
 incognito context. The pool runs browser-backed probes one at a time. `probe`

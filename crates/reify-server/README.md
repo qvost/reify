@@ -64,7 +64,8 @@ result object. Requests that invoke tools still require a non-null identifier.
 See [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
 and [versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning).
 
-An unscoped `tools/list` exposes only the root `reify` tool. Bootstrap example:
+An unscoped `tools/list` exposes `reify` first and `reify_call` second. Both
+built-ins are available before bootstrap. Bootstrap example:
 
 ```json
 {
@@ -82,12 +83,34 @@ An unscoped `tools/list` exposes only the root `reify` tool. Bootstrap example:
 }
 ```
 
-The result's `structuredContent` contains `mount`, `tools`, and `primaryToolName`.
-Pass the opaque token in `params._meta["reify/mount"]` or the `Reify-Mount` HTTP
-header on later `tools/list` and compiled `tools/call` requests. If both are
-supplied, they must agree. Each request routes independently; there is no
-implicit last-used target, connection affinity, MCP session header, or global
-listing of mounted credentials/tools. Scoped lists always include `reify`.
+The result's `structuredContent` contains the actual `mount` token, full compiled
+`tools` definitions, and `primaryToolName`. An ordinary client calls `reify_call`
+with the following argument object, using those returned values:
+
+```json
+{"mount":"<returned mount>","tool":"<returned tool name>","arguments":{}}
+```
+
+Populate nested `arguments` according to the selected tool's `inputSchema`.
+`mount` and `tool` must be nonempty strings. Omitted `arguments` means `{}`;
+null, arrays, scalar arguments, and unknown outer properties are rejected. The
+generic dispatcher validates the particular compiled schema at runtime. Its own
+definition has no fixed output schema or read-only annotation because the target
+can mutate. Dispatch shares prepared execution, projection, schema-bound output,
+streaming, credential isolation, recovery and redacted diagnostics with direct
+calls. Mutations are never automatically replayed. Both built-in names are
+reserved and cannot be compiled targets or recursively dispatched.
+
+Advanced clients can pass the opaque token in `params._meta["reify/mount"]` or
+the `Reify-Mount` HTTP header on `tools/list` and direct compiled `tools/call`
+requests. Both selectors must agree when supplied. On `reify_call`, existing
+selectors must also agree with the explicit `mount`; invalid metadata cannot be
+bypassed. Token resolution stays in the authenticated tenant. Unknown or expired
+mounts fail before upstream execution. `Mcp-Name` checks the outer `reify_call`
+name, not its nested target. Scoped lists include both built-ins in the same order,
+followed by the compiled definitions. Each request routes independently; there is
+no implicit last-used target, connection affinity, MCP session header, or global
+listing of mounted credentials/tools.
 Refresh a stale mount by calling `reify` again. Tokens remain stable for a cache
 key within a tenant during the server's lifetime, including expiry, invalidation/remount, and
 successful healing swaps. Cloned servers share a token namespace; independently
@@ -383,9 +406,13 @@ flag. Its outer deadline includes waiting for the per-key compilation gate.
 `serve_listener(listener, shutdown)` supports a pre-bound listener and explicit
 graceful termination.
 
-Clients may send the opaque token in the `Reify-Mount` HTTP header instead of
-request `_meta`. CLI configurations use this header so standard clients list the
-warmed tools without needing custom JSON-RPC metadata hooks. Duplicate headers,
+Ordinary installer configurations require no mount header. Clients bootstrap
+through `reify` and pass the returned token/name to the stable `reify_call` tool.
+This does not require refreshing the client's callable tool definitions.
+
+For direct typed definitions, clients may send the opaque token in `Reify-Mount`
+instead of request `_meta`. Direct-mount CLI summaries include this header in
+configuration snippets so clients can list the warmed definitions. Duplicate headers,
 unknown tokens, and disagreeing header/metadata tokens are rejected. Requests
 remain independently scoped; no connection session or implicit last-used target
 is created.

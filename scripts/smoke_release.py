@@ -74,7 +74,7 @@ def exercise_gateway(endpoint):
     """Mount an embedded plan, check JSON and SSE, and reject invalid input."""
     listing = rpc(endpoint, "tools/list", {}, 1)
     require(
-        [tool["name"] for tool in listing["result"]["tools"]] == ["reify"],
+        [tool["name"] for tool in listing["result"]["tools"]] == ["reify", "reify_call"],
         "unexpected bootstrap catalog",
     )
     mounted = rpc(
@@ -97,9 +97,11 @@ def exercise_gateway(endpoint):
     mounted_listing = rpc(endpoint, "tools/list", {}, 3, token)
     tools = mounted_listing["result"]["tools"]
     require(
-        {tool["name"] for tool in tools} == {"reify", "search_stories"},
+        {tool["name"] for tool in tools} == {"reify", "reify_call", "search_stories"},
         "unexpected mounted tools",
     )
+    require([tool["name"] for tool in tools[:2]] == ["reify", "reify_call"],
+            "built-ins must precede compiled tools")
     search = next(tool for tool in tools if tool["name"] == "search_stories")
     require(
         search["inputSchema"]["properties"]["q"]["type"] == "string",
@@ -119,6 +121,10 @@ def exercise_gateway(endpoint):
         invalid.get("error", {}).get("code") == -32602,
         "invalid input was not rejected before execution",
     )
+    invalid_dispatch = rpc(endpoint, "tools/call", {"name": "reify_call", "arguments": {
+        "mount": token, "tool": "search_stories", "arguments": {"q": 7}}}, 12)
+    require(invalid_dispatch.get("error", {}).get("code") == -32602,
+            "dispatcher did not enforce compiled input schema")
     resources = rpc(endpoint, "resources/list", {}, 6, token)
     require(
         isinstance(resources["result"]["resources"], list), "resource listing failed"
@@ -130,7 +136,7 @@ def exercise_gateway(endpoint):
         streamed["result"]["prompts"] == prompts["result"]["prompts"],
         "JSON and SSE catalogs differ",
     )
-    return {"requests": 7, "mounted_tool": "search_stories", "network_discovery": False}
+    return {"requests": 8, "mounted_tool": "search_stories", "network_discovery": False}
 
 
 @contextmanager
@@ -203,7 +209,14 @@ def exercise_document(endpoint, url, state):
         state["requests"] == before + 1,
         "compiled call must reach its upstream exactly once",
     )
-    return {"checked_http_calls": 1, "live_document_discovery": True}
+    for request_id, accept in [(10, "application/json"), (11, "text/event-stream")]:
+        dispatched = rpc(endpoint, "tools/call", {"name": "reify_call", "arguments": {
+            "mount": token, "tool": mounted["result"]["structuredContent"]["primaryToolName"],
+            "arguments": {}}}, request_id, accept=accept)["result"]
+        require(not dispatched.get("isError") and dispatched["content"] == result["content"],
+                "dispatch without routing metadata did not preserve useful JSON/SSE output")
+    require(state["requests"] == before + 3, "dispatcher repeated or skipped an upstream call")
+    return {"checked_http_calls": 3, "live_document_discovery": True, "raw_dispatch_json_and_sse": True}
 
 
 def smoke(binary, version):
@@ -267,7 +280,7 @@ def smoke(binary, version):
         )
         require(
             len([line for line in profiles.splitlines() if line.startswith("  ")])
-            == 39,
+            == 40,
             "embedded tool count changed",
         )
         preview = command("install", "--agent", "claude", "--local", "--dry-run")
@@ -314,7 +327,7 @@ def smoke(binary, version):
                 result = exercise_gateway(endpoint)
                 with document_fixture() as (url, state):
                     result.update(exercise_document(endpoint, url, state))
-                    result["requests"] += 2
+                    result["requests"] += 4
             finally:
                 process.terminate()
                 try:
@@ -329,7 +342,7 @@ def smoke(binary, version):
                     process.returncode == 0,
                     f"gateway shutdown returned {process.returncode}",
                 )
-    return {"version": version, "profiles": 25, "tools": 39, **result}
+    return {"version": version, "profiles": 25, "tools": 40, **result}
 
 
 def main():

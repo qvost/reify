@@ -42,16 +42,20 @@ fn meta(ttl: Duration, scope: CacheScope) -> Meta {
 }
 static ROOT: LazyLock<Result<Box<RawValue>, ReifyError>> =
     LazyLock::new(|| crate::handler::meta_tool().to_mcp_json());
+static DISPATCH: LazyLock<Result<Box<RawValue>, ReifyError>> =
+    LazyLock::new(|| crate::handler::dispatch_tool().to_mcp_json());
 struct Tools<'a> {
     definitions: &'a [Box<RawValue>],
     root: bool,
 }
 impl Serialize for Tools<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let mut seq = s.serialize_seq(Some(self.definitions.len() + usize::from(self.root)))?;
+        let mut seq = s.serialize_seq(Some(self.definitions.len() + 2 * usize::from(self.root)))?;
         if self.root {
             let root = ROOT.as_ref().map_err(serde::ser::Error::custom)?;
             seq.serialize_element(root)?;
+            let dispatch = DISPATCH.as_ref().map_err(serde::ser::Error::custom)?;
+            seq.serialize_element(dispatch)?;
         }
         for tool in self.definitions {
             seq.serialize_element(tool)?;
@@ -167,7 +171,7 @@ pub(crate) fn bootstrap(
         result_type: "complete",
         content: [Text {
             r#type: "text",
-            text: "Tools are mounted. Include the returned mount token as params._meta[\"reify/mount\"] on tools/list and tools/call requests.",
+            text: "Call reify_call with mount set to the returned token, tool set to primaryToolName or a returned tool name, and arguments matching that tool's inputSchema. Advanced clients can also use params._meta[\"reify/mount\"] on tools/list and direct tools/call requests.",
         }],
         is_error: false,
         structured_content: Mounted {
@@ -338,7 +342,16 @@ mod tests {
             .unwrap();
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["id"], id);
-        assert_eq!(value["result"]["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(value["result"]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(value["result"]["tools"][0]["name"], "reify");
+        assert_eq!(
+            value["result"]["tools"][1],
+            crate::handler::dispatch_tool().to_mcp_value().unwrap()
+        );
+        assert_eq!(
+            value["result"]["tools"][2],
+            crate::handler::meta_tool().to_mcp_value().unwrap()
+        );
         assert_eq!(value["result"]["ttlMs"], 123);
         let response = bootstrap(&id, &definitions, "token", Some("reify"), ttl, scope);
         let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)

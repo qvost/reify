@@ -257,7 +257,7 @@ async fn header_namespaces_partition_mounts_credentials_and_invalidation_for_ide
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["result"]["tools"][1]["description"], expected);
+        assert_eq!(body["result"]["tools"][2]["description"], expected);
     }
     let warm = server
         .mount_for_tenant(&tenant("a"), target.clone(), false)

@@ -41,6 +41,14 @@ older revisions use their standard request format. See the
 [CLI guide](crates/reify-cli/README.md) for
 configuration paths, protocol details, and troubleshooting.
 
+An ordinary client initially sees `reify` and `reify_call`. Call `reify` with a
+site URL, then call `reify_call` with the returned `mount`, a returned tool name
+such as `primaryToolName`, and an `arguments` object matching that tool's
+`inputSchema`. This works without adding a mount header or changing the client
+configuration after bootstrap. The dispatcher validates the selected schema at
+runtime. Advanced clients can supply the mount token in request metadata or a
+`Reify-Mount` header to list and call the compiled definitions directly.
+
 The [distribution guide](DISTRIBUTION.md) covers release archives for Linux,
 macOS, and Windows, checksum verification, the generated Homebrew formula,
 and containers. Download CLI archives from [GitHub Releases](https://github.com/qvost/reify/releases)

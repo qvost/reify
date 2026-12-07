@@ -37,6 +37,30 @@ pub fn meta_tool() -> ToolDefinition {
         metadata: None,
     }
 }
+/// Execute a mounted operation through a definition available before bootstrap.
+pub(crate) fn dispatch_tool() -> ToolDefinition {
+    ToolDefinition {
+        name: "reify_call".into(),
+        description: "Call a compiled tool using the mount token and tool name returned by reify. Nested arguments are validated against that tool's inputSchema.".into(),
+        input_schema: json!({
+            "type":"object",
+            "properties":{
+                "mount":{"type":"string","minLength":1},
+                "tool":{"type":"string","minLength":1},
+                "arguments":{"type":"object","default":{}}
+            },
+            "required":["mount","tool"],
+            "additionalProperties":false
+        }),
+        output_schema: None,
+        metadata: None,
+    }
+}
+
+pub(crate) fn is_builtin(name: &str) -> bool {
+    matches!(name, "reify" | "reify_call")
+}
+
 fn server_info() -> Value {
     json!({"name":"reify","version":env!("CARGO_PKG_VERSION")})
 }
@@ -270,6 +294,14 @@ struct ReifyArguments {
     #[serde(default, rename = "allowedApiHosts")]
     allowed_api_hosts: Vec<String>,
     workflow: Option<reify_core::domain::workflow::WorkflowRecipe>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DispatchArguments {
+    mount: String,
+    tool: String,
+    #[serde(default)]
+    arguments: serde_json::Map<String, Value>,
 }
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -614,6 +646,28 @@ pub(crate) async fn handle(
                     app_scope(&prepared.app),
                 )
             } else {
+                // Transport name checks above describe reify_call. Only its
+                // execution target is normalized into the prepared call below.
+                let route = if call.name == "reify_call" {
+                    let dispatch = serde_json::from_value::<DispatchArguments>(Value::Object(call.arguments));
+                    let dispatch = match dispatch {
+                        Ok(dispatch) if !dispatch.mount.is_empty() && !dispatch.tool.is_empty() => dispatch,
+                        _ => return error(StatusCode::BAD_REQUEST, id, -32602, "Invalid reify_call arguments; expected mount, tool and optional arguments object"),
+                    };
+                    let key = state.resolve(&dispatch.mount);
+                    let key = match (route, key) {
+                        (Ok(existing), Some(key)) if existing.is_none_or(|existing| existing == key) => key,
+                        _ => return error(StatusCode::BAD_REQUEST, id, -32602, "Unknown, invalid or conflicting reify/mount token"),
+                    };
+                    if is_builtin(&dispatch.tool) {
+                        return error(StatusCode::BAD_REQUEST, id, -32602, "Built-in tools cannot be dispatched");
+                    }
+                    call.name = dispatch.tool;
+                    call.arguments = dispatch.arguments;
+                    Ok(Some(key))
+                } else {
+                    route
+                };
                 let key = match route {
                     Ok(Some(key)) => key,
                     _ => {
