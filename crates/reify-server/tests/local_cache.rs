@@ -55,6 +55,91 @@ impl Drop for Directory {
     }
 }
 
+// A real private lock with an owned, bounded safety release. Drop joins the
+// helper even if a runtime assertion unwinds.
+struct HeldCacheLock {
+    release: Option<std::sync::mpsc::Sender<()>>,
+    helper: Option<std::thread::JoinHandle<()>>,
+    released: Arc<AtomicBool>,
+}
+impl HeldCacheLock {
+    fn new(directory: &Directory) -> Self {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(directory.0.join("profiles/.lock"))
+            .unwrap();
+        let (started, ready) = std::sync::mpsc::channel();
+        let (release, proceed) = std::sync::mpsc::channel();
+        let released = Arc::new(AtomicBool::new(false));
+        let finished = released.clone();
+        let helper = std::thread::spawn(move || {
+            file.lock().unwrap();
+            started.send(()).unwrap();
+            let safety_release = proceed.recv_timeout(Duration::from_secs(5)).is_err();
+            finished.store(true, Ordering::SeqCst);
+            file.unlock().unwrap();
+            eprintln!("private lock released, safety_release={safety_release}");
+        });
+        ready.recv_timeout(Duration::from_secs(2)).unwrap();
+        Self {
+            release: Some(release),
+            helper: Some(helper),
+            released,
+        }
+    }
+}
+impl Drop for HeldCacheLock {
+    fn drop(&mut self) {
+        if let Some(release) = self.release.take() {
+            let _ = release.send(());
+        }
+        if let Some(helper) = self.helper.take() {
+            helper.join().unwrap();
+        }
+    }
+}
+
+#[test]
+fn held_private_lock_keeps_current_thread_runtime_responsive() {
+    let directory = Directory::new();
+    let app = compiled(target(), 1);
+    let cache = directory.cache();
+    cache.replace(
+        CacheKey::from_target(&app.target),
+        &app.target,
+        &app.tools,
+        app.ttl,
+    );
+    let server = ReifyServer::with_builder(CapturedBuilder::new(cache));
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let lock = HeldCacheLock::new(&directory);
+    let responsive = runtime.block_on(async {
+        let mount = server.mount(target());
+        tokio::pin!(mount);
+        let first_poll = futures_util::poll!(mount.as_mut());
+        // This is an unrelated memory operation on the same executor. The old
+        // synchronous restore cannot reach it until the helper's safety release.
+        let _ = server
+            .store()
+            .current(&CacheKey::from_target(&target()))
+            .await;
+        let responsive = !lock.released.load(Ordering::SeqCst);
+        eprintln!("memory heartbeat while private lock held={responsive}");
+        drop(first_poll);
+        responsive
+    });
+    drop(lock);
+    drop(runtime);
+    assert!(
+        responsive,
+        "optional cache lock blocked the current-thread runtime until safety release"
+    );
+}
+
 fn target() -> Target {
     Target::new(
         "https://local-cache.invalid/catalog",
@@ -412,6 +497,23 @@ async fn coordinator_rebuild_replaces_the_disk_generation() {
     })
     .await
     .unwrap();
+    // Memory publication precedes optional persistence. This observer must wait
+    // for the expected disk generation before starting an independent store.
+    let expected = compiled(target(), 2).tools;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let cache = directory.cache();
+            let persisted = tokio::task::spawn_blocking(move || cache.load(&target()))
+                .await
+                .unwrap();
+            if persisted.is_some_and(|profile| profile.tools == expected) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     let restarted = ReifyServer::with_builder(builder.clone())
         .mount(target())
         .await
@@ -704,4 +806,80 @@ async fn shared_store_handles_invalidate_disk_and_unverified_rebuilds_are_not_pe
             .unwrap();
         assert!(!restarted.cache_hit);
     }
+}
+
+#[test]
+fn held_private_lock_keeps_warm_reads_and_unrelated_memory_publication_available() {
+    let directory = Directory::new();
+    let cache = directory.cache();
+    let builder = CapturedBuilder::new(cache.clone());
+    let server = ReifyServer::with_builder(builder);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mounted = server.mount(target()).await.unwrap();
+        let warm = server
+            .store()
+            .prepared(&mounted.key)
+            .await
+            .unwrap()
+            .unwrap();
+        let held = HeldCacheLock::new(&directory);
+        server
+            .store()
+            .invalidate(&CacheKey::from_bytes([9; 32]))
+            .await;
+        let other = Target::new(
+            "https://other-cache.invalid/catalog",
+            Some("search items".into()),
+        )
+        .unwrap();
+        let installed = server.mount_fresh(other).await.unwrap();
+        assert!(!installed.cache_hit);
+        let selected = server
+            .store()
+            .prepared(&mounted.key)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&warm, &selected));
+        assert!(!held.released.load(Ordering::SeqCst));
+        eprintln!(
+            "warm prepared read and unrelated memory publication completed with private lock held"
+        );
+        drop(held);
+    });
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn uncertain_store_miss_cannot_retry_disk_through_the_browser_builder() {
+    let directory = Directory::new();
+    let cache = directory.cache();
+    let app = compiled(target(), 1);
+    cache.replace(
+        CacheKey::from_target(&app.target),
+        &app.target,
+        &app.tools,
+        app.ttl,
+    );
+    let server = browser(&directory, true);
+    let held = HeldCacheLock::new(&directory);
+    server
+        .store()
+        .invalidate(&CacheKey::from_target(&target()))
+        .await;
+    drop(held);
+    assert!(cache.load(&target()).is_some());
+    // A duplicate builder read would restore the still-present old disk plan.
+    assert!(server.mount(target()).await.is_err());
+    assert_eq!(
+        fs::read_to_string(directory.0.join("probe-calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
 }

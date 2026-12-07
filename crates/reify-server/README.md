@@ -154,6 +154,35 @@ after installing profiles or changing trust. See the
 [community profile contract](../../COMMUNITY_PROFILES.md) for the signed wire
 format, configuration, rollback policy, bounds and publisher verification.
 
+Optional local profile caching uses one private coordinator for each store's
+lifetime, with one admitted blocking drainer and at most **64 pending intents**
+across all cache configurations. Publications and invalidations record those
+intents in commit order before releasing the publication mutex. Queued writes
+hold weak references, not schema or credential graphs. The drainer checks exact
+current-generation selection before and after writing. A retired or dropped
+generation erases its old disk row, or disables restoration if cleanup fails.
+Filesystem work and disk validation run outside the publication and entries
+locks on the blocking worker. Warm prepared reads and memory publication can
+continue while optional disk work is stalled.
+
+Callers may observe persistence completion for up to **250 ms**, after releasing
+preparation admission. Expiry or cancellation leaves the physical job owned.
+Restoration queues behind earlier intents and rechecks its publication/configuration
+fence before installation. Only a running restore claims a preparation slot;
+waiting loads retain no prepared graph. A restored generation prepares validators,
+renderers, mirrors and exports once. Normal server builds do not retry disk after
+the store misses. Standalone `BrowserAppBuilder::build` still offloads validated
+disk loads using its two existing build slots and skips disk if none is available.
+
+Lock contention, I/O or cleanup failures, discarded mutations, queue/revision
+overflow and reconfiguration during unfinished work disable restoration for the
+remaining store lifetime. Reconfiguring the same directory cannot clear this
+uncertainty. Optional failures preserve successful memory results. This bounds
+job and intent counts, not filesystem syscall duration or process bytes. A stalled
+job can remain owned after its receipt expires. Failed erasure does not establish
+durable revocation across a new process. Named tenants and bearer-authenticated
+partitions have no disk cache access.
+
 By default each store retains at most **1,024 installed generations** and admits
 **four preparation candidates**, including queued/running workers and completed
 candidates awaiting publication. All clones, bootstrap, recovery and trusted

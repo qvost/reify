@@ -10,7 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{self, Read, Write},
     num::NonZeroUsize,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -48,6 +48,16 @@ struct Entry {
     tools: Vec<CompiledTool>,
 }
 
+struct ProfileLock(File);
+
+impl Drop for ProfileLock {
+    fn drop(&mut self) {
+        // A child between fork and exec can retain the open file description.
+        // Release the lock at the operation boundary, before closing our file.
+        let _ = self.0.unlock();
+    }
+}
+
 impl LocalProfileCache {
     /// Use an explicit dedicated directory, with a five-minute TTL and 128 entries.
     pub fn new(directory: impl Into<PathBuf>) -> Self {
@@ -77,7 +87,7 @@ impl LocalProfileCache {
         self.directory
             .join(format!("v{VERSION}-{}.json", digest(target)))
     }
-    fn lock(&self, create: bool) -> Option<File> {
+    fn lock(&self, create: bool) -> io::Result<Option<ProfileLock>> {
         if create {
             let mut builder = fs::DirBuilder::new();
             builder.recursive(true);
@@ -86,73 +96,94 @@ impl LocalProfileCache {
                 use std::os::unix::fs::DirBuilderExt;
                 builder.mode(0o700);
             }
-            builder.create(&self.directory).ok()?;
+            builder.create(&self.directory)?;
         }
-        let metadata = fs::symlink_metadata(&self.directory).ok()?;
+        let metadata = match fs::symlink_metadata(&self.directory) {
+            Ok(metadata) => metadata,
+            Err(error) if !create && error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
         if !metadata.is_dir() || !private_permissions(&metadata) {
-            return None;
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
         let lock_path = self.directory.join(".lock");
         let mut options = OpenOptions::new();
         options.read(true).write(true);
         match fs::symlink_metadata(&lock_path) {
             Ok(metadata) if metadata.is_file() && private_permissions(&metadata) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 options.create_new(true);
             }
-            _ => return None,
+            _ => return Err(io::Error::from(io::ErrorKind::PermissionDenied)),
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(lock_path).ok()?;
-        let metadata = file.metadata().ok()?;
+        let file = options.open(lock_path)?;
+        let metadata = file.metadata()?;
         if !metadata.is_file() || !private_permissions(&metadata) {
-            return None;
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
-        file.lock().ok()?;
-        Some(file)
+        file.try_lock().map_err(|error| match error {
+            fs::TryLockError::WouldBlock => io::Error::from(io::ErrorKind::WouldBlock),
+            fs::TryLockError::Error(error) => error,
+        })?;
+        Ok(Some(ProfileLock(file)))
     }
     /// Load a bounded, compatible, fresh entry. Invalid entries are removed.
     pub fn load(&self, target: &Target) -> Option<LocalProfile> {
+        self.load_checked(target).ok().flatten()
+    }
+    /// Distinguish a confirmed hit/miss from unavailable I/O or failed cleanup.
+    /// File locking is nonblocking; all filesystem/validation work is synchronous.
+    pub fn load_checked(&self, target: &Target) -> io::Result<Option<LocalProfile>> {
         if !safe_target(target) {
-            return None;
+            return Ok(None);
         }
-        let _lock = self.lock(false)?;
+        let Some(_lock) = self.lock(false)? else {
+            return Ok(None);
+        };
         let path = self.entry_path(target);
-        let entry = self.read_entry(&path).filter(|entry| {
+        let entry = self.read_entry(&path)?.filter(|entry| {
             entry.key == digest(target)
                 && entry.mount_key == CacheKey::from_target(target).to_hex()
                 && cacheable_tools(target, &entry.tools)
         });
         let Some(entry) = entry else {
-            let _ = fs::remove_file(path);
-            return None;
+            remove_file(&path)?;
+            return Ok(None);
         };
-        Some(LocalProfile {
+        Ok(Some(LocalProfile {
             tools: entry.tools,
-            ttl: Duration::from_millis(entry.expires_at_ms.saturating_sub(now_ms()?)).min(self.ttl),
-        })
+            ttl: Duration::from_millis(entry.expires_at_ms.saturating_sub(clock_ms()?))
+                .min(self.ttl),
+        }))
     }
-    fn read_entry(&self, path: &Path) -> Option<Entry> {
-        let metadata = fs::symlink_metadata(path).ok()?;
+    fn read_entry(&self, path: &Path) -> io::Result<Option<Entry>> {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
         if !metadata.is_file() || !private_permissions(&metadata) || metadata.len() > MAX_BYTES {
-            return None;
+            return Ok(None);
         }
-        let file = File::open(path).ok()?;
-        let metadata = file.metadata().ok()?;
+        let file = File::open(path)?;
+        let metadata = file.metadata()?;
         if !metadata.is_file() || !private_permissions(&metadata) || metadata.len() > MAX_BYTES {
-            return None;
+            return Ok(None);
         }
         let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_BYTES {
-            return None;
+            return Ok(None);
         }
-        let mut entry: Entry = serde_json::from_slice(&bytes).ok()?;
-        let now = now_ms()?;
+        let Ok(mut entry) = serde_json::from_slice::<Entry>(&bytes) else {
+            return Ok(None);
+        };
+        let now = clock_ms()?;
         let valid = entry.version == VERSION
             && entry.written_at_ms <= now
             && entry.expires_at_ms > now
@@ -165,55 +196,68 @@ impl LocalProfileCache {
                 .written_at_ms
                 .saturating_add(self.ttl.as_millis() as u64),
         );
-        (valid && entry.expires_at_ms > now).then_some(entry)
+        Ok((valid && entry.expires_at_ms > now).then_some(entry))
     }
     /// Remove every path sharing a process-cache identity, including expired/corrupt rows.
     pub fn invalidate(&self, key: CacheKey) {
-        let Some(_lock) = self.lock(false) else {
-            return;
+        let _ = self.invalidate_checked(key);
+    }
+    /// Confirm invalidation, or report unavailable I/O including scan/erase failures.
+    pub fn invalidate_checked(&self, key: CacheKey) -> io::Result<()> {
+        let Some(_lock) = self.lock(false)? else {
+            return Ok(());
         };
-        self.invalidate_locked(key);
+        self.invalidate_locked(key)
     }
-    fn files(&self) -> Vec<PathBuf> {
-        fs::read_dir(&self.directory)
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                if path.extension().is_some_and(|extension| extension == "tmp") {
-                    let _ = fs::remove_file(path);
-                    return false;
-                }
-                path.extension()
-                    .is_some_and(|extension| extension == "json")
-            })
-            .collect()
-    }
-    fn invalidate_locked(&self, key: CacheKey) {
-        for path in self.files() {
-            if self
-                .read_entry(&path)
-                .is_none_or(|entry| entry.mount_key == key.to_hex())
+    fn files(&self) -> io::Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
+        for entry in fs::read_dir(&self.directory)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|extension| extension == "tmp") {
+                remove_file(&path)?;
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
             {
-                let _ = fs::remove_file(path);
+                files.push(path);
             }
         }
+        Ok(files)
+    }
+    fn invalidate_locked(&self, key: CacheKey) -> io::Result<()> {
+        for path in self.files()? {
+            if self
+                .read_entry(&path)?
+                .is_none_or(|entry| entry.mount_key == key.to_hex())
+            {
+                remove_file(&path)?;
+            }
+        }
+        Ok(())
     }
     /// Replace the public plan after a generation has won publication. Callers
     /// must reject captured secret values before passing tool definitions here.
     pub fn replace(&self, key: CacheKey, target: &Target, tools: &[CompiledTool], ttl: Duration) {
-        let Some(_lock) = self.lock(true) else {
-            return;
-        };
-        self.invalidate_locked(key);
+        let _ = self.replace_checked(key, target, tools, ttl);
+    }
+    /// Confirm replacement or safe exclusion. Lock/scan/erase/write failures are errors.
+    pub fn replace_checked(
+        &self,
+        key: CacheKey,
+        target: &Target,
+        tools: &[CompiledTool],
+        ttl: Duration,
+    ) -> io::Result<()> {
+        let _lock = self.lock(true)?;
+        self.invalidate_locked(key)?;
         if !safe_target(target) || !cacheable_tools(target, tools) {
-            return;
+            return Ok(());
         }
         let ttl = ttl.min(self.ttl).min(MAX_TTL);
-        let Some(now) = now_ms().filter(|_| !ttl.is_zero()) else {
-            return;
-        };
+        if ttl.is_zero() {
+            return Ok(());
+        }
+        let now = clock_ms()?;
         let entry = Entry {
             version: VERSION,
             key: digest(target),
@@ -222,33 +266,27 @@ impl LocalProfileCache {
             expires_at_ms: now.saturating_add(ttl.as_millis() as u64),
             tools: tools.to_vec(),
         };
-        let Ok(bytes) = serde_json::to_vec(&entry) else {
-            return;
-        };
+        let bytes = serde_json::to_vec(&entry)?;
         if bytes.len() as u64 > MAX_BYTES {
-            return;
+            return Ok(());
         }
-        let mut files: Vec<_> = self
-            .files()
-            .into_iter()
-            .filter_map(|path| match self.read_entry(&path) {
-                Some(entry) => Some((entry.written_at_ms, path)),
-                None => {
-                    let _ = fs::remove_file(path);
-                    None
-                }
-            })
-            .collect();
+        let mut files = Vec::new();
+        for path in self.files()? {
+            match self.read_entry(&path)? {
+                Some(entry) => files.push((entry.written_at_ms, path)),
+                None => remove_file(&path)?,
+            }
+        }
         files.sort();
         let remove = files
             .len()
             .saturating_add(1)
             .saturating_sub(self.max_entries);
         for (_, path) in files.into_iter().take(remove) {
-            let _ = fs::remove_file(path);
+            remove_file(&path)?;
         }
         let temporary = self.directory.join(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let write = || -> std::io::Result<()> {
+        let write = || -> io::Result<()> {
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
             #[cfg(unix)]
@@ -261,10 +299,21 @@ impl LocalProfileCache {
             file.sync_all()?;
             fs::rename(&temporary, self.entry_path(target))
         };
-        if write().is_err() {
-            let _ = fs::remove_file(temporary);
+        if let Err(error) = write() {
+            remove_file(&temporary)?;
+            return Err(error);
         }
+        Ok(())
     }
+}
+fn remove_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+fn clock_ms() -> io::Result<u64> {
+    now_ms().ok_or_else(|| io::Error::other("local profile clock unavailable"))
 }
 fn private_permissions(metadata: &fs::Metadata) -> bool {
     #[cfg(unix)]
@@ -524,5 +573,30 @@ fn public_text(value: &serde_json::Value, depth: usize) -> bool {
         }
         serde_json::Value::String(value) => !text_contains_secret(value),
         _ => true,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operation_releases_lock_while_a_duplicate_descriptor_remains_open() {
+        struct Directory(PathBuf);
+        impl Drop for Directory {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let directory = Directory(
+            std::env::temp_dir().join(format!("reify-local-profile-lock-{}", uuid::Uuid::new_v4())),
+        );
+        let cache = LocalProfileCache::new(&directory.0);
+        let lock = cache.lock(true).unwrap().unwrap();
+        // This has the same lock ownership as a descriptor inherited at fork.
+        let inherited = lock.0.try_clone().unwrap();
+        drop(lock);
+        assert!(cache.lock(false).unwrap().is_some());
+        drop(inherited);
     }
 }

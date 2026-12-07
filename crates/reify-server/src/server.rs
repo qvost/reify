@@ -180,17 +180,14 @@ impl AppBuilder for BrowserAppBuilder {
         telemetry: Option<ReifyTelemetry>,
     ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
         Box::pin(async move {
-            let local_profiles = (tenant.namespace() == &TenantId::default()
-                && tenant.bearer_token().is_none())
-            .then(|| self.local_profiles.clone())
-            .flatten();
             let scoped = Self {
                 probe: Arc::new(self.probe.for_tenant(tenant)),
                 synth: self.synth.clone(),
                 slots: self.slots.clone(),
                 profiles_enabled: self.profiles_enabled,
                 community_profiles: self.community_profiles.clone(),
-                local_profiles,
+                // ServerStore already decided restoration in publication order.
+                local_profiles: None,
                 render_search: self.render_search,
             };
             if fresh {
@@ -214,9 +211,17 @@ impl AppBuilder for BrowserAppBuilder {
         Box::pin(async move {
             if self.profiles_enabled {
                 if let Some(cache) = self.local_profile_cache()
-                    && let Some(app) = crate::store::load_local_profile(&cache, target.clone())
+                    && let Ok(permit) = self.slots.clone().try_acquire_owned()
                 {
-                    return Ok(app);
+                    let requested = target.clone();
+                    let loaded = admission::blocking(permit, move || {
+                        crate::store::load_local_profile(&cache, requested)
+                            .map(|entry| entry.map(|entry| entry.app().as_ref().clone()))
+                    })
+                    .await;
+                    if let Ok(Ok(Some(app))) = loaded {
+                        return Ok(app);
+                    }
                 }
                 if let Some((_, app)) = prewarmed_app(target.clone())? {
                     return Ok(app);

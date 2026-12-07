@@ -13,6 +13,8 @@ use std::{
 };
 use tokio::sync::{Mutex, OwnedSemaphorePermit, RwLock, Semaphore};
 
+mod local_profiles;
+
 const DEFAULT_CAPACITY: usize = 1_024;
 const DEFAULT_PREPARATIONS: usize = 4;
 
@@ -77,16 +79,23 @@ impl CachedApp {
     }
 }
 
-pub(crate) fn load_local_profile(cache: &LocalProfileCache, target: Target) -> Option<CachedApp> {
+// Runs only on an admitted blocking worker. The returned generation already
+// owns all prepared validators/exports; restoration must not prepare it again.
+pub(crate) fn load_local_profile(
+    cache: &LocalProfileCache,
+    target: Target,
+) -> std::io::Result<Option<Arc<StoredApp>>> {
     let started = Instant::now();
-    let profile = cache.load(&target)?;
+    let Some(profile) = cache.load_checked(&target)? else {
+        return Ok(None);
+    };
     if target.is_document_goal()
         && profile
             .tools
             .iter()
             .any(|tool| !tool.execution_mode.is_document())
     {
-        return None;
+        return Ok(None);
     }
     let app = CachedApp {
         target,
@@ -96,19 +105,20 @@ pub(crate) fn load_local_profile(cache: &LocalProfileCache, target: Target) -> O
         ttl: profile.ttl,
         rendered_document: None,
     };
-    if app.valid_for(app.key())
-        && app
-            .tools
-            .iter()
-            .all(|tool| reify_synth::compiler::PreparedTool::new(tool).is_ok())
-        && crate::exports::ExportCatalog::new(&app).is_ok()
-        && !app.remaining().is_zero()
-    {
-        Some(app)
-    } else {
-        cache.invalidate(app.key());
-        None
+    let key = app.key();
+    if app.valid_for(key) {
+        let entry = StoredApp::build(app);
+        if !entry.app.remaining().is_zero()
+            && entry.prepared.as_ref().is_ok_and(|prepared| {
+                prepared.renderers.iter().all(Result::is_ok)
+                    && prepared.mirrors.iter().all(Result::is_ok)
+            })
+        {
+            return Ok(Some(entry));
+        }
     }
+    cache.invalidate_checked(key)?;
+    Ok(None)
 }
 
 // Credentials can also occur in schema samples or endpoint paths. Reject the
@@ -350,6 +360,7 @@ struct PreparedCandidate {
 enum Publication<'a> {
     TrustedPreload,
     Restoration,
+    LocalRestoration { fence: local_profiles::Fence },
     Compilation { superseded: Option<CacheKey> },
     Recovery { expected: &'a Arc<CachedApp> },
 }
@@ -357,7 +368,7 @@ enum Publication<'a> {
 struct StoreInner {
     entries: RwLock<HashMap<CacheKey, Arc<StoredApp>>>,
     publication: Mutex<()>,
-    local_profiles: std::sync::RwLock<Option<LocalProfileCache>>,
+    local_profiles: Arc<local_profiles::LocalProfiles>,
     capacity: usize,
     preparation: Arc<Semaphore>,
 }
@@ -380,43 +391,30 @@ impl ServerStore {
         Self::default()
     }
     pub(crate) fn with_local_profile_cache(self, cache: Option<LocalProfileCache>) -> Self {
-        if let Ok(mut configured) = self.inner.local_profiles.write() {
-            *configured = cache;
-        }
+        self.inner.local_profiles.configure(cache);
         self
-    }
-
-    fn local_profile_cache(&self) -> Option<LocalProfileCache> {
-        self.inner.local_profiles.read().ok()?.clone()
-    }
-
-    pub(crate) fn invalidate_local(&self, target: &Target) {
-        if let Some(cache) = self.local_profile_cache() {
-            cache.invalidate(CacheKey::from_target(target));
-        }
     }
 
     pub(crate) async fn restore_local(
         &self,
         target: &Target,
     ) -> Result<Option<Arc<StoredApp>>, ReifyError> {
-        let Some(app) = self
-            .local_profile_cache()
-            .as_ref()
-            .and_then(|cache| load_local_profile(cache, target.clone()))
+        let request = {
+            let _publication = self.inner.publication.lock().await;
+            self.inner
+                .local_profiles
+                .restore(&self.inner, target.clone())
+        };
+        let Some((fence, receipt)) = request else {
+            return Ok(None);
+        };
+        let Ok(Ok(Some(candidate))) =
+            tokio::time::timeout(local_profiles::RECEIPT_BUDGET, receipt).await
         else {
             return Ok(None);
         };
-        let key = app.key();
-        let candidate = self.prepare(app).await?;
-        if !candidate.entry.prepared.as_ref().is_ok_and(|prepared| {
-            prepared.renderers.iter().all(Result::is_ok)
-                && prepared.mirrors.iter().all(Result::is_ok)
-        }) {
-            self.invalidate_local(target);
-            return Ok(None);
-        }
-        self.publish_selected(key, &candidate, Publication::Restoration)
+        let key = candidate.entry.app.key();
+        self.publish_owned(key, candidate, Publication::LocalRestoration { fence })
             .await
     }
     /// Separate generation ownership while sharing the gateway's finite physical
@@ -426,7 +424,7 @@ impl ServerStore {
             inner: Arc::new(StoreInner {
                 entries: RwLock::new(HashMap::new()),
                 publication: Mutex::new(()),
-                local_profiles: std::sync::RwLock::new(None),
+                local_profiles: Arc::default(),
                 capacity: self.inner.capacity,
                 preparation: self.inner.preparation.clone(),
             }),
@@ -453,7 +451,7 @@ impl ServerStore {
             inner: Arc::new(StoreInner {
                 entries: RwLock::new(HashMap::new()),
                 publication: Mutex::new(()),
-                local_profiles: std::sync::RwLock::new(None),
+                local_profiles: Arc::default(),
                 capacity,
                 preparation: Arc::new(Semaphore::new(preparations)),
             }),
@@ -496,7 +494,7 @@ impl ServerStore {
     /// by `prepared`, as for earlier trusted preloads.
     pub async fn insert(&self, key: CacheKey, app: CachedApp) -> Result<(), ReifyError> {
         let candidate = self.prepare(app).await?;
-        self.publish(key, &candidate, Publication::TrustedPreload)
+        self.publish_owned(key, candidate, Publication::TrustedPreload)
             .await
             .map(|_| ())
     }
@@ -524,9 +522,9 @@ impl ServerStore {
     ) -> Result<Arc<StoredApp>, ReifyError> {
         app.ensure_fresh()?;
         let candidate = self.prepare(app).await?;
-        self.publish(key, &candidate, Publication::Compilation { superseded })
-            .await?;
-        Ok(candidate.entry.clone())
+        self.publish_owned(key, candidate, Publication::Compilation { superseded })
+            .await?
+            .ok_or_else(|| crate::failure("compiled mount lost publication"))
     }
 
     // Workflow synthesis and validator preparation share the same physical
@@ -633,7 +631,7 @@ impl ServerStore {
         // Concurrent identical recipes share one row without extending the
         // source deadline or replacing domain/document plans.
         let entry = self
-            .publish_selected(key, &candidate, Publication::Restoration)
+            .publish_owned(key, candidate, Publication::Restoration)
             .await?
             .ok_or_else(|| crate::failure("workflow mount expired during publication"))?;
         Ok((key, entry))
@@ -666,6 +664,24 @@ impl ServerStore {
         .map_err(|_| crate::failure("cache preparation worker failed"))
     }
 
+    // Candidates stop consuming preparation admission before callers optionally
+    // observe disk completion. Cancellation cannot discard a recorded intent.
+    async fn publish_owned(
+        &self,
+        key: CacheKey,
+        candidate: PreparedCandidate,
+        publication: Publication<'_>,
+    ) -> Result<Option<Arc<StoredApp>>, ReifyError> {
+        let result = self.publish_selected(key, &candidate, publication).await;
+        drop(candidate);
+        let (selected, receipt) = result?;
+        if let Some(receipt) = receipt {
+            let _ = tokio::time::timeout(local_profiles::RECEIPT_BUDGET, receipt).await;
+        }
+        Ok(selected)
+    }
+
+    #[cfg(test)]
     async fn publish(
         &self,
         key: CacheKey,
@@ -674,7 +690,7 @@ impl ServerStore {
     ) -> Result<bool, ReifyError> {
         self.publish_selected(key, candidate, publication)
             .await
-            .map(|entry| entry.is_some())
+            .map(|(entry, _)| entry.is_some())
     }
 
     async fn publish_selected(
@@ -682,31 +698,43 @@ impl ServerStore {
         key: CacheKey,
         candidate: &PreparedCandidate,
         publication: Publication<'_>,
-    ) -> Result<Option<Arc<StoredApp>>, ReifyError> {
+    ) -> Result<(Option<Arc<StoredApp>>, Option<local_profiles::Receipt>), ReifyError> {
         let (superseded, expected) = match publication {
-            Publication::TrustedPreload | Publication::Restoration => (None, None),
+            Publication::TrustedPreload
+            | Publication::Restoration
+            | Publication::LocalRestoration { .. } => (None, None),
             Publication::Compilation { superseded } => (superseded, None),
             Publication::Recovery { expected } => (None, Some(expected)),
         };
         // Keep a reference to retired generations until after unlocking: dropping
         // their validator/schema graphs can otherwise stall every cache reader.
         let mut retired = Vec::new();
-        let _publication = self.inner.publication.lock().await;
+        let publication_guard = self.inner.publication.lock().await;
         let mut entries = self.inner.entries.write().await;
-        if matches!(publication, Publication::Restoration)
-            && entries
-                .get(&key)
-                .is_some_and(|entry| !entry.app.remaining().is_zero())
+        if matches!(
+            publication,
+            Publication::Restoration | Publication::LocalRestoration { .. }
+        ) && entries
+            .get(&key)
+            .is_some_and(|entry| !entry.app.remaining().is_zero())
         {
-            return Ok(entries.get(&key).cloned());
+            return Ok((entries.get(&key).cloned(), None));
         }
+        let restoration = if let Publication::LocalRestoration { fence } = publication {
+            let Some(guard) = self.inner.local_profiles.fence(fence) else {
+                return Ok((None, None));
+            };
+            Some(guard)
+        } else {
+            None
+        };
         if expected.is_some_and(|expected| {
             !entries
                 .get(&key)
                 .is_some_and(|entry| Arc::ptr_eq(&entry.app, expected))
         }) {
             drop(entries);
-            return Ok(None);
+            return Ok((None, None));
         }
         entries.retain(|stored_key, entry| {
             if *stored_key != key && entry.app.remaining().is_zero() {
@@ -741,36 +769,36 @@ impl ServerStore {
         }
         let installed = entries.get(&key).cloned();
         drop(entries);
+        let receipt = if let Some(restoration) = restoration {
+            restoration.committed();
+            None
+        } else if matches!(publication, Publication::Restoration) {
+            self.inner.local_profiles.changed();
+            None
+        } else {
+            self.inner.local_profiles.record(
+                &self.inner,
+                key,
+                (!matches!(publication, Publication::TrustedPreload)).then_some(&candidate.entry),
+                superseded,
+            )
+        };
+        drop(publication_guard);
         drop(retired);
-        if !matches!(publication, Publication::Restoration)
-            && let Some(cache) = self.local_profile_cache()
-        {
-            if let Some(key) = superseded {
-                cache.invalidate(key);
-            }
-            let app = candidate.entry.app();
-            if !matches!(publication, Publication::TrustedPreload)
-                && app.valid_for(key)
-                && !contains_credentials(app)
-                && candidate.entry.prepared.as_ref().is_ok_and(|prepared| {
-                    prepared.renderers.iter().all(Result::is_ok)
-                        && prepared.mirrors.iter().all(Result::is_ok)
-                })
-            {
-                cache.replace(key, &app.target, &app.tools, app.remaining());
-            } else {
-                cache.invalidate(key);
-            }
-        }
-        Ok(installed)
+        Ok((installed, receipt))
     }
     /// Remove a generation so in-flight healers cannot resurrect it.
     pub async fn invalidate(&self, key: &CacheKey) {
-        let _publication = self.inner.publication.lock().await;
+        let publication = self.inner.publication.lock().await;
         let previous = self.inner.entries.write().await.remove(key);
+        let receipt = self
+            .inner
+            .local_profiles
+            .record(&self.inner, *key, None, None);
+        drop(publication);
         drop(previous);
-        if let Some(cache) = self.local_profile_cache() {
-            cache.invalidate(*key);
+        if let Some(receipt) = receipt {
+            let _ = tokio::time::timeout(local_profiles::RECEIPT_BUDGET, receipt).await;
         }
     }
     /// Replace only the expected installed generation; newer writes win. Obsolete
@@ -792,8 +820,9 @@ impl ServerStore {
         }
         app.ensure_fresh()?;
         let candidate = self.prepare(app).await?;
-        self.publish(key, &candidate, Publication::Recovery { expected })
+        self.publish_owned(key, candidate, Publication::Recovery { expected })
             .await
+            .map(|entry| entry.is_some())
     }
 }
 
@@ -838,6 +867,7 @@ mod recovery_order_tests {
         cache.replace(key, &target, &app.tools, app.ttl);
         assert!(cache.load(&target).is_some());
         let expected = store.current(&key).await.unwrap();
+        let candidate = store.prepare(app.clone()).await.unwrap();
         let publication = store.inner.publication.lock().await;
         // Poll through the generation check while another publisher owns its
         // commit. Cancellation must leave that publisher's disk snapshot intact.
@@ -851,7 +881,23 @@ mod recovery_order_tests {
             cache.load(&target).is_some(),
             "recovery invalidated disk outside publication ordering"
         );
+        // Also exercise a completed candidate at the actual publication wait,
+        // rather than relying only on cancellation of queued preparation.
+        assert!(
+            store
+                .publish(
+                    key,
+                    &candidate,
+                    Publication::Recovery {
+                        expected: &expected
+                    }
+                )
+                .now_or_never()
+                .is_none()
+        );
+        assert!(cache.load(&target).is_some());
         drop(publication);
+        drop(candidate);
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

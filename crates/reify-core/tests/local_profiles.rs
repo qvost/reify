@@ -389,3 +389,87 @@ fn disk_profiles_preserve_dynamic_arguments_and_safe_public_defaults() {
     tools[0].execution.upstream_url_template = "https://notexample.test/products".into();
     assert!(!cacheable_tools(&target, &tools));
 }
+
+#[test]
+fn checked_operations_report_lock_contention_without_waiting_for_release() {
+    let directory = Directory::new();
+    let (cache, target) = populate(&directory);
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(directory.0.join("cache/.lock"))
+        .unwrap();
+    held.lock().unwrap();
+    let (finished, completion) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let key = CacheKey::from_target(&target);
+        let (_, tools) = target_and_tools();
+        let unavailable = [
+            cache.load_checked(&target).err().map(|error| error.kind()),
+            cache
+                .invalidate_checked(key)
+                .err()
+                .map(|error| error.kind()),
+            cache
+                .replace_checked(key, &target, &tools, Duration::from_secs(60))
+                .err()
+                .map(|error| error.kind()),
+        ];
+        finished.send(unavailable).unwrap();
+    });
+    let result = completion.recv_timeout(Duration::from_secs(2));
+    held.unlock().unwrap();
+    worker.join().unwrap();
+    assert_eq!(result.unwrap(), [Some(std::io::ErrorKind::WouldBlock); 3]);
+}
+
+#[test]
+fn checked_invalid_entry_cleanup_failure_is_never_a_confirmed_miss_or_erase() {
+    let directory = Directory::new();
+    let (cache, target) = populate(&directory);
+    let path = cache.entry_path(&target);
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("keep"), b"cannot erase a directory as a file").unwrap();
+    let key = CacheKey::from_target(&target);
+    let (_, tools) = target_and_tools();
+    assert!(cache.load_checked(&target).is_err());
+    assert!(cache.invalidate_checked(key).is_err());
+    assert!(
+        cache
+            .replace_checked(key, &target, &tools, Duration::from_secs(60))
+            .is_err()
+    );
+    assert!(path.join("keep").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn checked_scan_open_errors_are_unavailable_and_do_not_publish_a_replacement() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = Directory::new();
+    let (cache, target) = populate(&directory);
+    let cache_directory = directory.0.join("cache");
+    let original = fs::read(cache.entry_path(&target)).unwrap();
+    fs::set_permissions(&cache_directory, fs::Permissions::from_mode(0o300)).unwrap();
+    let key = CacheKey::from_target(&target);
+    let (_, tools) = target_and_tools();
+    let invalidated = cache.invalidate_checked(key);
+    let replaced = cache.replace_checked(key, &target, &tools, Duration::from_secs(60));
+    fs::set_permissions(&cache_directory, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(invalidated.is_err());
+    assert!(replaced.is_err());
+    assert_eq!(fs::read(cache.entry_path(&target)).unwrap(), original);
+}
+
+#[test]
+fn checked_missing_directory_is_a_confirmed_miss_and_invalidation() {
+    let directory = Directory::new();
+    let cache = LocalProfileCache::new(directory.0.join("missing"));
+    let (target, _) = target_and_tools();
+    assert!(cache.load_checked(&target).unwrap().is_none());
+    cache
+        .invalidate_checked(CacheKey::from_target(&target))
+        .unwrap();
+    assert!(!directory.0.join("missing").exists());
+}

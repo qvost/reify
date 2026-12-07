@@ -49,6 +49,24 @@ The server integration test also checks a complete in-process profile mount
 against a 1 ms budget after initialization. Hardware and scheduling affect
 elapsed time; no fixed duration is printed as a measured result.
 
+## Local profile cache
+
+The optional local profile cache stores validated, credential-free observed or
+OpenAPI HTTP plans. Its version-1 format, 1 MiB entry limit, 64-tool limit, private
+permissions and atomic replacement remain fixed. The default policy retains up
+to 128 entries for five minutes, with configurable ceilings of 1,024 entries and
+one day. Restoration retains the original expiry.
+
+`LocalProfileCache` operations are synchronous and acquire the private file lock
+without waiting. `load_checked`, `replace_checked` and `invalidate_checked`
+distinguish confirmed outcomes from unavailable I/O, including directory scans
+and failed cleanup. The compatible `load`, `replace` and `invalidate` wrappers
+still treat failures as optional cache misses or skipped mutations. Async
+consumers must offload filesystem and validation work. The server coordinates
+that work in publication order and disables restoration for the store lifetime
+after uncertainty. It makes no crash-safe revocation guarantee after a failed
+erase in a different process.
+
 ## Endpoints and credentials
 
 The API origin may differ from the requested website. Credentials are resolved
