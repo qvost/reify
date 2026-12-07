@@ -1,0 +1,1790 @@
+{
+  "decision": "reject_for_integration",
+  "reason": "Expired8 conditional dispatches decrease eight to one, with small local completion gain. No-store8 SSE control is slower in all five pairs. Additional per-expired-call allocation and checkpoint race limits remain.",
+  "process_batches": 120,
+  "failed_batches": 0,
+  "not_run_batches": 0,
+  "schedule": [
+    "AB",
+    "BA",
+    "AB",
+    "BA",
+    "AB"
+  ],
+  "identity_files_rehashed": 506,
+  "identity_mismatches": [],
+  "acceptance_manifest": {
+    "blake3": "e170cbd46e9245ca1bb7e1b155e615aa7433889d5cddef4ae70a519d78e27fb8",
+    "bytes": 12470,
+    "path": "/home/qvost/.local/share/reify-performance/cache-ab-check-01/acceptance-manifest.json",
+    "sha256": "e209f369103504ac250aa18d58d245957fba375d5fd457f2c24b5e657a7dd53d"
+  },
+  "all_inputs_unchanged": true,
+  "scope": "Current-thread loopback MCP, anonymous schema-bound 1974-byte JSON body, fixed20ms origin delay, concurrency1/8, full body decode/schema/output/cache validation included.",
+  "source_revision": "225660c25db8ada59ac4b855a5311284d41f500b",
+  "artifacts": [
+    {
+      "path": "/home/qvost/.local/share/reify-performance/cache-ab-measure-01/measurement-manifest.json",
+      "sha256": "e0aac133a9f93c609f8c24aa3047d49406df39e6c4d8184670a539ec9e68f258"
+    },
+    {
+      "path": "/home/qvost/.local/share/reify-performance/cache-ab-measure-01/invocation-contract.json",
+      "sha256": "ccb099e07875ff3487778589de8d852971ebe4ae8d11579d8a1dc3a9fa0cde22"
+    },
+    {
+      "path": "/home/qvost/.local/share/reify-performance/cache-ab-measure-01/summary.json",
+      "sha256": "4aad605176e60a9d8f0c60767df89f93feb7c0ca3603fd69c181792f5cc05adc"
+    },
+    {
+      "path": "/home/qvost/.t3/worktrees/reify/perf-transport-cache/private/perf-cache-ab/MEASURE_RECEIPT.json",
+      "sha256": "debf28c16791ccf56e54661d8d4545358ca87dc1c7db78ca689d5a8fdd4c0b5e"
+    },
+    {
+      "path": "/home/qvost/.t3/worktrees/reify/perf-transport-cache/private/perf-cache-ab/CHECK_RECEIPT.json",
+      "sha256": "b9a4e1e55aa72a7ec4493141bef073dbdf32b3bb787036b5bbcd18abd19c2ba7"
+    },
+    {
+      "path": "/home/qvost/.t3/worktrees/reify/perf-transport-cache/private/perf-cache-ab/BUILD_RECEIPT.json",
+      "sha256": "8f0288ce27ded14da0ee41760f56c5a30f780ba6e51c89025e51bb8e4540b460"
+    },
+    {
+      "path": "/home/qvost/.t3/worktrees/reify/perf-transport-cache/private/perf-cache-ab/production.patch",
+      "sha256": "7f5b8d2f054561c63a191a8c147835cd28a36e5a7a25a6fadb0e1c1e2dbf59fc"
+    },
+    {
+      "path": "/home/qvost/.t3/worktrees/reify/perf-transport-cache/private/perf-cache-ab/src/main.rs",
+      "sha256": "732aa1233ea8222b44107f04d99fc1011117e31e9cdd147da8cfcc4266a893cb"
+    }
+  ],
+  "functional_checks": {
+    "candidate_component_and_existing": 39,
+    "socket_acceptance": 24,
+    "baseline_matrix": 41
+  },
+  "limitations": [
+    "No CPU, allocator, lock, saturation, WAN, TLS or tenant throughput attribution.",
+    "Actual gate participant evidence belongs to separate component tests. Socket fixture establishes prepared/launched/completed callers and exact dispatch counts.",
+    "Epoch/pointer checks and cache publication are separate operations, not atomic publication or linearizability.",
+    "Old validators can be transmitted after downstream admission waits. No continuous credential revocation guarantee.",
+    "Extra boxed-future allocation remains unmeasured.",
+    "Host shared with T3, browser, desktop and other processes."
+  ],
+  "results": [
+    {
+      "case": "expired",
+      "concurrency": 1,
+      "wire": "json",
+      "baseline_ns": [
+        21271011,
+        21335935,
+        21412444,
+        21309357,
+        21196848
+      ],
+      "candidate_ns": [
+        21324404,
+        21194283,
+        21210573,
+        21407504,
+        21440773
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        53393,
+        -141652,
+        -201871,
+        98147,
+        243925
+      ],
+      "baseline_median_ns": 21309357,
+      "candidate_median_ns": 21324404,
+      "baseline_range_ns": [
+        21196848,
+        21412444
+      ],
+      "candidate_range_ns": [
+        21194283,
+        21440773
+      ],
+      "paired_median_ns": 53393,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "expired",
+      "concurrency": 1,
+      "wire": "sse",
+      "baseline_ns": [
+        21356274,
+        21279642,
+        21359815,
+        21295344,
+        21369601
+      ],
+      "candidate_ns": [
+        21361281,
+        21414363,
+        21238290,
+        21240321,
+        21382752
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        5007,
+        134721,
+        -121525,
+        -55023,
+        13151
+      ],
+      "baseline_median_ns": 21356274,
+      "candidate_median_ns": 21361281,
+      "baseline_range_ns": [
+        21279642,
+        21369601
+      ],
+      "candidate_range_ns": [
+        21238290,
+        21414363
+      ],
+      "paired_median_ns": 5007,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "expired",
+      "concurrency": 8,
+      "wire": "json",
+      "baseline_ns": [
+        22160758,
+        22197052,
+        22192194,
+        22243709,
+        22239940
+      ],
+      "candidate_ns": [
+        21841211,
+        21849907,
+        21917826,
+        21802317,
+        21749368
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        -319547,
+        -347145,
+        -274368,
+        -441392,
+        -490572
+      ],
+      "baseline_median_ns": 22197052,
+      "candidate_median_ns": 21841211,
+      "baseline_range_ns": [
+        22160758,
+        22243709
+      ],
+      "candidate_range_ns": [
+        21749368,
+        21917826
+      ],
+      "paired_median_ns": -347145,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "expired",
+      "concurrency": 8,
+      "wire": "sse",
+      "baseline_ns": [
+        22419602,
+        22207176,
+        22319864,
+        22173459,
+        22331969
+      ],
+      "candidate_ns": [
+        22057703,
+        21884300,
+        21968686,
+        21999721,
+        21850261
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        -361899,
+        -322876,
+        -351178,
+        -173738,
+        -481708
+      ],
+      "baseline_median_ns": 22319864,
+      "candidate_median_ns": 21968686,
+      "baseline_range_ns": [
+        22173459,
+        22419602
+      ],
+      "candidate_range_ns": [
+        21850261,
+        22057703
+      ],
+      "paired_median_ns": -351178,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 8,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 8,
+            "get": 9,
+            "peak_active": 8
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 1,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 1,
+            "get": 2,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "fresh",
+      "concurrency": 1,
+      "wire": "json",
+      "baseline_ns": [
+        70128,
+        65101,
+        60920,
+        61868,
+        127499
+      ],
+      "candidate_ns": [
+        62675,
+        70198,
+        174767,
+        61879,
+        76208
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        -7453,
+        5097,
+        113847,
+        11,
+        -51291
+      ],
+      "baseline_median_ns": 65101,
+      "candidate_median_ns": 70198,
+      "baseline_range_ns": [
+        60920,
+        127499
+      ],
+      "candidate_range_ns": [
+        61879,
+        174767
+      ],
+      "paired_median_ns": 11,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "fresh",
+      "concurrency": 1,
+      "wire": "sse",
+      "baseline_ns": [
+        144305,
+        90242,
+        178498,
+        93949,
+        103817
+      ],
+      "candidate_ns": [
+        127417,
+        96443,
+        93715,
+        81718,
+        110527
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        -16888,
+        6201,
+        -84783,
+        -12231,
+        6710
+      ],
+      "baseline_median_ns": 103817,
+      "candidate_median_ns": 96443,
+      "baseline_range_ns": [
+        90242,
+        178498
+      ],
+      "candidate_range_ns": [
+        81718,
+        127417
+      ],
+      "paired_median_ns": -12231,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "fresh",
+      "concurrency": 8,
+      "wire": "json",
+      "baseline_ns": [
+        624376,
+        571889,
+        581423,
+        554108,
+        593216
+      ],
+      "candidate_ns": [
+        549296,
+        585684,
+        587006,
+        557025,
+        544803
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        -75080,
+        13795,
+        5583,
+        2917,
+        -48413
+      ],
+      "baseline_median_ns": 581423,
+      "candidate_median_ns": 557025,
+      "baseline_range_ns": [
+        554108,
+        624376
+      ],
+      "candidate_range_ns": [
+        544803,
+        587006
+      ],
+      "paired_median_ns": 2917,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "fresh",
+      "concurrency": 8,
+      "wire": "sse",
+      "baseline_ns": [
+        618508,
+        634328,
+        637368,
+        724510,
+        661355
+      ],
+      "candidate_ns": [
+        696623,
+        606933,
+        642568,
+        627112,
+        598276
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        78115,
+        -27395,
+        5200,
+        -97398,
+        -63079
+      ],
+      "baseline_median_ns": 637368,
+      "candidate_median_ns": 627112,
+      "baseline_range_ns": [
+        618508,
+        724510
+      ],
+      "candidate_range_ns": [
+        598276,
+        696623
+      ],
+      "paired_median_ns": -27395,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "no-store",
+      "concurrency": 1,
+      "wire": "json",
+      "baseline_ns": [
+        21346600,
+        21398575,
+        21395171,
+        21348204,
+        21573790
+      ],
+      "candidate_ns": [
+        21520864,
+        21502431,
+        21373931,
+        21417018,
+        21489413
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        174264,
+        103856,
+        -21240,
+        68814,
+        -84377
+      ],
+      "baseline_median_ns": 21395171,
+      "candidate_median_ns": 21489413,
+      "baseline_range_ns": [
+        21346600,
+        21573790
+      ],
+      "candidate_range_ns": [
+        21373931,
+        21520864
+      ],
+      "paired_median_ns": 68814,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "no-store",
+      "concurrency": 1,
+      "wire": "sse",
+      "baseline_ns": [
+        62094071,
+        63343674,
+        61788007,
+        62652307,
+        62262077
+      ],
+      "candidate_ns": [
+        62553858,
+        62113014,
+        62247799,
+        63151422,
+        62428892
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        459787,
+        -1230660,
+        459792,
+        499115,
+        166815
+      ],
+      "baseline_median_ns": 62262077,
+      "candidate_median_ns": 62428892,
+      "baseline_range_ns": [
+        61788007,
+        63343674
+      ],
+      "candidate_range_ns": [
+        62113014,
+        63151422
+      ],
+      "paired_median_ns": 459787,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 1,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 1974,
+            "empty_304_completed": 0,
+            "get": 1,
+            "peak_active": 1
+          }
+        ]
+      }
+    },
+    {
+      "case": "no-store",
+      "concurrency": 8,
+      "wire": "json",
+      "baseline_ns": [
+        22299089,
+        22288069,
+        23513888,
+        22224559,
+        22193795
+      ],
+      "candidate_ns": [
+        22444380,
+        22538428,
+        22551035,
+        22457704,
+        22425158
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        145291,
+        250359,
+        -962853,
+        233145,
+        231363
+      ],
+      "baseline_median_ns": 22288069,
+      "candidate_median_ns": 22457704,
+      "baseline_range_ns": [
+        22193795,
+        23513888
+      ],
+      "candidate_range_ns": [
+        22425158,
+        22551035
+      ],
+      "paired_median_ns": 231363,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          }
+        ]
+      }
+    },
+    {
+      "case": "no-store",
+      "concurrency": 8,
+      "wire": "sse",
+      "baseline_ns": [
+        62673193,
+        62558334,
+        62662978,
+        62334101,
+        62726155
+      ],
+      "candidate_ns": [
+        62826108,
+        63128112,
+        62923176,
+        63140722,
+        63140720
+      ],
+      "paired_candidate_minus_baseline_ns": [
+        152915,
+        569778,
+        260198,
+        806621,
+        414565
+      ],
+      "baseline_median_ns": 62662978,
+      "candidate_median_ns": 63128112,
+      "baseline_range_ns": [
+        62334101,
+        62726155
+      ],
+      "candidate_range_ns": [
+        62826108,
+        63140722
+      ],
+      "paired_median_ns": 414565,
+      "counts": {
+        "baseline": [
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          }
+        ],
+        "candidate": [
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          },
+          {
+            "active": 0,
+            "body_producer_eof": 8,
+            "cancelled": 0,
+            "conditional": 0,
+            "emitted_bytes": 15792,
+            "empty_304_completed": 0,
+            "get": 8,
+            "peak_active": 8
+          }
+        ]
+      }
+    }
+  ]
+}
