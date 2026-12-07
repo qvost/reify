@@ -3,7 +3,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -71,7 +71,7 @@ impl FakeCdp {
         }
     }
 
-    fn browser(&self, directory: &PathBuf) -> PathBuf {
+    fn browser(&self, directory: &Path) -> PathBuf {
         let binary = directory.join("chromium");
         let launches = directory.join("launches");
         let port = self
@@ -98,10 +98,7 @@ impl FakeCdp {
 }
 
 async fn send_json(socket: &mut WebSocketStream<TcpStream>, value: Value) -> bool {
-    socket
-        .send(Message::Text(value.to_string().into()))
-        .await
-        .is_ok()
+    socket.send(Message::Text(value.to_string())).await.is_ok()
 }
 
 async fn serve_connection(
