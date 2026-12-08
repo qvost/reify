@@ -224,7 +224,7 @@ where
                     color,
                 ))?;
                 if once {
-                    return Ok(());
+                    return Err(error);
                 }
                 continue;
             }
@@ -320,6 +320,11 @@ where
         }
 
         if once {
+            if !verified {
+                return Err(ReifyError::ExecutionError(
+                    "watch canary health verification failed".into(),
+                ));
+            }
             return Ok(());
         }
     }
@@ -653,7 +658,7 @@ fn record_status(
     status: u16,
     method: String,
 ) {
-    let label = format!("{method} {url}");
+    let label = format!("{method} {}", ui::watch_display_url(&url));
     checks.spawn(async move { (label, Some(status)) });
 }
 
@@ -841,6 +846,31 @@ mod tests {
             .await
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn embedded_profile_watch_setup_does_not_require_network() {
+        let target = Target::new("https://news.ycombinator.com", None).unwrap();
+        let generation = compile_generation(
+            &target,
+            false,
+            &ProbeEngine::new(),
+            &SynthEngine::new(),
+            &ProfileCatalog::default(),
+            PROBE_TIMEOUT,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(generation.profile, Some("Hacker News"));
+        assert_eq!(generation.tools.len(), 2);
+        let baseline = ui::watch_baseline(
+            &target.url,
+            generation.tools.len(),
+            short_hash(&generation.fingerprint),
+            false,
+        );
+        assert!(baseline.contains("[BASELINE] 2 tools active."));
     }
 
     fn captured_state(target: &Url, endpoint: &str) -> CapturedFrame {

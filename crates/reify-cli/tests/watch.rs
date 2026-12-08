@@ -17,6 +17,7 @@ use tokio::{
 struct Server {
     url: String,
     task: tokio::task::JoinHandle<()>,
+    page_requests: Option<Arc<AtomicUsize>>,
 }
 
 impl Drop for Server {
@@ -25,7 +26,15 @@ impl Drop for Server {
     }
 }
 
-async fn mock_target(change_endpoint_after_first_request: bool) -> Option<Server> {
+#[derive(Clone, Copy)]
+enum TargetBehavior {
+    Healthy,
+    Drift,
+    RefreshFailure,
+    Unhealthy,
+}
+
+async fn mock_target(behavior: TargetBehavior) -> Option<Server> {
     let listener = match TcpListener::bind("127.0.0.1:0").await {
         Ok(listener) => listener,
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -36,7 +45,9 @@ async fn mock_target(change_endpoint_after_first_request: bool) -> Option<Server
     };
     let address = listener.local_addr().unwrap();
     let requests = Arc::new(AtomicUsize::new(0));
+    let page_requests = Arc::clone(&requests);
     let task = tokio::spawn(async move {
+        let requests = page_requests;
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
                 break;
@@ -51,9 +62,13 @@ async fn mock_target(change_endpoint_after_first_request: bool) -> Option<Server
                     .next()
                     .and_then(|line| line.split_whitespace().nth(1))
                     .unwrap_or("/");
-                let (status, content_type, body) = if path == "/" {
+                let (status, content_type, body) = if path == "/?token=watch-query-secret" {
                     let request_number = requests.fetch_add(1, Ordering::SeqCst);
-                    let version = if change_endpoint_after_first_request && request_number > 0 {
+                    if matches!(behavior, TargetBehavior::RefreshFailure) && request_number > 0 {
+                        return;
+                    }
+                    let version = if matches!(behavior, TargetBehavior::Drift) && request_number > 0
+                    {
                         2
                     } else {
                         1
@@ -64,7 +79,11 @@ async fn mock_target(change_endpoint_after_first_request: bool) -> Option<Server
                     (200, "text/html; charset=utf-8", body)
                 } else if matches!(path, "/api/v1" | "/api/v2") {
                     (
-                        200,
+                        if matches!(behavior, TargetBehavior::Unhealthy) {
+                            503
+                        } else {
+                            200
+                        },
                         "application/json",
                         r#"{"items":[{"id":1}]}"#.to_owned(),
                     )
@@ -80,8 +99,9 @@ async fn mock_target(change_endpoint_after_first_request: bool) -> Option<Server
         }
     });
     Some(Server {
-        url: format!("http://{address}/"),
+        url: format!("http://{address}/?token=watch-query-secret#watch-fragment"),
         task,
+        page_requests: Some(requests),
     })
 }
 
@@ -111,6 +131,7 @@ async fn mock_webhook() -> Option<(Server, oneshot::Receiver<Value>)> {
         Server {
             url: format!("http://{address}/alert"),
             task,
+            page_requests: None,
         },
         receiver,
     ))
@@ -169,21 +190,29 @@ async fn run_watch(args: &[&str]) -> std::process::Output {
 
 #[tokio::test]
 async fn watch_once_succeeds_on_mock_target() {
-    let Some(target) = mock_target(false).await else {
+    let Some(target) = mock_target(TargetBehavior::Healthy).await else {
         return;
     };
     let output = run_watch(&["watch", &target.url, "--once", "--chromium", "/missing"]).await;
 
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("[REIFY WATCH] Monitoring:"));
+    assert_safe_watch_output(&stdout, &target.url);
     assert!(stdout.contains("[BASELINE] 4 tools active. Schema Hash:"));
     assert!(stdout.contains("[OK]"));
+    assert_eq!(
+        target
+            .page_requests
+            .as_ref()
+            .unwrap()
+            .load(Ordering::SeqCst),
+        3
+    );
 }
 
 #[tokio::test]
 async fn watch_detects_drift_and_triggers_webhook() {
-    let Some(target) = mock_target(true).await else {
+    let Some(target) = mock_target(TargetBehavior::Drift).await else {
         return;
     };
     let Some((webhook, payload)) = mock_webhook().await else {
@@ -202,6 +231,7 @@ async fn watch_detects_drift_and_triggers_webhook() {
 
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_safe_watch_output(&stdout, &target.url);
     assert!(stdout.contains("[DRIFT DETECTED]"));
     assert!(stdout.contains("[SELF-HEALED]"));
 
@@ -210,7 +240,8 @@ async fn watch_detects_drift_and_triggers_webhook() {
         .expect("webhook was not called")
         .unwrap();
     assert_eq!(payload["event"], "schema_drift");
-    assert_eq!(payload["target"], target.url);
+    let canonical_target = reify_core::domain::Target::new(&target.url, None).unwrap();
+    assert_eq!(payload["target"], canonical_target.url.as_str());
     assert_ne!(payload["old_hash"], payload["new_hash"]);
     assert!(
         payload["tools"]
@@ -218,9 +249,18 @@ async fn watch_detects_drift_and_triggers_webhook() {
             .is_some_and(|tools| !tools.is_empty())
     );
     assert!(payload["timestamp"].as_str().unwrap().contains('T'));
+    assert!(
+        target
+            .page_requests
+            .as_ref()
+            .unwrap()
+            .load(Ordering::SeqCst)
+            >= 3
+    );
 }
 
 #[tokio::test]
+#[ignore = "requires public network health checks"]
 async fn watch_honors_prewarmed_catalog() {
     let output = run_watch(&[
         "watch",
@@ -235,4 +275,73 @@ async fn watch_honors_prewarmed_catalog() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("[REIFY WATCH] Monitoring: https://news.ycombinator.com/"));
     assert!(stdout.contains("[BASELINE] 2 tools active. Schema Hash:"));
+}
+
+#[tokio::test]
+async fn watch_once_returns_failure_when_refresh_request_fails() {
+    let Some(target) = mock_target(TargetBehavior::RefreshFailure).await else {
+        return;
+    };
+    let output = run_watch(&["watch", &target.url, "--once", "--chromium", "/missing"]).await;
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(!output.status.success(), "{stdout}");
+    assert!(stdout.contains("[BASELINE]"), "{stdout}");
+    assert!(stdout.contains("[CANARY FAILED]"), "{stdout}");
+    assert!(!stdout.contains("watch-query-secret"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("watch-query-secret"), "{stderr}");
+    assert_eq!(
+        target
+            .page_requests
+            .as_ref()
+            .unwrap()
+            .load(Ordering::SeqCst),
+        2
+    );
+}
+
+#[tokio::test]
+async fn watch_once_returns_failure_when_health_is_unhealthy() {
+    let Some(target) = mock_target(TargetBehavior::Unhealthy).await else {
+        return;
+    };
+    let output = run_watch(&["watch", &target.url, "--once", "--chromium", "/missing"]).await;
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("[UNHEALTHY]"), "{stdout}");
+    assert!(stdout.contains("503"), "{stdout}");
+    assert!(
+        stderr.contains("watch canary health verification failed"),
+        "{stderr}"
+    );
+}
+
+fn assert_safe_watch_output(stdout: &str, target: &str) {
+    let url = url::Url::parse(target).unwrap();
+    let safe = format!("{}{}", url.origin().ascii_serialization(), url.path());
+    assert!(
+        stdout.contains(&format!("[REIFY WATCH] Monitoring: {safe}\n")),
+        "{stdout}"
+    );
+    for secret in [
+        "watch-user",
+        "watch-password",
+        "token=",
+        "watch-query-secret",
+        "watch-fragment",
+    ] {
+        assert!(!stdout.contains(secret), "{stdout}");
+    }
+}
+
+#[test]
+fn watch_display_url_preserves_origin_and_path_without_mutating_input() {
+    let original = "http://watch-user:watch-password@[::1]:8123/api/items?token=watch-query-secret#watch-fragment";
+    let url = url::Url::parse(original).unwrap();
+    assert_eq!(
+        reify_cli::ui::watch_display_url(&url),
+        "http://[::1]:8123/api/items"
+    );
+    assert_eq!(url.as_str(), original);
 }

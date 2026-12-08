@@ -175,12 +175,21 @@ pub fn write_stdout(text: &str) -> Result<(), CliError> {
     out.flush()?;
     Ok(())
 }
+/// Format a watch URL for display without changing the execution URL.
+pub fn watch_display_url(url: &Url) -> String {
+    let mut display = url.clone();
+    let _ = display.set_username("");
+    let _ = display.set_password(None);
+    display.set_query(None);
+    display.set_fragment(None);
+    safe_terminal(display.as_str())
+}
 /// Format the initial status for the autonomous watch command.
 pub fn watch_baseline(target: &Url, tools: usize, hash: &str, color: bool) -> String {
     format!(
         "{} Monitoring: {}\n[BASELINE] {tools} tools active. Schema Hash: {hash}\n",
         accent("[REIFY WATCH]", color),
-        safe_terminal(target.as_str()),
+        watch_display_url(target),
     )
 }
 /// Format one healthy watch heartbeat.
