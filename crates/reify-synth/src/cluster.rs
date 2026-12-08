@@ -265,6 +265,64 @@ fn operation(frame: &CapturedFrame) -> String {
     // Keep different query documents separate even when their operationName matches.
     serde_json::json!({"operationName":body.and_then(|b| b.get("operationName")).cloned().or_else(|| query.get("operationName").map(|v| Value::String(v.clone()))),"query":body.and_then(|b| b.get("query")).cloned().or_else(|| query.get("query").map(|v| Value::String(v.clone()))),"persistedQuery":body.and_then(|b| b.pointer("/extensions/persistedQuery")).cloned()}).to_string()
 }
+// Refine only equal prefixes of the canonical tuple. Drop each level's cached
+// strings before serializing the next level, so body keys do not coexist.
+fn sort_frame_ties(frames: &mut [&CapturedFrame], level: u8) {
+    if frames.len() < 2 {
+        return;
+    }
+    if level == 3 {
+        frames.sort_by_cached_key(|frame| {
+            frame
+                .response_body
+                .as_ref()
+                .map(Value::to_string)
+                .unwrap_or_default()
+        });
+        return;
+    }
+    let mut keyed: Vec<_> = frames
+        .iter()
+        .map(|frame| {
+            let key = if level == 1 {
+                frame
+                    .request_body
+                    .as_ref()
+                    .map(Value::to_string)
+                    .unwrap_or_default()
+            } else {
+                frame.status_code.to_string()
+            };
+            (key, *frame)
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut ties = Vec::new();
+    let mut start = 0;
+    for end in 1..=keyed.len() {
+        if end == keyed.len() || keyed[start].0 != keyed[end].0 {
+            if end - start > 1 {
+                ties.push(start..end);
+            }
+            start = end;
+        }
+    }
+    for (slot, (_, frame)) in frames.iter_mut().zip(&keyed) {
+        *slot = *frame;
+    }
+    drop(keyed);
+    for range in ties {
+        sort_frame_ties(&mut frames[range], level + 1);
+    }
+}
+
+fn sort_frames(frames: &mut [&CapturedFrame]) {
+    frames.sort_by(|a, b| a.url.as_str().cmp(b.url.as_str()));
+    for tied in frames.chunk_by_mut(|a, b| a.url.as_str() == b.url.as_str()) {
+        sort_frame_ties(tied, 1);
+    }
+}
+
 /// Group HTTP(S) exchanges. Ports/methods/origins and trailing slash semantics stay
 /// separate. Frame ordering and resulting schemas are independent of input order.
 pub fn cluster_frames(frames: &[CapturedFrame]) -> Vec<EndpointCluster<'_>> {
@@ -310,20 +368,7 @@ pub fn cluster_refs<'a>(
         .into_iter()
         .map(
             |((origin, method, path_template, operation, _, _), mut frames)| {
-                frames.sort_by_cached_key(|f| {
-                    (
-                        f.url.as_str(),
-                        f.request_body
-                            .as_ref()
-                            .map(Value::to_string)
-                            .unwrap_or_default(),
-                        f.status_code.to_string(),
-                        f.response_body
-                            .as_ref()
-                            .map(Value::to_string)
-                            .unwrap_or_default(),
-                    )
-                });
+                sort_frames(&mut frames);
                 let mut path_parameters: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 let mut queries: BTreeMap<String, Vec<Value>> = BTreeMap::new();
                 for frame in &frames {
@@ -399,6 +444,69 @@ mod tests {
             timestamp: Utc::now(),
             resource_type: ResourceType::Fetch,
         }
+    }
+
+    // Frozen pre-candidate algorithm is the differential ordering oracle.
+    fn original_sort(frames: &mut [&CapturedFrame]) {
+        frames.sort_by_cached_key(|f| {
+            (
+                f.url.as_str(),
+                f.request_body
+                    .as_ref()
+                    .map(serde_json::Value::to_string)
+                    .unwrap_or_default(),
+                f.status_code.to_string(),
+                f.response_body
+                    .as_ref()
+                    .map(serde_json::Value::to_string)
+                    .unwrap_or_default(),
+            )
+        });
+    }
+
+    #[test]
+    fn staged_sort_matches_original_canonical_order_and_duplicate_identity() {
+        let bodies = [
+            None,
+            Some(serde_json::json!(null)),
+            Some(serde_json::json!(2)),
+            Some(serde_json::json!(10)),
+            Some(serde_json::json!({"z": [false, "\\\""], "a": 1})),
+            Some(serde_json::json!("")),
+        ];
+        let mut frames = Vec::new();
+        for path in ["/items/2?q=b", "/items/10?q=a", "/items/2?q=a"] {
+            for request in &bodies {
+                for status in [200, 99, 1000] {
+                    for response in &bodies {
+                        for _ in 0..2 {
+                            let mut f = frame(path);
+                            f.request_body = request.clone();
+                            f.response_body = response.clone();
+                            f.status_code = status;
+                            frames.push(f);
+                        }
+                    }
+                }
+            }
+        }
+        // Several deterministic permutations include reversed duplicate arrival order.
+        for shift in [0, 1, 73, 510] {
+            frames.rotate_left(shift);
+            frames.reverse();
+            let mut expected: Vec<_> = frames.iter().collect();
+            original_sort(&mut expected);
+            let mut actual: Vec<_> = frames.iter().collect();
+            super::sort_frames(&mut actual);
+            assert!(
+                actual
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| std::ptr::eq(*a, *b))
+            );
+        }
+        super::sort_frames(&mut []);
+        super::sort_frames(&mut [&frames[0]]);
     }
 
     #[test]
