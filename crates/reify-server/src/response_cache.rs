@@ -10,6 +10,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
 mod headers;
 pub(crate) use headers::{cache_policy, revalidated_headers};
@@ -21,6 +22,10 @@ pub(crate) struct Entry {
     pub policy: HttpCachePolicy,
     pub stored: Instant,
     refreshing: AtomicBool,
+    validation: Mutex<()>,
+    participants: Semaphore,
+    #[cfg(test)]
+    validation_body_started: AtomicBool,
 }
 impl Entry {
     pub fn new(bytes: Bytes, headers: HeaderMap, policy: HttpCachePolicy) -> Self {
@@ -30,6 +35,10 @@ impl Entry {
             policy,
             stored: Instant::now(),
             refreshing: AtomicBool::new(false),
+            validation: Mutex::new(()),
+            participants: Semaphore::new(8),
+            #[cfg(test)]
+            validation_body_started: AtomicBool::new(false),
         }
     }
     pub fn begin_refresh(self: &Arc<Self>) -> Option<RefreshGuard> {
@@ -38,6 +47,26 @@ impl Entry {
             .ok()
             .map(|_| RefreshGuard(Arc::clone(self)))
     }
+    pub async fn validation_lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.validation.lock().await
+    }
+    #[cfg(test)]
+    pub fn validation_participants(&self) -> usize {
+        8 - self.participants.available_permits()
+    }
+    #[cfg(test)]
+    pub fn mark_validation_body(&self) {
+        self.validation_body_started.store(true, Ordering::Release);
+    }
+    #[cfg(test)]
+    pub fn validation_body_started(&self) -> bool {
+        self.validation_body_started.load(Ordering::Acquire)
+    }
+}
+// Both permits are acquired without queuing, before joining the async gate.
+pub(crate) struct ValidationPermit<'a> {
+    _proxy: SemaphorePermit<'a>,
+    _entry: SemaphorePermit<'a>,
 }
 pub(crate) struct RefreshGuard(Arc<Entry>);
 impl Drop for RefreshGuard {
@@ -49,6 +78,7 @@ impl Drop for RefreshGuard {
 pub(crate) struct ResponseCache {
     entries: Cache<Key, Arc<Entry>>,
     generation: Arc<AtomicU64>,
+    validation_slots: Arc<Semaphore>,
 }
 impl ResponseCache {
     pub fn new() -> Self {
@@ -61,11 +91,18 @@ impl ResponseCache {
                         .iter()
                         .map(|(k, v)| k.as_str().len() + v.len() + 64)
                         .sum();
-                    (entry.bytes.len() + headers + key.2.len() + 512).min(u32::MAX as usize) as u32
+                    (entry.bytes.len()
+                        + headers
+                        + key.2.len()
+                        + 512
+                        + std::mem::size_of::<Mutex<()>>()
+                        + std::mem::size_of::<Semaphore>())
+                    .min(u32::MAX as usize) as u32
                 })
                 .time_to_live(Duration::from_secs(86_400))
                 .build(),
             generation: Arc::new(AtomicU64::new(0)),
+            validation_slots: Arc::new(Semaphore::new(256)),
         }
     }
     pub fn key(&self, document: bool, url: &str) -> Key {
@@ -77,6 +114,14 @@ impl ResponseCache {
     }
     pub fn get(&self, key: &Key) -> Option<Arc<Entry>> {
         self.entries.get(key)
+    }
+    pub fn begin_validation<'a>(&'a self, entry: &'a Entry) -> Option<ValidationPermit<'a>> {
+        let proxy = self.validation_slots.try_acquire().ok()?;
+        let entry = entry.participants.try_acquire().ok()?;
+        Some(ValidationPermit {
+            _proxy: proxy,
+            _entry: entry,
+        })
     }
     pub fn insert(&self, key: Key, entry: Arc<Entry>) {
         // A mutation invalidates requests which began before it completed too.

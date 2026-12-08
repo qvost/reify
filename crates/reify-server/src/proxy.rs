@@ -2,6 +2,9 @@
 #[cfg(test)]
 mod cache_metadata_tests;
 #[cfg(test)]
+#[path = "response_cache/expired_tests.rs"]
+mod expired_tests;
+#[cfg(test)]
 #[path = "proxy/websocket_tests.rs"]
 mod websocket_tests;
 mod workflow;
@@ -76,6 +79,10 @@ impl OriginCache {
             .then(|| self.entries.get(&key.stored))
             .flatten()
     }
+    fn is_current(&self, key: &Key, entry: &Arc<Entry>) -> bool {
+        self.get(key)
+            .is_some_and(|current| Arc::ptr_eq(&current, entry))
+    }
     fn insert(&self, key: Key, entry: Arc<Entry>) {
         if self.epochs.get(&key.origin) == Some(key.epoch) {
             self.entries.insert(key.stored, entry);
@@ -105,6 +112,24 @@ struct Fetched {
     policy: Option<(HttpCachePolicy, Duration)>,
     read_error: Option<&'static str>,
     headers: http::HeaderMap,
+}
+// Preparation can change credentials after gate wait or obsolete validation.
+// Keep renderer eligibility tied to the request that produced these bytes.
+struct ExpiredFetched {
+    fetched: Fetched,
+    anonymous: bool,
+    url: url::Url,
+}
+// Keep ordinary fetch results inline; boxing this enum would allocate per call.
+#[allow(clippy::large_enum_variant)]
+enum FetchOutcome {
+    Ready(Fetched),
+    ObsoleteValidation,
+}
+impl FetchOutcome {
+    fn ready(fetched: Fetched) -> Self {
+        Self::Ready(fetched)
+    }
 }
 impl Fetched {
     fn stored(entry: &Entry, cache_status: CacheStatus, age: Duration) -> Self {
@@ -667,10 +692,10 @@ impl UpstreamProxy {
                     .min(remaining),
             );
         }
-        let anonymous =
+        let mut anonymous =
             headers.is_empty() && request.body().is_none() && anonymous_request(&request);
         let document = tool.execution_mode.is_document();
-        let document_url = document.then(|| request.url().clone());
+        let mut document_url = document.then(|| request.url().clone());
         // Bridge credentials may rotate independently. Never bypass bridge/auth checks.
         let key = (policy == RequestPolicy::Ordinary)
             .then(|| self.cache_key(&request, tool, headers))
@@ -706,7 +731,20 @@ impl UpstreamProxy {
                 }
                 Fetched::stored(entry, CacheStatus::Stale, age)
             } else {
-                self.fetch(request, key, stored).await?
+                // Bound the enclosing handler future's type depth.
+                let expired: Pin<
+                    Box<
+                        dyn std::future::Future<Output = Result<ExpiredFetched, ReifyError>>
+                            + Send
+                            + '_,
+                    >,
+                > = Box::pin(self.fetch_expired(
+                    tool, prepared, arguments, auth, headers, request, key, entry,
+                ));
+                let expired = expired.await?;
+                anonymous = expired.anonymous;
+                document_url = document.then_some(expired.url);
+                expired.fetched
             }
         } else {
             self.fetch_with_retries(
@@ -948,7 +986,16 @@ impl UpstreamProxy {
             }
             // Synchronous validation of an expired representation still uses the
             // common 304 merge logic; ordinary cold streams remain incremental.
-            let fetched = self.fetch(request, key, previous).await?;
+            let expired: Pin<
+                Box<
+                    dyn std::future::Future<Output = Result<ExpiredFetched, ReifyError>>
+                        + Send
+                        + '_,
+                >,
+            > = Box::pin(self.fetch_expired(
+                tool, prepared, arguments, auth, headers, request, key, entry,
+            ));
+            let fetched = expired.await?.fetched;
             let chunk = fetched.read_error.map_or_else(|| Ok(fetched.bytes), Err);
             return Ok(StreamingProxyResponse {
                 status: fetched.status,
@@ -1139,13 +1186,146 @@ impl UpstreamProxy {
     ) -> Result<Fetched, ReifyError> {
         self.fetch_with_retries(request, key, previous, true).await
     }
+    // Only synchronous expired reads join this gate. Each caller owns its
+    // deadline, preparation, network future and output processing.
+    #[allow(clippy::too_many_arguments)]
+    async fn fetch_expired(
+        &self,
+        tool: &CompiledTool,
+        prepared: &reify_synth::compiler::PreparedTool,
+        arguments: &Value,
+        auth: &AuthContext,
+        headers: &http::HeaderMap,
+        mut request: reqwest::Request,
+        original_key: Option<Key>,
+        entry: &Arc<Entry>,
+    ) -> Result<ExpiredFetched, ReifyError> {
+        let deadline = tokio::time::Instant::now()
+            + request
+                .timeout()
+                .copied()
+                .unwrap_or(Duration::from_secs(20))
+                .min(Duration::from_secs(20));
+        let participant = self.cache.entries.begin_validation(entry);
+        let gate = if participant.is_some() {
+            Some(
+                tokio::time::timeout_at(deadline, entry.validation_lock())
+                    .await
+                    .map_err(|_| failure("expired cache validation deadline exceeded"))?,
+            )
+        } else {
+            None
+        };
+        if gate.is_some() {
+            // Bridge credentials can change during the wait. This lookup
+            // has the existing preparation boundary, not continuous revocation.
+            request = tokio::time::timeout_at(
+                deadline,
+                self.prepare_request(tool, prepared, arguments, auth, headers),
+            )
+            .await
+            .map_err(|_| failure("expired cache validation deadline exceeded"))??;
+        }
+        Self::clamp_expired_deadline(&mut request, deadline)?;
+        let anonymous =
+            headers.is_empty() && request.body().is_none() && anonymous_request(&request);
+        let url = request.url().clone();
+        let key = self.cache_key(&request, tool, headers);
+        let current = key.as_ref().and_then(|key| self.cache.get(key));
+        if gate.is_some()
+            && let Some(current) = &current
+            && !current.policy.remaining(current.stored.elapsed()).is_zero()
+        {
+            return Ok(ExpiredFetched {
+                fetched: Fetched::stored(current, CacheStatus::Hit, current.stored.elapsed()),
+                anonymous,
+                url,
+            });
+        }
+        let previous = current.filter(|current| key == original_key && Arc::ptr_eq(current, entry));
+        if previous.is_none() {
+            drop(gate);
+            drop(participant);
+            let fetched = self.fetch(request, key, None).await?;
+            return Ok(ExpiredFetched {
+                fetched,
+                anonymous,
+                url,
+            });
+        }
+        let outcome = self.fetch_inner(request, key, previous, true, true).await?;
+        // Never serialize independent fallback requests behind an obsolete
+        // entry. Both the mutex and admission permits are cancellation safe.
+        drop(gate);
+        drop(participant);
+        match outcome {
+            FetchOutcome::Ready(fetched) => Ok(ExpiredFetched {
+                fetched,
+                anonymous,
+                url,
+            }),
+            FetchOutcome::ObsoleteValidation => {
+                let mut request = tokio::time::timeout_at(
+                    deadline,
+                    self.prepare_request(tool, prepared, arguments, auth, headers),
+                )
+                .await
+                .map_err(|_| failure("expired cache validation deadline exceeded"))??;
+                Self::clamp_expired_deadline(&mut request, deadline)?;
+                let anonymous =
+                    headers.is_empty() && request.body().is_none() && anonymous_request(&request);
+                let url = request.url().clone();
+                let key = self.cache_key(&request, tool, headers);
+                // One unconditional fallback, within the original deadline.
+                let fetched = self.fetch(request, key, None).await?;
+                Ok(ExpiredFetched {
+                    fetched,
+                    anonymous,
+                    url,
+                })
+            }
+        }
+    }
+    fn clamp_expired_deadline(
+        request: &mut reqwest::Request,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), ReifyError> {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(failure("expired cache validation deadline exceeded"));
+        }
+        *request.timeout_mut() = Some(
+            request
+                .timeout()
+                .copied()
+                .unwrap_or(Duration::from_secs(20))
+                .min(remaining),
+        );
+        Ok(())
+    }
     async fn fetch_with_retries(
+        &self,
+        request: reqwest::Request,
+        key: Option<Key>,
+        previous: Option<Arc<Entry>>,
+        retry: bool,
+    ) -> Result<Fetched, ReifyError> {
+        match self
+            .fetch_inner(request, key, previous, retry, false)
+            .await?
+        {
+            FetchOutcome::Ready(fetched) => Ok(fetched),
+            FetchOutcome::ObsoleteValidation => Err(failure("obsolete cache validation")),
+        }
+    }
+    async fn fetch_inner(
         &self,
         mut request: reqwest::Request,
         key: Option<Key>,
         previous: Option<Arc<Entry>>,
         retry: bool,
-    ) -> Result<Fetched, ReifyError> {
+        fenced: bool,
+    ) -> Result<FetchOutcome, ReifyError> {
         let grpc = request
             .headers()
             .get(http::header::CONTENT_TYPE)
@@ -1179,6 +1359,18 @@ impl UpstreamProxy {
         let delay = start.elapsed();
         let status = response.status().as_u16();
         let mut headers = response.headers().clone();
+        // Check before publication. This check and cache updates are separate
+        // synchronous operations, not atomic with concurrent invalidation.
+        // A validator may already have crossed downstream admission too.
+        if fenced
+            && !key
+                .as_ref()
+                .zip(previous.as_ref())
+                .is_some_and(|(key, entry)| self.cache.is_current(key, entry))
+        {
+            completion.success();
+            return Ok(FetchOutcome::ObsoleteValidation);
+        }
         if status == 304
             && conditional.is_some()
             && let Some(previous) = previous
@@ -1215,29 +1407,45 @@ impl UpstreamProxy {
                     );
                 }
             }
-            return Ok(Fetched {
+            return Ok(FetchOutcome::ready(Fetched {
                 status: 200,
                 bytes: previous.bytes.clone(),
                 cache_status: CacheStatus::Hit,
                 policy: policy.map(|p| (p, Duration::ZERO)),
                 read_error: None,
                 headers,
-            });
+            }));
         }
         if auth_redirect(status, &headers, &upstream_url) {
             completion.success();
             if let Some(key) = &key {
                 self.cache.remove(key);
             }
-            return Ok(Fetched::failed(status, BRIDGE_GUIDANCE));
+            return Ok(FetchOutcome::ready(Fetched::failed(
+                status,
+                BRIDGE_GUIDANCE,
+            )));
         }
-        let bytes = match read_response(response, completion).await {
+        #[cfg(test)]
+        if fenced && let Some(entry) = &previous {
+            entry.mark_validation_body();
+        }
+        let body = read_response(response, completion).await;
+        if fenced
+            && !key
+                .as_ref()
+                .zip(previous.as_ref())
+                .is_some_and(|(key, entry)| self.cache.is_current(key, entry))
+        {
+            return Ok(FetchOutcome::ObsoleteValidation);
+        }
+        let bytes = match body {
             Ok(bytes) => bytes,
             Err(message) => {
                 if let Some(key) = &key {
                     self.cache.remove(key);
                 }
-                return Ok(Fetched::failed(status, message));
+                return Ok(FetchOutcome::ready(Fetched::failed(status, message)));
             }
         };
         if (html_content_type(&headers)
@@ -1247,7 +1455,10 @@ impl UpstreamProxy {
             if let Some(key) = &key {
                 self.cache.remove(key);
             }
-            return Ok(Fetched::failed(status, BRIDGE_GUIDANCE));
+            return Ok(FetchOutcome::ready(Fetched::failed(
+                status,
+                BRIDGE_GUIDANCE,
+            )));
         }
         let bytes = if let Some(expected) = grpc.filter(|_| (200..300).contains(&status)) {
             let actual = headers
@@ -1255,27 +1466,35 @@ impl UpstreamProxy {
                 .and_then(|v| v.to_str().ok())
                 .and_then(reify_core::domain::grpc_web::Format::from_mime);
             let Some(actual) = actual.filter(|actual| actual.json == expected.json) else {
-                return Ok(Fetched::failed(
+                return Ok(FetchOutcome::ready(Fetched::failed(
                     status,
                     "invalid gRPC-Web response content type",
-                ));
+                )));
             };
             let mut statuses = headers.get_all("grpc-status").iter();
             let header = statuses.next();
             if statuses.next().is_some() {
-                return Ok(Fetched::failed(status, "ambiguous gRPC-Web status"));
+                return Ok(FetchOutcome::ready(Fetched::failed(
+                    status,
+                    "ambiguous gRPC-Web status",
+                )));
             }
             let header_status = match header.map(|v| v.to_str()).transpose() {
                 Ok(v) => v,
-                Err(_) => return Ok(Fetched::failed(status, "invalid gRPC-Web status")),
+                Err(_) => {
+                    return Ok(FetchOutcome::ready(Fetched::failed(
+                        status,
+                        "invalid gRPC-Web status",
+                    )));
+                }
             };
             match actual.decode_response(&bytes, header_status) {
                 Ok(value) => Bytes::from(serde_json::to_vec(&value)?),
                 Err(_) => {
-                    return Ok(Fetched::failed(
+                    return Ok(FetchOutcome::ready(Fetched::failed(
                         status,
                         "invalid or unsupported gRPC-Web response",
-                    ));
+                    )));
                 }
             }
         } else {
@@ -1295,14 +1514,14 @@ impl UpstreamProxy {
                 );
             }
         }
-        Ok(Fetched {
+        Ok(FetchOutcome::ready(Fetched {
             status,
             bytes,
             cache_status: CacheStatus::Miss,
             policy: policy.map(|p| (p, Duration::ZERO)),
             read_error: None,
             headers,
-        })
+        }))
     }
 
     async fn prepare_request(
