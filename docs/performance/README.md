@@ -12,9 +12,11 @@ Use the [documentation index](../README.md) for the other project guides.
 | Record compaction | Large unprojected JSON POST with 4,000 rows, reused connection, 14.566 to 10.526 ms. Exact structured output and partial visible notice preserved. | [Records](records-2026-12-07.md) |
 | Buffered upstream body | Removed one body-sized allocation on the ordinary buffered branch. Full-call latency improvement inconclusive. | [Buffered body](buffered-body-2026-12-07.md) |
 | Remote CLI calls | Complete mounted remote call median 4.935 to 3.030 ms on the loopback fixture, candidate lower in all five pairs. Local one-shot benefit not established. | [CLI and bridge](cli-remote-2026-12-07.md) |
-| Workflow synthesis | Large local first-use median 495.292 to 146.435 ms. Larger fixtures improved in all pairs, with increased temporary leaf retention during synthesis. | [Synthesis](synthesis-2026-12-07.md) |
+| Workflow leaf reuse | Large local first-use median 495.292 to 146.435 ms. Larger fixtures improved in all pairs, with increased temporary leaf retention during synthesis. | [Synthesis](synthesis-2026-12-07.md) |
+| Synthesis ordering | Distinct-URL first-use median 2.278 to 1.502 ms; paired median fell 0.780 ms in five alternating pairs. Exact old ordering and duplicate identity were preserved. | [Round two](round-two-2026-12-08.md#synthesis-ordering) |
+| Expired cache validation | At eight concurrent expired reads, conditional requests fell from eight to one. Batch completion was lower in all five pairs for JSON and SSE, by paired medians of 0.347 and 0.351 ms. | [Round two](round-two-2026-12-08.md#expired-cache-validation) |
 
-Each row uses its own complete-call boundary. Percentages across rows must not be combined. Allocation diagnostics count requested sizes rather than RSS. Synthesis first use is a synchronous local composition, not an MCP or network call.
+Each result uses its own useful-work boundary. Percentages across rows must not be combined. Allocation diagnostics count requested sizes rather than RSS. Synthesis first use is a synchronous local composition, not an MCP or network call.
 
 ## Rejected candidates
 
@@ -23,8 +25,11 @@ Each row uses its own complete-call boundary. Percentages across rows must not b
 | [SSR early admission](ssr-admission-2026-12-07.md) | Accepted-page component regressed in all five pairs. Complete browser-fallback benefit not established. |
 | [Prepared binding ownership](bindings-2026-12-07.md) | Allocation requests decreased, but complete-call regression signals remained across two experiments. Preserve isolated candidate. |
 | [Mounted workflow source comparison](mounted-workflows-2026-12-07.md) | No consistent complete-call gain. Non-observed two-step large-schema case slower in all five pairs. |
-| [Bounded expired cache gate](cache-expired-2026-12-07.md) | Conditional dispatches eight to one on the fixture; no-store SSE control slower in all five pairs. Preserve isolated candidate. |
+| [Initial expired-cache gate](cache-expired-2026-12-07.md) | The first gate candidate reduced duplicate validation but did not meet its control criteria. A revised candidate was measured separately in round two. |
 | [Lazy gateway notification JSON](gateway-notifications-2026-12-07.md) | Allocation mirror improved. Complete socket timing mixed; enabled notification control slower in all five 1 KiB pairs. Preserve isolated candidate. |
+| Document extraction reuse | Median per-case reduction was -0.005% across 64 socket workloads; only two cases improved in every pair. |
+| Renderer setup batching | Pair signs were mixed for document, records and search. The search median changed by about 0.15%, within overlapping block ranges. |
+| Typed binding headers | Allocation counts fell, but complete-call results were mixed and several Node controls regressed. |
 
 A failed latency candidate is not rescued by quoting its component allocation count. The reports retain every pair, controls and unsuccessful setup attempts.
 
@@ -42,7 +47,7 @@ A failed latency candidate is not rescued by quoting its component allocation co
 | Mounted workflows | [Source-comparison candidate rejected](mounted-workflows-2026-12-07.md) after 800 exact useful calls with no consistent benefit. No subscription implementation changed. |
 | SSE, GraphQL SSE and WebSocket subscriptions | Complete unary SSE body/terminal controls checked. Long-lived subscription throughput, backpressure, time to first useful event and cancellation tails remain unmeasured. |
 | Transport, DNS, TLS, H2/H3 and retries | Ordinary buffered body copy removed. Historical protocol microbenchmarks were not rerun as campaign claims. Complete delayed/TLS/multi-origin concurrency remains unmeasured. |
-| Response cache | [Forty-one baseline socket cases](cache-baseline-2026-12-07.md) passed MISS/HIT/304/no-store/SWR/policy/mismatch/mutation/cancel oracles. Duplicate cold and expired dispatch observed at concurrency eight. [Bounded expired gate rejected for integration](cache-expired-2026-12-07.md) after 39 focused checks, 24 socket acceptance cases and 120 measured batches. Duplicate validations decreased, but control regression and allocation costs remain. |
+| Response cache | [Forty-one baseline socket cases](cache-baseline-2026-12-07.md) passed MISS/HIT/304/no-store/SWR/policy/mismatch/mutation/cancel oracles. The first bounded gate was rejected. A revised gate passed 39 focused checks, 24 socket acceptance cases and 120 measured batches. It reduced duplicate expired validation at concurrency eight, with an unexplained submillisecond slowdown in no-store controls and unmeasured allocation cost. See [round two](round-two-2026-12-08.md#expired-cache-validation). |
 | MCP protocol, exports and routing | Real initialization/list/bootstrap/direct/dispatcher and complete JSON/SSE calls exercised in selected campaigns. Large catalogs, every protocol revision, resources/prompts and export throughput remain unmeasured. |
 | Multi-tenancy, mounting, drift and admission | Focused tenant/auth/generation/refusal correctness checked. Sustained mixed-tenant churn, healer races under load, useful throughput and p95/p99 remain unmeasured. |
 | Bridge and extension | Exact fresh lookups, cache HIT credential checks, rotation/revocation, tenant denials and subprocess cleanup passed in CLI fixtures. Real extension concurrent updates and browser-session performance remain unmeasured. |
