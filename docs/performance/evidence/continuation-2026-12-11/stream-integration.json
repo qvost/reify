@@ -1,0 +1,138 @@
+{
+  "status": "integrated",
+  "finished_utc": "2026-12-10T23:24:20.065044+00:00",
+  "authorization": "The user authorized recommended implementation during continuation. The coordinator reviewed the exact three-file patch and explicitly instructed integration.",
+  "patch_path": "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211/plans/stream-text-20261211/changes.patch",
+  "patch_sha256": "10f749d1ca034c81b275c10d7377b7de63fbb84a2d01bdcfb5f285943d10abe3",
+  "root": "$WORKSPACE",
+  "root_head": "8e0a53dec0157940c7139aeea4dd280410534a0d",
+  "worktree": "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211",
+  "files": [
+    {
+      "file": "crates/reify-server/src/handler.rs",
+      "baseline_sha256": "1c4ed1239eaacbd8656288ed1025d2d09c716fdcdcf748a28ed8c1adb8a0743a",
+      "expected_final_sha256": "b05f23492594ee2aae82f9be725a242beccd05d05cc5cefe486d748dd86b1f6b",
+      "final_sha256": "b05f23492594ee2aae82f9be725a242beccd05d05cc5cefe486d748dd86b1f6b",
+      "matches_readiness": true
+    },
+    {
+      "file": "crates/reify-server/tests/server.rs",
+      "baseline_sha256": "9cae0bf8838fba32021f9feb1ecf35207e4a3d7969044232fa453fcce94a97ce",
+      "expected_final_sha256": "bfe0e5a0098fc4e6bbe3059a93cea33bf68e35029639e454b3a60ec6a1007c1b",
+      "final_sha256": "bfe0e5a0098fc4e6bbe3059a93cea33bf68e35029639e454b3a60ec6a1007c1b",
+      "matches_readiness": true
+    },
+    {
+      "file": "crates/reify-server/tests/upstream_diagnostics.rs",
+      "baseline_sha256": "0d6ce0d4957c7c363c3777c27384000acd20301bc594199bcf2d0528624d10e9",
+      "expected_final_sha256": "2694a57c86ec3b43dcc0667565dd4d8784e1748a94f738c2eeaa1241be2fbc2c",
+      "final_sha256": "2694a57c86ec3b43dcc0667565dd4d8784e1748a94f738c2eeaa1241be2fbc2c",
+      "matches_readiness": true
+    }
+  ],
+  "index": {
+    "path": "$WORKSPACE/.git/index",
+    "before_sha256": "9ce5edaa270d5bec5995c60f675e1856e6ed12058e3a3c3c2a72e0d68e8fbd2c",
+    "after_sha256": "9ce5edaa270d5bec5995c60f675e1856e6ed12058e3a3c3c2a72e0d68e8fbd2c",
+    "unchanged": true,
+    "cached_diff_before_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "cached_diff_after_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "checks": [
+    {
+      "command": [
+        "git",
+        "apply",
+        "--check",
+        "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211/plans/stream-text-20261211/changes.patch"
+      ],
+      "cwd": "$WORKSPACE",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "git",
+        "apply",
+        "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211/plans/stream-text-20261211/changes.patch"
+      ],
+      "cwd": "$WORKSPACE",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check",
+        "--",
+        "crates/reify-server/src/handler.rs",
+        "crates/reify-server/tests/server.rs",
+        "crates/reify-server/tests/upstream_diagnostics.rs"
+      ],
+      "cwd": "$WORKSPACE",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "cwd": "$WORKSPACE",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "git",
+        "apply",
+        "--check",
+        "--reverse",
+        "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211/plans/stream-text-20261211/changes.patch"
+      ],
+      "cwd": "$WORKSPACE",
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ],
+  "baseline_regression_receipts": [
+    {
+      "path": "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211/plans/stream-text-20261211/baseline-utf8.json",
+      "sha256": "73ccc18ebdae9de805d52756c447963256b3c98a3de52f290019475ad7675848"
+    },
+    {
+      "path": "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211/plans/stream-text-20261211/baseline-utf8.log",
+      "sha256": "ccd271b721cb26b40acc8a33002a41c9ff22daa24625e1fb74a994554b342e9e"
+    },
+    {
+      "path": "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211/plans/stream-text-20261211/baseline-admission.json",
+      "sha256": "2ac97dd708708c137ee2ca3a09329e103ec40d9859b2cf1738a52d52ed6768f9"
+    },
+    {
+      "path": "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211/plans/stream-text-20261211/baseline-admission.log",
+      "sha256": "d7f8186f7a1e957e57678c8bce7376b95a627717977c0fc5f3361435607e8c5b"
+    }
+  ],
+  "verification_summary": "$HOME/.t3/worktrees/reify/codex-reify-stream-text-20261211/plans/stream-text-20261211/verification-summary.json",
+  "required_isolated_tests_passed": 73,
+  "cargo_or_runtime_checks_during_integration": 0,
+  "source_write_scope": [
+    "crates/reify-server/src/handler.rs",
+    "crates/reify-server/tests/server.rs",
+    "crates/reify-server/tests/upstream_diagnostics.rs"
+  ],
+  "other_root_writes": [
+    "target/reify-evidence/improve-20261211/stream-integration.json"
+  ],
+  "commits": 0,
+  "pushes": 0,
+  "file_ownership": "RELEASED for handler.rs, tests/server.rs, tests/upstream_diagnostics.rs",
+  "build_slot": "RELEASED earlier; coordinator owns complete integrated gates"
+}

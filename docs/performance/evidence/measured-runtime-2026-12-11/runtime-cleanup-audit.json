@@ -1,0 +1,159 @@
+{
+  "lifecycle_records": [
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/diagnosis-nodelay-origin/pair1-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/diagnosis-original-origin/pair1-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair1-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair1-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair2-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair2-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair3-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair3-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair4-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair4-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair5-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/pair5-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair1-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair1-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair2-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair2-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair3-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair3-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair4-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair4-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair5-baseline/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/pair5-candidate/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/profile-cached/session/lifecycle.json",
+      "cleanup_ok": true,
+      "token_file_removed": true
+    }
+  ],
+  "process_identity_count": 95,
+  "retained_owned_processes": [],
+  "collectors": [
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/diagnosis-nodelay-origin/collector-cleanup.json",
+      "alive": false,
+      "exitcode": 0,
+      "pid": 1634375,
+      "pid_currently_absent": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/diagnosis-original-origin/collector-cleanup.json",
+      "alive": false,
+      "exitcode": 0,
+      "pid": 1463434,
+      "pid_currently_absent": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/measure-pairs-01/collector-cleanup.json",
+      "alive": false,
+      "exitcode": 0,
+      "pid": 1981358,
+      "pid_currently_absent": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/paced-control-01/collector-cleanup.json",
+      "alive": false,
+      "exitcode": 0,
+      "pid": 2023450,
+      "pid_currently_absent": true
+    },
+    {
+      "path": "target/reify-evidence/measured-runtime-20261211/profile-cached/collector-cleanup.json",
+      "alive": false,
+      "exitcode": 0,
+      "pid": 1951928,
+      "pid_currently_absent": true
+    }
+  ],
+  "remaining_synthetic_token_files": []
+}

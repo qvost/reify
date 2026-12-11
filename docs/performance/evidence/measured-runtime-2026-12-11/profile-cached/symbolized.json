@@ -1,0 +1,507 @@
+{
+  "samples": 3492,
+  "flat": [
+    {
+      "function": "reify_core::mcp::tools::sanitize_untrusted_text",
+      "samples": 425,
+      "percent": 12.170675830469644
+    },
+    {
+      "function": "libc.so.6:0xa08f2",
+      "samples": 313,
+      "percent": 8.963344788087056
+    },
+    {
+      "function": "reify_core::html::escape_inline",
+      "samples": 240,
+      "percent": 6.8728522336769755
+    },
+    {
+      "function": "<reify_core::html::Markdown>::text",
+      "samples": 160,
+      "percent": 4.581901489117984
+    },
+    {
+      "function": "<core::str::lossy::Utf8Chunks as core::iter::traits::iterator::Iterator>::next",
+      "samples": 156,
+      "percent": 4.4673539518900345
+    },
+    {
+      "function": "malloc@@GLIBC_2.2.5",
+      "samples": 148,
+      "percent": 4.238258877434135
+    },
+    {
+      "function": "syscall@@GLIBC_2.2.5",
+      "samples": 145,
+      "percent": 4.152348224513173
+    },
+    {
+      "function": "free@@GLIBC_2.2.5",
+      "samples": 134,
+      "percent": 3.8373424971363117
+    },
+    {
+      "function": "<reify_core::html::Markdown>::write",
+      "samples": 126,
+      "percent": 3.6082474226804124
+    },
+    {
+      "function": "<string_cache::atom::Atom<web_atoms::LocalNameStaticSet> as core::convert::From<alloc::borrow::Cow<str>>>::from",
+      "samples": 99,
+      "percent": 2.8350515463917527
+    },
+    {
+      "function": "<&mut serde_json::ser::Serializer<&mut bytes::buf::writer::Writer<bytes::bytes_mut::BytesMut>> as serde_core::ser::Serializer>::serialize_str",
+      "samples": 87,
+      "percent": 2.491408934707904
+    },
+    {
+      "function": "realloc@@GLIBC_2.2.5",
+      "samples": 86,
+      "percent": 2.4627720504009165
+    },
+    {
+      "function": "<html5ever::tokenizer::Tokenizer<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>>::step",
+      "samples": 52,
+      "percent": 1.4891179839633448
+    },
+    {
+      "function": "<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink> as html5ever::tokenizer::interface::TokenSink>::process_token",
+      "samples": 49,
+      "percent": 1.4032073310423825
+    },
+    {
+      "function": "<html5ever::tokenizer::Tokenizer<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>>::data_state_simd_fast_path",
+      "samples": 41,
+      "percent": 1.1741122565864834
+    },
+    {
+      "function": "phf_shared::hash::<str>",
+      "samples": 36,
+      "percent": 1.0309278350515463
+    },
+    {
+      "function": "<core::str::pattern::StrSearcher as core::str::pattern::Searcher>::next_match",
+      "samples": 32,
+      "percent": 0.9163802978235968
+    },
+    {
+      "function": "<alloc::raw_vec::RawVecInner>::finish_grow",
+      "samples": 31,
+      "percent": 0.8877434135166093
+    },
+    {
+      "function": "libc.so.6:0x176380",
+      "samples": 28,
+      "percent": 0.8018327605956472
+    },
+    {
+      "function": "<tendril::tendril::Tendril<tendril::fmt::UTF8>>::pop_front_char",
+      "samples": 25,
+      "percent": 0.715922107674685
+    },
+    {
+      "function": "<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>::step",
+      "samples": 24,
+      "percent": 0.6872852233676976
+    },
+    {
+      "function": "libc.so.6:0xa73a8",
+      "samples": 21,
+      "percent": 0.6013745704467354
+    },
+    {
+      "function": "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<tokio::runtime::scheduler::multi_thread::worker::Launch>::launch::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+      "samples": 18,
+      "percent": 0.5154639175257731
+    },
+    {
+      "function": "<reify_core::html::Document>::markdown",
+      "samples": 18,
+      "percent": 0.5154639175257731
+    },
+    {
+      "function": "<alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>",
+      "samples": 18,
+      "percent": 0.5154639175257731
+    },
+    {
+      "function": "<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>::in_scope::<html5ever::tree_builder::tag_sets::button_scope, <html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>::in_scope_named<html5ever::tree_builder::tag_sets::button_scope>::{closure#0}>",
+      "samples": 18,
+      "percent": 0.5154639175257731
+    },
+    {
+      "function": "<html5ever::tokenizer::Tokenizer<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>>::discard_tag",
+      "samples": 17,
+      "percent": 0.4868270332187858
+    },
+    {
+      "function": "<scraper::element_ref::ElementRef>::attr",
+      "samples": 17,
+      "percent": 0.4868270332187858
+    },
+    {
+      "function": "libc.so.6:0x176687",
+      "samples": 17,
+      "percent": 0.4868270332187858
+    },
+    {
+      "function": "<tendril::tendril::Tendril<tendril::fmt::UTF8>>::push_bytes_without_validating",
+      "samples": 16,
+      "percent": 0.4581901489117984
+    },
+    {
+      "function": "<html5ever::tokenizer::Tokenizer<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>>::emit_current_tag",
+      "samples": 16,
+      "percent": 0.4581901489117984
+    },
+    {
+      "function": "<parking_lot::condvar::Condvar>::wait_until_internal",
+      "samples": 16,
+      "percent": 0.4581901489117984
+    },
+    {
+      "function": "libc.so.6:0x1763cd",
+      "samples": 14,
+      "percent": 0.4009163802978236
+    },
+    {
+      "function": "libc.so.6:0xa62ff",
+      "samples": 14,
+      "percent": 0.4009163802978236
+    },
+    {
+      "function": "<html5ever::tokenizer::Tokenizer<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>>::pop_except_from",
+      "samples": 13,
+      "percent": 0.3722794959908362
+    },
+    {
+      "function": "<hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::poll_read_head",
+      "samples": 13,
+      "percent": 0.3722794959908362
+    },
+    {
+      "function": "[vdso]:0xd4c",
+      "samples": 13,
+      "percent": 0.3722794959908362
+    },
+    {
+      "function": "libc.so.6:0xa62e8",
+      "samples": 13,
+      "percent": 0.3722794959908362
+    },
+    {
+      "function": "<tracing_subscriber::layer::layered::Layered<tracing_subscriber::fmt::fmt_layer::Layer<tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::layer::layered::Layered<tracing_opentelemetry::layer::OpenTelemetryLayer<tracing_subscriber::registry::sharded::Registry, opentelemetry_sdk::trace::tracer::SdkTracer>, tracing_subscriber::registry::sharded::Registry>>, tracing_subscriber::fmt::format::DefaultFields, tracing_subscriber::fmt::format::Format, std::io::stdio::stderr>, tracing_subscriber::layer::layered::Layered<tracing_subscriber::filter::env::EnvFilter, tracing_subscriber::layer::layered::Layered<tracing_opentelemetry::layer::OpenTelemetryLayer<tracing_subscriber::registry::sharded::Registry, opentelemetry_sdk::trace::tracer::SdkTracer>, tracing_subscriber::registry::sharded::Registry>>> as tracing_core::subscriber::Subscriber>::enter",
+      "samples": 12,
+      "percent": 0.3436426116838488
+    },
+    {
+      "function": "<core::pin::Pin<&mut hyper_util::server::conn::auto::UpgradeableConnection<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, hyper::service::util::ServiceFn<reify_server::listener::connection::{closure#0}::{closure#0}, hyper::body::incoming::Incoming>, hyper_util::rt::tokio::TokioExecutor>> as core::future::future::Future>::poll",
+      "samples": 12,
+      "percent": 0.3436426116838488
+    },
+    {
+      "function": "libc.so.6:0x1763db",
+      "samples": 11,
+      "percent": 0.3150057273768614
+    },
+    {
+      "function": "<scraper::selector::Selector>::matches_with_scope_and_cache",
+      "samples": 10,
+      "percent": 0.286368843069874
+    },
+    {
+      "function": "<markup5ever::util::buffer_queue::BufferQueue>::next",
+      "samples": 9,
+      "percent": 0.25773195876288657
+    },
+    {
+      "function": "selectors::matching::matches_complex_selector_internal::<scraper::element_ref::ElementRef>",
+      "samples": 9,
+      "percent": 0.25773195876288657
+    },
+    {
+      "function": "core::ptr::drop_glue::<markup5ever::interface::QualName>",
+      "samples": 9,
+      "percent": 0.25773195876288657
+    },
+    {
+      "function": "http::header::name::parse_hdr",
+      "samples": 9,
+      "percent": 0.25773195876288657
+    },
+    {
+      "function": "<reify_core::html::Document>::parse",
+      "samples": 9,
+      "percent": 0.25773195876288657
+    },
+    {
+      "function": "<reify_core::html::Markdown>::element",
+      "samples": 9,
+      "percent": 0.25773195876288657
+    },
+    {
+      "function": "bytes::bytes_mut::shared_v_clone",
+      "samples": 8,
+      "percent": 0.2290950744558992
+    },
+    {
+      "function": "<tokio::runtime::scheduler::multi_thread::worker::Context>::park_internal",
+      "samples": 8,
+      "percent": 0.2290950744558992
+    }
+  ],
+  "inclusive": [
+    {
+      "function": "libc.so.6:0x98042",
+      "samples": 3492,
+      "percent": 100.0
+    },
+    {
+      "function": "libc.so.6:0x12072c",
+      "samples": 3492,
+      "percent": 100.0
+    },
+    {
+      "function": "<std::sys::thread::unix::Thread>::new::thread_start",
+      "samples": 3492,
+      "percent": 100.0
+    },
+    {
+      "function": "std::sys::backtrace::__rust_begin_short_backtrace::<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>",
+      "samples": 3469,
+      "percent": 99.3413516609393
+    },
+    {
+      "function": "<std::thread::lifecycle::spawn_unchecked<<tokio::runtime::blocking::pool::Spawner>::spawn_thread::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}",
+      "samples": 3469,
+      "percent": 99.3413516609393
+    },
+    {
+      "function": "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<reify_server::proxy::UpstreamProxy>::execute_http_prepared_inner::{closure#0}::{closure#11}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+      "samples": 2290,
+      "percent": 65.57846506300115
+    },
+    {
+      "function": "tokio::runtime::task::raw::poll::<tokio::runtime::blocking::task::BlockingTask<<tokio::runtime::scheduler::multi_thread::worker::Launch>::launch::{closure#0}>, tokio::runtime::blocking::schedule::BlockingSchedule>",
+      "samples": 1115,
+      "percent": 31.93012600229095
+    },
+    {
+      "function": "<reify_core::html::Document>::markdown",
+      "samples": 1014,
+      "percent": 29.037800687285223
+    },
+    {
+      "function": "<tokio::runtime::scheduler::multi_thread::worker::Context>::run_task",
+      "samples": 853,
+      "percent": 24.42726231386025
+    },
+    {
+      "function": "tokio::runtime::task::raw::poll::<reify_server::listener::connection::{closure#0}, alloc::sync::Arc<tokio::runtime::scheduler::multi_thread::handle::Handle>>",
+      "samples": 835,
+      "percent": 23.91179839633448
+    },
+    {
+      "function": "reify_server::listener::connection::{closure#0}",
+      "samples": 813,
+      "percent": 23.281786941580755
+    },
+    {
+      "function": "<core::pin::Pin<&mut hyper_util::server::conn::auto::UpgradeableConnection<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>, hyper::service::util::ServiceFn<reify_server::listener::connection::{closure#0}::{closure#0}, hyper::body::incoming::Incoming>, hyper_util::rt::tokio::TokioExecutor>> as core::future::future::Future>::poll",
+      "samples": 811,
+      "percent": 23.22451317296678
+    },
+    {
+      "function": "<reify_core::html::Markdown>::text",
+      "samples": 805,
+      "percent": 23.052691867124857
+    },
+    {
+      "function": "reify_server::proxy::untrusted_extraction_block",
+      "samples": 678,
+      "percent": 19.415807560137456
+    },
+    {
+      "function": "reify_core::mcp::tools::sanitize_untrusted_text",
+      "samples": 631,
+      "percent": 18.06987399770905
+    },
+    {
+      "function": "<reify_core::html::Document>::parse",
+      "samples": 581,
+      "percent": 16.63802978235968
+    },
+    {
+      "function": "<hyper::proto::h1::dispatch::Dispatcher<hyper::proto::h1::dispatch::Server<hyper::service::util::ServiceFn<reify_server::listener::connection::{closure#0}::{closure#0}, hyper::body::incoming::Incoming>, hyper::body::incoming::Incoming>, axum_core::body::Body, hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, hyper::proto::h1::role::Server>>::poll_write",
+      "samples": 522,
+      "percent": 14.948453608247423
+    },
+    {
+      "function": "<hyper_util::service::glue::TowerToHyperServiceFuture<axum::routing::Router, http::request::Request<axum_core::body::Body>> as core::future::future::Future>::poll",
+      "samples": 511,
+      "percent": 14.63344788087056
+    },
+    {
+      "function": "<axum::routing::route::RouteFuture<core::convert::Infallible> as core::future::future::Future>::poll",
+      "samples": 496,
+      "percent": 14.20389461626575
+    },
+    {
+      "function": "<axum::util::MapIntoResponseFuture<tower::util::map_err::MapErrFuture<axum::routing::route::RouteFuture<core::convert::Infallible>, <core::convert::Infallible as core::convert::Into<core::convert::Infallible>>::into>> as core::future::future::Future>::poll",
+      "samples": 489,
+      "percent": 14.003436426116838
+    },
+    {
+      "function": "<axum::util::MapIntoResponseFuture<axum::handler::future::IntoServiceFuture<core::pin::Pin<alloc::boxed::Box<dyn core::future::future::Future<Output = http::response::Response<axum_core::body::Body>> + core::marker::Send>>>> as core::future::future::Future>::poll",
+      "samples": 479,
+      "percent": 13.717067583046964
+    },
+    {
+      "function": "<reify_server::handler::handle as axum::handler::Handler<(axum_core::extract::private::ViaRequest, axum::extract::state::State<reify_server::server::ReifyServer>, http::header::map::HeaderMap, reify_server::request_body::RequestBody), reify_server::server::ReifyServer>>::call::{closure#0}",
+      "samples": 476,
+      "percent": 13.631156930126002
+    },
+    {
+      "function": "<scraper::html::Html>::parse_document",
+      "samples": 407,
+      "percent": 11.655211912943871
+    },
+    {
+      "function": "reify_server::handler::handle::{closure#0}::{closure#8}",
+      "samples": 401,
+      "percent": 11.483390607101947
+    },
+    {
+      "function": "<html5ever::driver::Parser<scraper::html::tree_sink::HtmlTreeSink>>::loop_until_done",
+      "samples": 398,
+      "percent": 11.397479954180985
+    },
+    {
+      "function": "<html5ever::tokenizer::Tokenizer<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>>::run",
+      "samples": 398,
+      "percent": 11.397479954180985
+    },
+    {
+      "function": "<html5ever::tokenizer::Tokenizer<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>>::step",
+      "samples": 395,
+      "percent": 11.311569301260024
+    },
+    {
+      "function": "reify_core::html::escape_inline",
+      "samples": 356,
+      "percent": 10.194730813287514
+    },
+    {
+      "function": "libc.so.6:0xa08f2",
+      "samples": 313,
+      "percent": 8.963344788087056
+    },
+    {
+      "function": "<alloc::raw_vec::RawVecInner>::finish_grow",
+      "samples": 230,
+      "percent": 6.586483390607102
+    },
+    {
+      "function": "<alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>",
+      "samples": 229,
+      "percent": 6.557846506300114
+    },
+    {
+      "function": "<tokio::runtime::scheduler::multi_thread::worker::Context>::park_internal",
+      "samples": 229,
+      "percent": 6.557846506300114
+    },
+    {
+      "function": "<hyper::proto::h1::conn::Conn<hyper_util::common::rewind::Rewind<hyper_util::rt::tokio::TokioIo<tokio::net::tcp::stream::TcpStream>>, bytes::bytes::Bytes, hyper::proto::h1::role::Server>>::poll_read_head",
+      "samples": 192,
+      "percent": 5.498281786941581
+    },
+    {
+      "function": "realloc@@GLIBC_2.2.5",
+      "samples": 181,
+      "percent": 5.18327605956472
+    },
+    {
+      "function": "<reify_server::proxy::UpstreamProxy>::execute_prepared_with_fallback::{closure#0}",
+      "samples": 173,
+      "percent": 4.95418098510882
+    },
+    {
+      "function": "<reify_server::proxy::UpstreamProxy>::execute_single_prepared::{closure#0}",
+      "samples": 172,
+      "percent": 4.925544100801833
+    },
+    {
+      "function": "<reify_core::html::Markdown>::write",
+      "samples": 171,
+      "percent": 4.896907216494846
+    },
+    {
+      "function": "<reify_server::proxy::UpstreamProxy>::execute_http_prepared::{closure#0}",
+      "samples": 171,
+      "percent": 4.896907216494846
+    },
+    {
+      "function": "reify_server::handler::response",
+      "samples": 162,
+      "percent": 4.639175257731959
+    },
+    {
+      "function": "<alloc::string::String>::from_utf8_lossy",
+      "samples": 156,
+      "percent": 4.4673539518900345
+    },
+    {
+      "function": "<core::str::lossy::Utf8Chunks as core::iter::traits::iterator::Iterator>::next",
+      "samples": 156,
+      "percent": 4.4673539518900345
+    },
+    {
+      "function": "<string_cache::atom::Atom<web_atoms::LocalNameStaticSet> as core::convert::From<alloc::borrow::Cow<str>>>::from",
+      "samples": 154,
+      "percent": 4.41008018327606
+    },
+    {
+      "function": "<html5ever::tokenizer::Tokenizer<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink>>>::emit_current_tag",
+      "samples": 153,
+      "percent": 4.381443298969073
+    },
+    {
+      "function": "<scraper::element_ref::ElementRef>::attr",
+      "samples": 153,
+      "percent": 4.381443298969073
+    },
+    {
+      "function": "malloc@@GLIBC_2.2.5",
+      "samples": 148,
+      "percent": 4.238258877434135
+    },
+    {
+      "function": "<html5ever::tree_builder::TreeBuilder<ego_tree::NodeId, scraper::html::tree_sink::HtmlTreeSink> as html5ever::tokenizer::interface::TokenSink>::process_token",
+      "samples": 145,
+      "percent": 4.152348224513173
+    },
+    {
+      "function": "syscall@@GLIBC_2.2.5",
+      "samples": 145,
+      "percent": 4.152348224513173
+    },
+    {
+      "function": "<serde_json::value::Value as serde_core::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut bytes::buf::writer::Writer<bytes::bytes_mut::BytesMut>>>",
+      "samples": 141,
+      "percent": 4.037800687285223
+    },
+    {
+      "function": "<tokio::runtime::time::Driver>::park_internal",
+      "samples": 141,
+      "percent": 4.037800687285223
+    },
+    {
+      "function": "reify_core::html::hidden",
+      "samples": 139,
+      "percent": 3.9805269186712486
+    }
+  ]
+}

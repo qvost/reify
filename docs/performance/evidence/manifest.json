@@ -1,0 +1,405 @@
+{
+  "schema_version": 1,
+  "publication_date": "2026-12-12",
+  "original_receipts_unchanged": true,
+  "entries": [
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/final-verification.json",
+      "source_sha256": "29d9a39aff1145e0a55aee337bef4799b5d7d40561091c061fe4cbbc3737b0ff",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/final-verification.json",
+      "published_sha256": "6fab0d2f695219bd0053b5061f77f9487b0ee094dc95acdd88dfeca4695ceed0",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/admission-integration.json",
+      "source_sha256": "58297b732454dbbf6136a127b9fe429c79a4223eac8bb7b61b02e4259d77c0b8",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/admission-integration.json",
+      "published_sha256": "6aa92cceee79edeb96ca93cec172b506680819274a7747bbf145c21c4b059e0f",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/stream-integration.json",
+      "source_sha256": "a0f274ea2e44bfe034d0925a5de1429eeb09f26450abf8fc1c937fe2bc5cc196",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/stream-integration.json",
+      "published_sha256": "993a065961f2fa1747b768639cb008bf1279f771daacf551a6426de451e78a5e",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/harness-integration.json",
+      "source_sha256": "e41021f21a5069b438f0f0862398836992b8aeb4d9d5baac442fb02b471863f2",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/harness-integration.json",
+      "published_sha256": "e49068354c364aca340422ca18042ac81cf1e253d27a3e6260a84cfd570de060",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/workspace-tests.json",
+      "source_sha256": "bbc2a5d4a65721cbfe8db8a9c88795a184c92c16499ec17597514157172f61d7",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/workspace-tests.json",
+      "published_sha256": "9493e8e104e4a12bb5d5bd19dd34617fed2f818636b109e889cd7430e48c5a4c",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/workspace-clippy.json",
+      "source_sha256": "73b9c7edd8fd9ffff1137c646fc0283d140956a9cb3562e3bfde40bf28d9d2b2",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/workspace-clippy.json",
+      "published_sha256": "97da1eae7cc1d32d295d6db1863838e72fcc75117f4403c43702ca221f3b9e71",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/format.json",
+      "source_sha256": "ab010b23b58964cb54d60e070843cfa1ada0bc313d52f549e4815fedb5676e67",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/format.json",
+      "published_sha256": "8440f2b8ec363ef9b09005d363fe0cc8af61bd54a4791b388e118ac53aa42c4e",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/handler-after-review.json",
+      "source_sha256": "adaf34283ef62f5ab3b11aff08344019433e0d7ed4edcd3b4233c5602e7aeea3",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/handler-after-review.json",
+      "published_sha256": "0634d4a4d3a8b0b4f52fb49703f783f9559757d32f0ea92924c3797ce1afdb92",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/panic-guards-after-review.json",
+      "source_sha256": "e76abec529f0a477ed261e4976e2ad4b77a74763b346f5138ff1a02a2a6f286c",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/panic-guards-after-review.json",
+      "published_sha256": "e76abec529f0a477ed261e4976e2ad4b77a74763b346f5138ff1a02a2a6f286c",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/tooling-results.json",
+      "source_sha256": "11e038c3dd5422dab6dcf352902e428b034d25d94d56fb482ae8e838b4bb44ea",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/tooling-results.json",
+      "published_sha256": "11e038c3dd5422dab6dcf352902e428b034d25d94d56fb482ae8e838b4bb44ea",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/review-spec.txt",
+      "source_sha256": "cfc09ed370ddba2f0215ca74fffa6efe903429ff9c1c2d838e69cf1c38dae5c6",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/review-spec.txt",
+      "published_sha256": "cfc09ed370ddba2f0215ca74fffa6efe903429ff9c1c2d838e69cf1c38dae5c6",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/review-standards.txt",
+      "source_sha256": "f72536999e9172dcdccfe6370a4c7a33468bffecfd6eefe35dcc57a36837d317",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/review-standards.txt",
+      "published_sha256": "f72536999e9172dcdccfe6370a4c7a33468bffecfd6eefe35dcc57a36837d317",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/standards-correction.patch",
+      "source_sha256": "c1417a8f10bb0050ce61a735adb0ecfd9690f53b1479cb27d3eda3d7591d4540",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/standards-correction.patch",
+      "published_sha256": "c1417a8f10bb0050ce61a735adb0ecfd9690f53b1479cb27d3eda3d7591d4540",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/improve-20261211/introduced-changes.patch",
+      "source_sha256": "cd78c14c87727116f35d64859a93a814fe8eb1ed156f3e639a568669d6e1d1a1",
+      "published_path": "docs/performance/evidence/continuation-2026-12-11/introduced-changes.patch",
+      "published_sha256": "345448add5eae95ed8ab1c2af447d25a394a61eb893516d414c2410a37c4eff7",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/diagnosis-stages.json",
+      "source_sha256": "bd00ac66c9e50c7868f2bbbd07beba1322375e8b2af7dfd4010d6ae883b1e6e8",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/diagnosis-stages.json",
+      "published_sha256": "bd00ac66c9e50c7868f2bbbd07beba1322375e8b2af7dfd4010d6ae883b1e6e8",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/result-analysis.json",
+      "source_sha256": "e7a22c1aa6cf73f214cae49e077981a848498b6917af3798eda878cd06d0484f",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/result-analysis.json",
+      "published_sha256": "e7a22c1aa6cf73f214cae49e077981a848498b6917af3798eda878cd06d0484f",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/paced-analysis.json",
+      "source_sha256": "4021b9128fac2faad68c0f48d956b1a3b603224461a6128596e864239afeeedf",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/paced-analysis.json",
+      "published_sha256": "4021b9128fac2faad68c0f48d956b1a3b603224461a6128596e864239afeeedf",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/reviews.json",
+      "source_sha256": "a00b8f961da8d8218a487a5e5dde6d8bf45ff4356ea3e7e73bd81282d91c98a0",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/reviews.json",
+      "published_sha256": "1e9394ca2f9fc59b6a8cdf4729f61b8b15ef8545af37173b2e13d7f2a70a0b5a",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/final-verification.json",
+      "source_sha256": "80131e509ec9409cdde3212b8a5e629ce6bc94f42c3233a9085f20b0d6ddc5e4",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/final-verification.json",
+      "published_sha256": "99d34179fe1210242ae8480134d119b2c2cdc1c4d561c0a24234b11d611523da",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/workspace-tests.json",
+      "source_sha256": "e6211ddb1311182f45e446c8ff7a5e3456ce3ae480e32cdfc762d8b7db0a6bc0",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/workspace-tests.json",
+      "published_sha256": "4c084da9d7c027ad58416228b404abd2303a0e21dbe23f8b48d125074eac8fec",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/workspace-clippy.json",
+      "source_sha256": "e979f64bffb97f17f1e93ea13a4cf99644fda9bd3d63131363f024efc070f21a",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/workspace-clippy.json",
+      "published_sha256": "896ca7bbbed96ce88b59a73a2abee8f87666ac7174bcace5ee3c3100df1dde8a",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/format.json",
+      "source_sha256": "1b90b89ac73de14743d63c5e8e103255968cefe4be3c7b9d3bd51fed790f712e",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/format.json",
+      "published_sha256": "8821563a314275bc7e5a24ed67c37746253c6ff08db88f25231acffe75852bcf",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/runtime-cleanup-audit.json",
+      "source_sha256": "a196bab4db548cc8709aeb40c2346309f00597026b4b99d5d0ca9d76e549ce78",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/runtime-cleanup-audit.json",
+      "published_sha256": "a196bab4db548cc8709aeb40c2346309f00597026b4b99d5d0ca9d76e549ce78",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/check-cache-cleanup.json",
+      "source_sha256": "3e0b023a938d91d18df5c46f77bba2f45fbde48df268786305ba29432c47781d",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/check-cache-cleanup.json",
+      "published_sha256": "3e0b023a938d91d18df5c46f77bba2f45fbde48df268786305ba29432c47781d",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/release-cache-cleanup.json",
+      "source_sha256": "35bf67c3b1932e8293ca8b1a87cfc2fe6b7771e720ba0d75c883ea19aea85a7d",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/release-cache-cleanup.json",
+      "published_sha256": "35bf67c3b1932e8293ca8b1a87cfc2fe6b7771e720ba0d75c883ea19aea85a7d",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/sanitizer-equivalence.log",
+      "source_sha256": "7a85b834f1b63045b228ebd88e663e8e4bc89d6d1688579e34062f5c3e5dac72",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/sanitizer-equivalence.txt",
+      "published_sha256": "7a85b834f1b63045b228ebd88e663e8e4bc89d6d1688579e34062f5c3e5dac72",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/sanitizer-equivalence.rs",
+      "source_sha256": "d97b3ec6c727a831cfc2c37b039ee078d9076427ecdcb41945cdec304c0c2f9b",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/sanitizer-equivalence.rs",
+      "published_sha256": "d97b3ec6c727a831cfc2c37b039ee078d9076427ecdcb41945cdec304c0c2f9b",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/campaign-contracts.log",
+      "source_sha256": "cc4ce8d54ec0f6a2d972abf34157488e5e132e9d71efaebb422979f2bf3356f8",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/campaign-contracts.txt",
+      "published_sha256": "cc4ce8d54ec0f6a2d972abf34157488e5e132e9d71efaebb422979f2bf3356f8",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/mixed-contracts.log",
+      "source_sha256": "4c709d454723de27d996851bbc4a5e245eda10048d04f6bff177ea0064788db6",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/mixed-contracts.txt",
+      "published_sha256": "4c709d454723de27d996851bbc4a5e245eda10048d04f6bff177ea0064788db6",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/panic-guards.log",
+      "source_sha256": "6b541c2bffdf1852d08274cc55c0c3304223dfdea440675e358d7b513115880c",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/panic-guards.txt",
+      "published_sha256": "6b541c2bffdf1852d08274cc55c0c3304223dfdea440675e358d7b513115880c",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/dist-tests.log",
+      "source_sha256": "8345d75305186e656687d0256e5dcf0fc87f5137af043f463947cf3e067d7b2b",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/dist-tests.txt",
+      "published_sha256": "8345d75305186e656687d0256e5dcf0fc87f5137af043f463947cf3e067d7b2b",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/eval-tests.log",
+      "source_sha256": "1c665a3c2c554ebe36d95448a8cd007e9ae461e361eff3e33e566c8e2ad63bd2",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/eval-tests.txt",
+      "published_sha256": "1c665a3c2c554ebe36d95448a8cd007e9ae461e361eff3e33e566c8e2ad63bd2",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/build.py",
+      "source_sha256": "2b42230e2233dbfcf35f1abc5291bc9ae1a36e5b7909ce8d7500f33b56ec9d15",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/build.py",
+      "published_sha256": "2b42230e2233dbfcf35f1abc5291bc9ae1a36e5b7909ce8d7500f33b56ec9d15",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/analyze.py",
+      "source_sha256": "42d463403be4b9bfa27ad5926e980595d9a5abe2e33e9bcd74d72ed62224f364",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/analyze.py",
+      "published_sha256": "42d463403be4b9bfa27ad5926e980595d9a5abe2e33e9bcd74d72ed62224f364",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/analyze-paced.py",
+      "source_sha256": "a2c480a188f772dfd7556d80e6a0e68b8a5cc322c48b31ef24e92d99df3622e3",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/analyze-paced.py",
+      "published_sha256": "a2c480a188f772dfd7556d80e6a0e68b8a5cc322c48b31ef24e92d99df3622e3",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/paced-control.py",
+      "source_sha256": "3510e38f04dfac29b4beba784c86560140acbff3b6fc44506a5276778e147aa8",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/paced-control.py",
+      "published_sha256": "23fe694333bb0714ba73d4d132dc3cd78c9c8c298d4d29ae053f84e26f1b3d90",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/baseline/freeze.json",
+      "source_sha256": "d130b1b1e5ffddd5496ab5bb10519d8d6a44e115230e1bbed43c472c952209f2",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/baseline/freeze.json",
+      "published_sha256": "dadff033437b490f553a0a75c1a457cf0577236304ce9fc255e7ce3d656302ca",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/baseline/build.json",
+      "source_sha256": "a868e275216de37ee11b702352e911e0eb8068155b80905be0f4d3d07ca84108",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/baseline/build.json",
+      "published_sha256": "bd918ac758917e08a05bee869b3cae21e6a2daa121ab5a1650a715fa385b3ee5",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/candidate/freeze.json",
+      "source_sha256": "138307e2a70ddee2d7b66cc633c21f0b45a32135e6cf4f4746a19f3b4487998e",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/candidate/freeze.json",
+      "published_sha256": "138307e2a70ddee2d7b66cc633c21f0b45a32135e6cf4f4746a19f3b4487998e",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/candidate/build.json",
+      "source_sha256": "775a1e28d87c6d25958bc48ed9cacd8866218421d7f8a19d9cc43f34287024b5",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/candidate/build.json",
+      "published_sha256": "54e16d381c5c1000f08af3a50af44edb8a690f1b192f643554daa0c8da77bb10",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/diagnosis-original-origin/summary.json",
+      "source_sha256": "1237acd9806ab5f2ce2b7d75dde77c9d5b0fd01ac71cda656e6616ee2fa8ee9c",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/diagnosis-original-origin/summary.json",
+      "published_sha256": "098bdaa629d4b50e406af53617e479a505d91c959665442d0ee634353e2088a0",
+      "transformation": "normalized local paths; compact view"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/diagnosis-original-origin/integrity-final.json",
+      "source_sha256": "1ae748d5796cc995906ddf0fba5e5626f9c1c6ac79cec8fb465106e92254a77b",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/diagnosis-original-origin/integrity-final.json",
+      "published_sha256": "1ae748d5796cc995906ddf0fba5e5626f9c1c6ac79cec8fb465106e92254a77b",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/diagnosis-nodelay-origin/summary.json",
+      "source_sha256": "a4a546079e17fed158381ff2c9cf00701895b95bafac72bdb3fe2dada1f75ed1",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/diagnosis-nodelay-origin/summary.json",
+      "published_sha256": "038de0e0023de85cedf093ac8ab8a3702ac194ac892e605e613cb26acacda9a6",
+      "transformation": "normalized local paths; compact view"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/diagnosis-nodelay-origin/integrity-final.json",
+      "source_sha256": "1ae748d5796cc995906ddf0fba5e5626f9c1c6ac79cec8fb465106e92254a77b",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/diagnosis-nodelay-origin/integrity-final.json",
+      "published_sha256": "1ae748d5796cc995906ddf0fba5e5626f9c1c6ac79cec8fb465106e92254a77b",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/measure-pairs-01/summary.json",
+      "source_sha256": "16aa4c6263e321f7bc130307dbe685e1489e852427cf3e726a9fe08d08c8433c",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/measure-pairs-01/summary.json",
+      "published_sha256": "392b407f0423285914cd0e65b55831cb965be4e91d61ed57cc6f70e3560442aa",
+      "transformation": "normalized local paths; compact view"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/measure-pairs-01/integrity-final.json",
+      "source_sha256": "1ae748d5796cc995906ddf0fba5e5626f9c1c6ac79cec8fb465106e92254a77b",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/measure-pairs-01/integrity-final.json",
+      "published_sha256": "1ae748d5796cc995906ddf0fba5e5626f9c1c6ac79cec8fb465106e92254a77b",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/measure-pairs-01/aggregate.json",
+      "source_sha256": "03fbd9d40ddfba64e5a0dad55912e923c345198cd4fa5f087b97026f4eaeeeb9",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/measure-pairs-01/aggregate.json",
+      "published_sha256": "03fbd9d40ddfba64e5a0dad55912e923c345198cd4fa5f087b97026f4eaeeeb9",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/measure-pairs-01/frozen.json",
+      "source_sha256": "e2d94f69e2787b93c2e060d570a4fb5edab04559d931b2d1b8a6cbfe233f90a4",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/measure-pairs-01/frozen.json",
+      "published_sha256": "e56baf8861d1788a510335dfba56d4a1faf0d4c900f7f29f7712ed3ddd2bf23f",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/measure-pairs-01/collector-cleanup.json",
+      "source_sha256": "fe7035bfdd56d389a59e8f5956fa7aa260cce97d1e5a8d450fedec6b763d737c",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/measure-pairs-01/collector-cleanup.json",
+      "published_sha256": "fe7035bfdd56d389a59e8f5956fa7aa260cce97d1e5a8d450fedec6b763d737c",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/paced-control-01/summary.json",
+      "source_sha256": "3a7af7f90e7b1148fa6f57dd134d01a69bb5da17e57fe21d8520a505191f0879",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/paced-control-01/summary.json",
+      "published_sha256": "3a7af7f90e7b1148fa6f57dd134d01a69bb5da17e57fe21d8520a505191f0879",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/paced-control-01/protocol.json",
+      "source_sha256": "21f32b76d9c5276c6b81880af5140740fadb40fdfc3ea8cb59e0c52e7139500b",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/paced-control-01/protocol.json",
+      "published_sha256": "539f36fe049061a36086cd47bcca588dd42bf7471d6ac37495ffd984eb1efefd",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/paced-control-01/integrity-final.json",
+      "source_sha256": "1ae748d5796cc995906ddf0fba5e5626f9c1c6ac79cec8fb465106e92254a77b",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/paced-control-01/integrity-final.json",
+      "published_sha256": "1ae748d5796cc995906ddf0fba5e5626f9c1c6ac79cec8fb465106e92254a77b",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/paced-control-01/collector-cleanup.json",
+      "source_sha256": "86d6bef03109820f0fcc7a81a21b3c1fa14618f477cea8fb68debcde2c8d0450",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/paced-control-01/collector-cleanup.json",
+      "published_sha256": "86d6bef03109820f0fcc7a81a21b3c1fa14618f477cea8fb68debcde2c8d0450",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/profile-cached/symbolized.json",
+      "source_sha256": "04800566033f309f6743ce3ad12a6cf2b6382377e8cbe753231786435ea2fb74",
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/profile-cached/symbolized.json",
+      "published_sha256": "04800566033f309f6743ce3ad12a6cf2b6382377e8cbe753231786435ea2fb74",
+      "transformation": "normalized local paths"
+    },
+    {
+      "published_path": "docs/performance/evidence/measured-runtime-2026-12-11/latency-samples.csv",
+      "published_sha256": "4fc9f5eb7c34b78832fd821f0375d77ef2bd6ac714565fdf9630113ace693568",
+      "transformation": "CSV projection of every scored and paced latency sample; LF line endings",
+      "rows": 34000
+    },
+    {
+      "source": "$HOME/.t3/worktrees/reify/codex-reify-prior-audit-20261211/plans/035-prior-matrix-evidence.json",
+      "source_sha256": "9d2ed7a944f5978bac777ad101c42cf2b3be266a338098ad36aff48150b3d09d",
+      "published_path": "docs/performance/evidence/prior-matrix-2026-12-10/035-prior-matrix-evidence.json",
+      "published_sha256": "ef6fbe80f4c4c0e6a9adf9c2a342e4181053c795454b081058f289d20b1579cb",
+      "transformation": "normalized local paths"
+    },
+    {
+      "source": "$HOME/.t3/worktrees/reify/codex-reify-prior-audit-20261211/plans/035-prior-matrix-audit.py",
+      "source_sha256": "344a0def0aca0499d8bd1bf29be8297640ed78a978e6fb83adf795cf5be982ba",
+      "published_path": "docs/performance/evidence/prior-matrix-2026-12-10/035-prior-matrix-audit.py",
+      "published_sha256": "01ff2677ca2a676480be5ac9fd3d8213b5112fb0e2f1e2a39b0e8aafe22ad856",
+      "transformation": "normalized local paths"
+    }
+  ]
+}

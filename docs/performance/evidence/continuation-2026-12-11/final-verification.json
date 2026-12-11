@@ -1,0 +1,77 @@
+{
+  "status": "verified",
+  "head": "8e0a53dec0157940c7139aeea4dd280410534a0d",
+  "source_sha256": {
+    "crates/reify-server/src/resilience.rs": "44dcc8503e1d626f59d51b7ea87d941bda7ac196492ba5ef1dc6c944ad273573",
+    "crates/reify-server/src/proxy.rs": "2977484c8a20e831c8bc4a2b63bcedd23532845c4f2f12f4e29599fc27cfa076",
+    "crates/reify-telemetry/src/lib.rs": "6a291a4f5eab398a75b574b11d48408e777a48e340bad4b014c107c7406f6c34",
+    "crates/reify-server/tests/telemetry.rs": "340c7417b5c0a3f35bc0624ab2c44a239067d39affcb70781276339a8811789c",
+    "crates/reify-server/src/handler.rs": "323a5c5de8fa04974bb0863ac7904fab7e7831a7ddf0eb4674415b0447a7df56",
+    "crates/reify-server/tests/server.rs": "bfe0e5a0098fc4e6bbe3059a93cea33bf68e35029639e454b3a60ec6a1007c1b",
+    "crates/reify-server/tests/upstream_diagnostics.rs": "2694a57c86ec3b43dcc0667565dd4d8784e1748a94f738c2eeaa1241be2fbc2c",
+    "scripts/benchmark-production-mixed.py": "7883bc99a30adb76e12a4a7087aa5af9ee425aaee44736ef632c8eda53275414",
+    "scripts/test-benchmark-production-mixed.py": "36fdc3bd5185a182386145c61e9bb5286816347f4e1eea65c33006c0fdb11f00",
+    "docs/performance/README.md": "e4196888e7badad578737a2be64b1d14327b84e2f098ee515d3f8c7e9553c437",
+    "docs/performance/admission-observability-2026-12-11.md": "cf20454bf2ea6446a7d40d6da604dac230047690a56c4681920c112b7a7120b5",
+    "docs/performance/production-speed-2026-12-10.md": "019b10456032783a5d5aba8fdc6649cca7293811dc728a7dfc2e55593c79e9b4",
+    "plans/041-continuation-closeout.md": "dac4471de095d76e81bab0124f8aa947bd36ed1f58d60d3a59d1007b949b2541"
+  },
+  "gates": {
+    "workspace-tests": {
+      "exit_code": 0,
+      "receipt": "$WORKSPACE/target/reify-evidence/improve-20261211/workspace-tests.json",
+      "log_sha256": "8eead17b638255ce6cd28523ad4a8762e855c89c0a19eb1b6627ad3def988d6e"
+    },
+    "workspace-clippy": {
+      "exit_code": 0,
+      "receipt": "$WORKSPACE/target/reify-evidence/improve-20261211/workspace-clippy.json",
+      "log_sha256": "8c2f65ffb5123cccc1676dff6aea1c0194ee833f8ff204435a0d2109c97e45c0"
+    },
+    "format": {
+      "exit_code": 0,
+      "receipt": "$WORKSPACE/target/reify-evidence/improve-20261211/format.json",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "handler-after-review": {
+      "exit_code": 0,
+      "receipt": "$WORKSPACE/target/reify-evidence/improve-20261211/handler-after-review.json",
+      "log_sha256": "1a56e72568fcbedffc9a7836e102c892535b2dd108651058b49066edefb2cbb0"
+    }
+  },
+  "workspace_tests": {
+    "passed": 1317,
+    "failed": 0,
+    "ignored": 34
+  },
+  "order": "Full suite before deleting one debug_assert line. Full Clippy, formatting and 14 handler tests passed after deletion. No source behavior added after tests. Final docs linked after code checks.",
+  "reviews": {
+    "standards": {
+      "findings": 1,
+      "resolved": 1,
+      "remaining": 0
+    },
+    "specification": {
+      "findings": 0
+    }
+  },
+  "git_index_unchanged": true,
+  "committed": false,
+  "pushed": false,
+  "new_performance_claim": false,
+  "resource_cleanup": {
+    "state": "complete",
+    "removed_task_directories": [
+      "/tmp/reify-improve-20261211-target",
+      "/tmp/reify-improve-20261211-gates"
+    ],
+    "retained_development_servers": [],
+    "historical_targets_removed": false,
+    "unrelated_processes_stopped": false,
+    "finished_utc": "2026-12-10T23:34:01.146242+00:00",
+    "tmp_free_bytes_after": 8149147648
+  },
+  "documentation_links_verified": true,
+  "final_diff_check_exit_code": 0,
+  "final_index_sha256": "9ce5edaa270d5bec5995c60f675e1856e6ed12058e3a3c3c2a72e0d68e8fbd2c",
+  "plans_index_sha256": "04cb2cfefa8cbc59aaab2704ee40174ba2fddcde5bb8e6df09bda0d68ebafe0d"
+}

@@ -1,0 +1,344 @@
+{
+  "task": "plan040 local upstream admission observability",
+  "status": "integrated_and_verified",
+  "authorization": "The user authorized recommended implementation during continuation. The coordinator reviewed the exact five-file patch and explicitly instructed integration.",
+  "root": "$WORKSPACE",
+  "executor_worktree": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211",
+  "started_utc": "2026-12-10T23:19:44.006150+00:00",
+  "completed_utc": "2026-12-10T23:19:44.021437+00:00",
+  "approved_patch": {
+    "path": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/plan040-root-baseline.patch",
+    "sha256": "8f135abc08ca3bfcdd460e2a022b50420a405a7e26fe47279f1bf328da341a6a",
+    "hash_unchanged_after_integration": true
+  },
+  "preflight": {
+    "root": "$WORKSPACE",
+    "worktree": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211",
+    "patch": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/plan040-root-baseline.patch",
+    "patch_sha256": "8f135abc08ca3bfcdd460e2a022b50420a405a7e26fe47279f1bf328da341a6a",
+    "root_baseline_checks": [
+      {
+        "path": "crates/reify-server/src/resilience.rs",
+        "role": "owned",
+        "expected_sha256": "8b335549107871cf072cff12c89b801ec1c09a6b6433ec0492a5e676e584a69b",
+        "actual_sha256": "8b335549107871cf072cff12c89b801ec1c09a6b6433ec0492a5e676e584a69b",
+        "match": true
+      },
+      {
+        "path": "crates/reify-server/src/proxy.rs",
+        "role": "owned",
+        "expected_sha256": "34fecd21f176df33240014071f5a47c9629e254d8dc0b1f0cb2914cd36c2882f",
+        "actual_sha256": "34fecd21f176df33240014071f5a47c9629e254d8dc0b1f0cb2914cd36c2882f",
+        "match": true
+      },
+      {
+        "path": "crates/reify-telemetry/src/lib.rs",
+        "role": "owned",
+        "expected_sha256": "76aeec6fd6996815f548d4effd46952b5ade46f7fafdab00e50db933da0d7345",
+        "actual_sha256": "76aeec6fd6996815f548d4effd46952b5ade46f7fafdab00e50db933da0d7345",
+        "match": true
+      },
+      {
+        "path": "crates/reify-server/tests/telemetry.rs",
+        "role": "owned",
+        "expected_sha256": "9f533250cbb25f4722de471a99002a2c127b3228b99000a8b669d7a1278de8b9",
+        "actual_sha256": "9f533250cbb25f4722de471a99002a2c127b3228b99000a8b669d7a1278de8b9",
+        "match": true
+      },
+      {
+        "path": "docs/performance/admission-observability-2026-12-11.md",
+        "baseline_absent": true
+      },
+      {
+        "path": "crates/reify-server/tests/resilience.rs",
+        "role": "test_seed",
+        "expected_sha256": "7f7a407521ddc7f564f86dc271574792d50bada7ab0cc2b0f8883deb7d898258",
+        "actual_sha256": "7f7a407521ddc7f564f86dc271574792d50bada7ab0cc2b0f8883deb7d898258",
+        "match": true
+      }
+    ],
+    "index_path": "$WORKSPACE/.git/index",
+    "index_sha256_before": "9ce5edaa270d5bec5995c60f675e1856e6ed12058e3a3c3c2a72e0d68e8fbd2c",
+    "apply_check_exit_code": 0,
+    "receipt_path": "$WORKSPACE/target/reify-evidence/improve-20261211/admission-integration.json"
+  },
+  "apply": {
+    "command": [
+      "git",
+      "-C",
+      "$WORKSPACE",
+      "apply",
+      "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/plan040-root-baseline.patch"
+    ],
+    "exit_code": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "resulting_five_files": [
+    {
+      "path": "crates/reify-server/src/resilience.rs",
+      "expected_candidate_sha256": "44dcc8503e1d626f59d51b7ea87d941bda7ac196492ba5ef1dc6c944ad273573",
+      "root_sha256_after": "44dcc8503e1d626f59d51b7ea87d941bda7ac196492ba5ef1dc6c944ad273573",
+      "matches_candidate": true
+    },
+    {
+      "path": "crates/reify-server/src/proxy.rs",
+      "expected_candidate_sha256": "2977484c8a20e831c8bc4a2b63bcedd23532845c4f2f12f4e29599fc27cfa076",
+      "root_sha256_after": "2977484c8a20e831c8bc4a2b63bcedd23532845c4f2f12f4e29599fc27cfa076",
+      "matches_candidate": true
+    },
+    {
+      "path": "crates/reify-telemetry/src/lib.rs",
+      "expected_candidate_sha256": "6a291a4f5eab398a75b574b11d48408e777a48e340bad4b014c107c7406f6c34",
+      "root_sha256_after": "6a291a4f5eab398a75b574b11d48408e777a48e340bad4b014c107c7406f6c34",
+      "matches_candidate": true
+    },
+    {
+      "path": "crates/reify-server/tests/telemetry.rs",
+      "expected_candidate_sha256": "340c7417b5c0a3f35bc0624ab2c44a239067d39affcb70781276339a8811789c",
+      "root_sha256_after": "340c7417b5c0a3f35bc0624ab2c44a239067d39affcb70781276339a8811789c",
+      "matches_candidate": true
+    },
+    {
+      "path": "docs/performance/admission-observability-2026-12-11.md",
+      "expected_candidate_sha256": "cf20454bf2ea6446a7d40d6da604dac230047690a56c4681920c112b7a7120b5",
+      "root_sha256_after": "cf20454bf2ea6446a7d40d6da604dac230047690a56c4681920c112b7a7120b5",
+      "matches_candidate": true
+    }
+  ],
+  "fifo_test_seed": {
+    "path": "crates/reify-server/tests/resilience.rs",
+    "expected_sha256": "7f7a407521ddc7f564f86dc271574792d50bada7ab0cc2b0f8883deb7d898258",
+    "root_sha256_after": "7f7a407521ddc7f564f86dc271574792d50bada7ab0cc2b0f8883deb7d898258",
+    "unchanged": true,
+    "included_in_patch": false
+  },
+  "git_index": {
+    "path": "$WORKSPACE/.git/index",
+    "sha256_before": "9ce5edaa270d5bec5995c60f675e1856e6ed12058e3a3c3c2a72e0d68e8fbd2c",
+    "sha256_after": "9ce5edaa270d5bec5995c60f675e1856e6ed12058e3a3c3c2a72e0d68e8fbd2c",
+    "unchanged": true
+  },
+  "diff_check": {
+    "command": [
+      "git",
+      "-C",
+      "$WORKSPACE",
+      "diff",
+      "--check"
+    ],
+    "exit_code": 0,
+    "stdout": "",
+    "stderr": ""
+  },
+  "receipt_links": [
+    {
+      "receipt": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/01-focused-admission.json",
+      "receipt_sha256": "cd4752ddedf81724a672dd71bd4e3889d3942d59d7fda3b31287e146b3306b40",
+      "log": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/01-focused-admission.log",
+      "log_sha256": "ce98ad5b9d22bfefb687ca85bc3b696746622900543fdbaaa1fdd026c09e064b",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "reify-server",
+        "--lib",
+        "resilience::tests::admission_telemetry_counts_waits_cancellation_and_local_rejections_once",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit_code": 0
+    },
+    {
+      "receipt": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/02-focused-enabled-proxy.json",
+      "receipt_sha256": "cd1f6d9399cf2e93b793eca917e32d666a79bb6c65b82f504573ee1992b123cd",
+      "log": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/02-focused-enabled-proxy.log",
+      "log_sha256": "355b744bffc1bcf9abd01c8003312a51d603c3afb420019cb05ee8267efdd67a",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "reify-server",
+        "--test",
+        "telemetry",
+        "enabled_proxy_admission_metrics_precede_dispatch_and_preserve_tenant_auth",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit_code": 101
+    },
+    {
+      "receipt": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/03-focused-enabled-proxy-fixed.json",
+      "receipt_sha256": "ed8e7c19175c2a196e539c14b2164fd6446f626999029dd3abba2960931f82bd",
+      "log": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/03-focused-enabled-proxy-fixed.log",
+      "log_sha256": "2f7fc5609d7024430f4a9dbe445122a7c675ade635e4538e3edb31286e3a0b5d",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "reify-server",
+        "--test",
+        "telemetry",
+        "enabled_proxy_admission_metrics_precede_dispatch_and_preserve_tenant_auth",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "exit_code": 0
+    },
+    {
+      "receipt": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/04-telemetry-crate.json",
+      "receipt_sha256": "cb95b0558fb0c42b26aec7aba1553d76c24c049007c9d22da3ebc025b77bf033",
+      "log": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/04-telemetry-crate.log",
+      "log_sha256": "709fcd6ad9ebbbc8210c783dc4e8338feeadb606123a8d9723411b3a9653d533",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "reify-telemetry"
+      ],
+      "exit_code": 0
+    },
+    {
+      "receipt": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/05-resilience-lib.json",
+      "receipt_sha256": "4e62f07c9bd30a01049f94291084ba3f189074bed816fccf15e502faaf27f8b6",
+      "log": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/05-resilience-lib.log",
+      "log_sha256": "af7e8420b7eea895fd6eed1a17244ea60237e650984b00a223188603360b10a4",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "reify-server",
+        "--lib",
+        "resilience::tests"
+      ],
+      "exit_code": 0
+    },
+    {
+      "receipt": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/06-server-integration.json",
+      "receipt_sha256": "036e45e0871fd5a64869b8682eef7589accb4d4d5c765223fab41d05061d5efd",
+      "log": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/06-server-integration.log",
+      "log_sha256": "7092eededdc42cef5a0862229f53c341e051be9abcb3854418553cfee46fd0c1",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "-p",
+        "reify-server",
+        "--test",
+        "telemetry",
+        "--test",
+        "resilience",
+        "--test",
+        "tenant_isolation"
+      ],
+      "exit_code": 0
+    },
+    {
+      "receipt": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/07-clippy.json",
+      "receipt_sha256": "dfd912a93fd89dc74e006110b58846938aa316ce9ddc8d0a53f272ac1e0bbf17",
+      "log": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/07-clippy.log",
+      "log_sha256": "934b9873d4e1e5bf415e6285b586569d95a3c5f8b34aa9587ad63f673e47b783",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "clippy",
+        "--offline",
+        "--locked",
+        "-p",
+        "reify-telemetry",
+        "-p",
+        "reify-server",
+        "--lib",
+        "--test",
+        "telemetry",
+        "--test",
+        "resilience",
+        "--test",
+        "tenant_isolation",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0
+    },
+    {
+      "receipt": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/08-format.json",
+      "receipt_sha256": "ab95a70550090b25c077051fb2aef3031f631eb501909e0a3b8b6ebd31f97f45",
+      "log": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/08-format.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0
+    }
+  ],
+  "evidence_links": {
+    "summary": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/evidence.md",
+    "baseline_manifest": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/baseline-manifest.json",
+    "candidate_manifest": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/candidate-manifest.json",
+    "patch_verification": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/patch-verification.json",
+    "cargo_slot_release": "$HOME/.t3/worktrees/reify/codex-reify-admission-metrics-20261211/dist/plan040/resources-released.json"
+  },
+  "verification_limits": "Byte-identical integration only. No further Cargo, tests, or formatting run after slot release. Coordinator owns integrated gates and review.",
+  "cargo_slot": "RELEASED; stream executor owns it.",
+  "file_ownership": "RELEASED to coordinator after exact integration.",
+  "commits_or_pushes": false,
+  "other_root_writes": "Only this new integration receipt in addition to the five approved patch paths."
+}

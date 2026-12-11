@@ -1,0 +1,122 @@
+{
+  "useful": 2000,
+  "errors": 0,
+  "strata": {
+    "api_small_miss_json": {
+      "pooled": {
+        "baseline": {
+          "n": 500,
+          "p50_ms": 6.998167999881844,
+          "p95_ms": 7.554444000561489,
+          "p99_ms": null
+        },
+        "candidate": {
+          "n": 500,
+          "p50_ms": 7.049689999803377,
+          "p95_ms": 7.544846000200778,
+          "p99_ms": null
+        }
+      },
+      "pairs": [
+        {
+          "pair": 1,
+          "baseline": 6.938065000213101,
+          "candidate": 7.07277499986958,
+          "candidate_increase_ms": 0.13470999965647934
+        },
+        {
+          "pair": 2,
+          "candidate": 6.571167000402056,
+          "baseline": 7.108150000021851,
+          "candidate_increase_ms": -0.536982999619795
+        },
+        {
+          "pair": 3,
+          "baseline": 6.874964000417094,
+          "candidate": 7.219815000098606,
+          "candidate_increase_ms": 0.3448509996815119
+        },
+        {
+          "pair": 4,
+          "candidate": 7.106697999915923,
+          "baseline": 7.125371000256564,
+          "candidate_increase_ms": -0.01867300034064101
+        },
+        {
+          "pair": 5,
+          "baseline": 6.766823999896587,
+          "candidate": 7.016455999291793,
+          "candidate_increase_ms": 0.24963199939520564
+        }
+      ],
+      "pooled_median_regression_over_both_10_percent_and_1_ms": false,
+      "pooled_p95_regression_over_both_15_percent_and_1_ms": false
+    },
+    "document_large_nostore_sse": {
+      "pooled": {
+        "baseline": {
+          "n": 500,
+          "p50_ms": 7.639526999810187,
+          "p95_ms": 8.265707999271399,
+          "p99_ms": null
+        },
+        "candidate": {
+          "n": 500,
+          "p50_ms": 7.601260000228649,
+          "p95_ms": 8.149762999892118,
+          "p99_ms": null
+        }
+      },
+      "pairs": [
+        {
+          "pair": 1,
+          "baseline": 7.785405000504397,
+          "candidate": 7.712233999882301,
+          "candidate_increase_ms": -0.07317100062209647
+        },
+        {
+          "pair": 2,
+          "candidate": 7.1033529993655975,
+          "baseline": 7.612178000272252,
+          "candidate_increase_ms": -0.5088250009066542
+        },
+        {
+          "pair": 3,
+          "baseline": 7.583153000268794,
+          "candidate": 7.647923999684281,
+          "candidate_increase_ms": 0.06477099941548659
+        },
+        {
+          "pair": 4,
+          "candidate": 7.704202999775589,
+          "baseline": 7.842445999813208,
+          "candidate_increase_ms": -0.1382430000376189
+        },
+        {
+          "pair": 5,
+          "baseline": 7.33186100023886,
+          "candidate": 7.648648000213143,
+          "candidate_increase_ms": 0.3167869999742834
+        }
+      ],
+      "pooled_median_regression_over_both_10_percent_and_1_ms": false,
+      "pooled_p95_regression_over_both_15_percent_and_1_ms": false
+    }
+  },
+  "admission_wait_seconds_per_200_calls": {
+    "baseline": [
+      0.00021152000000000014,
+      0.00021253600000000004,
+      0.00023611499999999998,
+      0.00021179199999999987,
+      0.00021262399999999993
+    ],
+    "candidate": [
+      0.000201497,
+      0.00013184299999999998,
+      0.00021275800000000007,
+      0.000209317,
+      0.00019956099999999996
+    ]
+  }
+}

@@ -1,0 +1,163 @@
+{
+  "status": "passed",
+  "completed_utc": "2026-12-11T16:11:44.850709+00:00",
+  "workspace": "$WORKSPACE",
+  "workspace_tests": {
+    "passed": 1319,
+    "failed": 0,
+    "ignored": 34
+  },
+  "gates": {
+    "workspace-tests": {
+      "exit_code": 0,
+      "source_unchanged": true,
+      "log": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/workspace-tests.log",
+      "log_sha256": "aaa17274072c3789f283acacce86a90540cfb42f86bce9ee4d54252449cbc410",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--workspace",
+        "--",
+        "--test-threads=2"
+      ],
+      "environment": {
+        "CARGO_TARGET_DIR": "/tmp/reify-measured-runtime-20261211-checks",
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0",
+        "TMPDIR": "/tmp/reify-measured-runtime-20261211-gates"
+      }
+    },
+    "workspace-clippy": {
+      "exit_code": 0,
+      "source_unchanged": true,
+      "log": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/workspace-clippy.log",
+      "log_sha256": "40eaae24fe21e64585bff0111ae9365d545de278d6bd6c93986cb60b7f258152",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "clippy",
+        "--offline",
+        "--locked",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "environment": {
+        "CARGO_TARGET_DIR": "/tmp/reify-measured-runtime-20261211-checks",
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0",
+        "TMPDIR": "/tmp/reify-measured-runtime-20261211-gates"
+      }
+    },
+    "format": {
+      "exit_code": 0,
+      "source_unchanged": true,
+      "log": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/format.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "command": [
+        "flock",
+        "--nonblock",
+        "--conflict-exit-code",
+        "75",
+        "/tmp/reify-goal-cargo.lock",
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "environment": {
+        "CARGO_TARGET_DIR": "/tmp/reify-measured-runtime-20261211-checks",
+        "CARGO_BUILD_JOBS": "2",
+        "CARGO_INCREMENTAL": "0",
+        "CARGO_PROFILE_DEV_DEBUG": "0",
+        "CARGO_PROFILE_TEST_DEBUG": "0",
+        "TMPDIR": "/tmp/reify-measured-runtime-20261211-gates"
+      }
+    }
+  },
+  "scored_useful": 32000,
+  "paced_control_useful": 2000,
+  "errors": 0,
+  "cpu_acceptance": {
+    "all_pairs_lower": true,
+    "median_gain_ms": 0.06000000000000011,
+    "paired_gain_range_ms": 0.02499999999999991,
+    "median_cpu_reduction_percent": 17.391304347826114,
+    "meets_declared_gain": true
+  },
+  "cached_latency_acceptance": {
+    "all_pairs_lower": true,
+    "median_p50_gain_ms": 0.09441000020160573,
+    "paired_p50_gain_range_ms": 0.08568199882574845,
+    "pooled_p50_reduction_percent": 12.02739614536313
+  },
+  "mixed_speed_claim": false,
+  "original_mixed_stratum_guard_signals_retained": true,
+  "production_performance_verified": false,
+  "cleanup": {
+    "session_count": 23,
+    "process_identities_checked": 95,
+    "retained_owned_processes": [],
+    "synthetic_token_files": [],
+    "collectors_exited": 5,
+    "owned_temporary_build_caches_removed": true,
+    "preview_servers_started": false
+  },
+  "production_source_matches_measured_candidate": true,
+  "candidate_snapshot_difference": [
+    "crates/reify-core/tests/hardening.rs"
+  ],
+  "difference_is_only_test_formatting": true,
+  "git_index_unchanged": true,
+  "git_index_sha256": "9ce5edaa270d5bec5995c60f675e1856e6ed12058e3a3c3c2a72e0d68e8fbd2c",
+  "committed": false,
+  "pushed": false,
+  "artifacts_sha256": {
+    "core-checks.log": "f874a71254bc29673a8e41cda50b9da86a94608ddc4e85a07c962b44dc0bf2c0",
+    "campaign-contracts.log": "cc4ce8d54ec0f6a2d972abf34157488e5e132e9d71efaebb422979f2bf3356f8",
+    "mixed-contracts.log": "4c709d454723de27d996851bbc4a5e245eda10048d04f6bff177ea0064788db6",
+    "dist-tests.log": "8345d75305186e656687d0256e5dcf0fc87f5137af043f463947cf3e067d7b2b",
+    "eval-tests.log": "1c665a3c2c554ebe36d95448a8cd007e9ae461e361eff3e33e566c8e2ad63bd2",
+    "panic-guards.log": "6b541c2bffdf1852d08274cc55c0c3304223dfdea440675e358d7b513115880c",
+    "sanitizer-equivalence.log": "7a85b834f1b63045b228ebd88e663e8e4bc89d6d1688579e34062f5c3e5dac72",
+    "reviews.json": "a00b8f961da8d8218a487a5e5dde6d8bf45ff4356ea3e7e73bd81282d91c98a0",
+    "result-analysis.json": "e7a22c1aa6cf73f214cae49e077981a848498b6917af3798eda878cd06d0484f",
+    "paced-analysis.json": "4021b9128fac2faad68c0f48d956b1a3b603224461a6128596e864239afeeedf",
+    "runtime-cleanup-audit.json": "a196bab4db548cc8709aeb40c2346309f00597026b4b99d5d0ca9d76e549ce78",
+    "diff-check.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "check-cache-cleanup.json": "3e0b023a938d91d18df5c46f77bba2f45fbde48df268786305ba29432c47781d",
+    "release-cache-cleanup.json": "35bf67c3b1932e8293ca8b1a87cfc2fe6b7771e720ba0d75c883ea19aea85a7d",
+    "result-chart.html": "86056e68609fe43ea39ed2af4ee8a9bbe43fa349c762c465d09eeab538518b96"
+  },
+  "changed_scope_sha256": {
+    "crates/reify-core/src/html.rs": "2efedd5ba6a044f3742bcbbd740a97b9310d83c567d7db2e135a400431efc1fc",
+    "crates/reify-core/src/mcp/tools.rs": "144f5867feeeb917b2a50ce36506cefd34aceee92aa07f24d01c13a91c3c8f62",
+    "crates/reify-core/tests/hardening.rs": "e0d988c2bcc4ab1719b05bea84a45ec5323f7baf6779e2909cd177282e2d05ea",
+    "scripts/benchmark-admission-current.py": "dd71f29983dc2c43aa11fa7c5fd0d991fe7bfbd0e3e24b005e87bcf236a6bff4",
+    "scripts/benchmark-production-mixed.py": "08b5e8914bab9d8cc1c21ec445e844b0dbe08989ddd902455adab43c3d4f81c9",
+    "scripts/test-benchmark-admission-current.py": "81de0ae72ce0433d22fc77638ad543ce0c036afd5224bedccbd81d28235e805c",
+    "docs/performance/measured-runtime-2026-12-11.md": "f2f743d52b13786114b412570e1ef77e3c639a571cdefdb664b798c26b0fedbb",
+    "docs/performance/README.md": "ca050b95ea6e96428b6909929613eb03dafeff553133cae07ff2aefbf115f655",
+    "plans/042-measured-runtime-optimization.md": "592a69639f1bbcf30e709a8df934e8c4cf77790c45f6d6cc431c578a98fc1ab0",
+    "plans/README.md": "a987a612bc87e1233518d5cda292726f51c32ad700920d03823e9c14da7f1dc6"
+  },
+  "report": "$WORKSPACE/docs/performance/measured-runtime-2026-12-11.md"
+}

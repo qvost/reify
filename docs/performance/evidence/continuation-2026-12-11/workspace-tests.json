@@ -1,0 +1,45 @@
+{
+  "gate": "workspace-tests",
+  "cwd": "$WORKSPACE",
+  "command": [
+    "flock",
+    "--nonblock",
+    "--conflict-exit-code",
+    "75",
+    "/tmp/reify-goal-cargo.lock",
+    "cargo",
+    "test",
+    "--offline",
+    "--locked",
+    "--workspace",
+    "--",
+    "--test-threads=2"
+  ],
+  "environment": {
+    "CARGO_TARGET_DIR": "/tmp/reify-improve-20261211-target",
+    "CARGO_BUILD_JOBS": "2",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "TMPDIR": "/tmp/reify-improve-20261211-gates"
+  },
+  "source_sha256": {
+    "crates/reify-server/src/resilience.rs": "44dcc8503e1d626f59d51b7ea87d941bda7ac196492ba5ef1dc6c944ad273573",
+    "crates/reify-server/src/proxy.rs": "2977484c8a20e831c8bc4a2b63bcedd23532845c4f2f12f4e29599fc27cfa076",
+    "crates/reify-telemetry/src/lib.rs": "6a291a4f5eab398a75b574b11d48408e777a48e340bad4b014c107c7406f6c34",
+    "crates/reify-server/tests/telemetry.rs": "340c7417b5c0a3f35bc0624ab2c44a239067d39affcb70781276339a8811789c",
+    "crates/reify-server/src/handler.rs": "b05f23492594ee2aae82f9be725a242beccd05d05cc5cefe486d748dd86b1f6b",
+    "crates/reify-server/tests/server.rs": "bfe0e5a0098fc4e6bbe3059a93cea33bf68e35029639e454b3a60ec6a1007c1b",
+    "crates/reify-server/tests/upstream_diagnostics.rs": "2694a57c86ec3b43dcc0667565dd4d8784e1748a94f738c2eeaa1241be2fbc2c",
+    "scripts/benchmark-production-mixed.py": "7883bc99a30adb76e12a4a7087aa5af9ee425aaee44736ef632c8eda53275414",
+    "scripts/test-benchmark-production-mixed.py": "36fdc3bd5185a182386145c61e9bb5286816347f4e1eea65c33006c0fdb11f00",
+    "docs/performance/README.md": "e787be2246fb1db65794201c21b844548f2961ac2e20132842ed0565089e185b"
+  },
+  "started_utc": "2026-12-10T23:25:02.727624+00:00",
+  "state": "passed",
+  "log": "$WORKSPACE/target/reify-evidence/improve-20261211/workspace-tests.log",
+  "exit_code": 0,
+  "ended_utc": "2026-12-10T23:30:32.171232+00:00",
+  "log_sha256": "8eead17b638255ce6cd28523ad4a8762e855c89c0a19eb1b6627ad3def988d6e",
+  "source_unchanged": true
+}

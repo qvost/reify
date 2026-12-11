@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "kind": "plan038-root-harness-integration",
+  "state": "VERIFIED",
+  "finished_utc": "2026-12-10T23:14:59.776441+00:00",
+  "root": "$WORKSPACE",
+  "patch_sha256": "14dcdc2af09d7f9d6e28d2a0e929e4e8c486a76acb6fda43360817307922bf90",
+  "baseline_sha256": {
+    "scripts/benchmark-production-mixed.py": "34aa612161ff48915a58032d04c0f40086d91a36c400d2f1b15e249b8487d6ae",
+    "scripts/test-benchmark-production-mixed.py": "c46780c4a407f42ffb9d2a166a79b2c9b197fae07c2b747c11a3bb38f7e5c3cf",
+    "docs/performance/README.md": "7e9971818149d8ffb4d1d41238d6105fe780b8cf3b2aea7977e11224af68d9b1"
+  },
+  "new_report_absent_before": true,
+  "baseline_drift": false,
+  "apply_exit_code": 0,
+  "outputs": [
+    {
+      "path": "scripts/benchmark-production-mixed.py",
+      "sha256": "7883bc99a30adb76e12a4a7087aa5af9ee425aaee44736ef632c8eda53275414",
+      "mode": "0644"
+    },
+    {
+      "path": "scripts/test-benchmark-production-mixed.py",
+      "sha256": "36fdc3bd5185a182386145c61e9bb5286816347f4e1eea65c33006c0fdb11f00",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/performance/README.md",
+      "sha256": "e787be2246fb1db65794201c21b844548f2961ac2e20132842ed0565089e185b",
+      "mode": "0644"
+    },
+    {
+      "path": "docs/performance/production-speed-2026-12-10.md",
+      "sha256": "019b10456032783a5d5aba8fdc6649cca7293811dc728a7dfc2e55593c79e9b4",
+      "mode": "0644"
+    }
+  ],
+  "outputs_match_approved_handoff": true,
+  "contracts": [
+    {
+      "parent_umask": "0022",
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-benchmark-production-mixed.py",
+      "exit_code": 0,
+      "tests_passed": 19,
+      "output": "...................\n----------------------------------------------------------------------\nRan 19 tests in 0.156s\n\nOK\n",
+      "log": "/tmp/reify-plan038-closeout-w_3y8k71/root-contracts-umask0022.log",
+      "log_sha256": "e791772218963a2d7cbb6a6d2d1f3b6d13b6319b9eff4e76ae4081483792738c"
+    },
+    {
+      "parent_umask": "0077",
+      "command": "PYTHONDONTWRITEBYTECODE=1 python3 scripts/test-benchmark-production-mixed.py",
+      "exit_code": 0,
+      "tests_passed": 19,
+      "output": "...................\n----------------------------------------------------------------------\nRan 19 tests in 0.153s\n\nOK\n",
+      "log": "/tmp/reify-plan038-closeout-w_3y8k71/root-contracts-umask0077.log",
+      "log_sha256": "c8270434fd28b45a5849da20950469365c5e4d4b1ea658dca73dead021089dfe"
+    }
+  ],
+  "diff_check_exit_code": 0,
+  "reverse_apply_check_exit_code": 0,
+  "git_index_unchanged": true,
+  "staged": false,
+  "committed": false,
+  "pushed": false,
+  "source_write_scope": [
+    "scripts/benchmark-production-mixed.py",
+    "scripts/test-benchmark-production-mixed.py",
+    "docs/performance/README.md",
+    "docs/performance/production-speed-2026-12-10.md"
+  ],
+  "historical_receipts_edited": false,
+  "product_or_timing_execution": false,
+  "handoff_receipts": "/tmp/reify-plan038-closeout-w_3y8k71/verification.json"
+}

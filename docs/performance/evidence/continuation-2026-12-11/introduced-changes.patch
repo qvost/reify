@@ -1,0 +1,2370 @@
+--- a/scripts/benchmark-production-mixed.py
++++ b/scripts/benchmark-production-mixed.py
+@@ -213,10 +213,12 @@
+         for layer in layers:
+             patch = Path(layer["patch_path"]).resolve(strict=True)
+             require(sha(patch) == layer["patch_sha256"], "composite patch changed: " + layer["name"])
++            # A restrictive service umask otherwise changes rewritten file modes
++            # and makes the mode-aware inventory reject identical source content.
+             subprocess.run(["git", "apply", "--check", str(patch)], cwd=reconstructed, check=True,
+-                           env=apply_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
++                           env=apply_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, umask=0o022)
+             subprocess.run(["git", "apply", str(patch)], cwd=reconstructed, check=True,
+-                           env=apply_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
++                           env=apply_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, umask=0o022)
+             layer_inventory, layer_tree = source_inventory(reconstructed)
+             require(layer_tree == layer["source_tree_sha256"] and
+                     hashlib.sha256(encoded(layer_inventory)).hexdigest() == layer["inventory_sha256"],
+--- a/scripts/test-benchmark-production-mixed.py
++++ b/scripts/test-benchmark-production-mixed.py
+@@ -114,7 +114,7 @@
+             self.assertLess(receipt["elapsed_seconds"], 1)
+             self.assertEqual(permits[0].acquired, permits[0].released)
+ 
+-    def test_composite_source_reconstructs_layers_and_rejects_drift(self):
++    def test_composite_source_reconstructs_layers_under_restrictive_umask_and_rejects_drift(self):
+         with tempfile.TemporaryDirectory() as temporary:
+             root = Path(temporary)
+             required = ["Cargo.toml", "Cargo.lock", "crates/reify-cli/Cargo.toml", "crates/reify-cli/src/main.rs"]
+@@ -173,7 +173,13 @@
+                 "members": inventory, "tar_members": tar_members})
+             pins = {"base_archive": BENCH.sha(archive), "prior13_patch": BENCH.sha(prior_patch), "preserved_input": BENCH.sha(frozen)}
+             with patch.object(BENCH, "COMPOSITE_INPUTS", pins):
+-                identity = BENCH.composite_source_identity(source, composite, sidecar)
++                previous_umask = BENCH.os.umask(0o077)
++                try:
++                    identity = BENCH.composite_source_identity(source, composite, sidecar)
++                    observed_umask = BENCH.os.umask(0o077)
++                    self.assertEqual(observed_umask, 0o077)
++                finally:
++                    BENCH.os.umask(previous_umask)
+                 self.assertEqual(identity["source_tree_sha256"], tree)
+                 self.assertEqual([layer["name"] for layer in identity["layers"]], ["prior13", "harness"])
+                 file = source / names[0]
+--- a/docs/performance/README.md
++++ b/docs/performance/README.md
+@@ -40,6 +40,13 @@
+ criteria. The report preserves all failures, conditional latency percentiles,
+ resource observations and the supported admission diagnosis.
+ 
++The [final mixed candidate report](production-speed-2026-12-10.md) retains all 60
++cells. The candidate completed 12,000 useful calls with zero errors. The v0.2.8
++and v0.2.9 baselines had 523 and 519 errors. Both comparison runners failed
++quality. Neither healthy concurrency 1 comparison met the improvement criteria.
++The report records source identity, resources, retained cleanup evidence and
++limits. No production speedup or independent-arrival capacity is established.
++
+ ## Rejected candidates
+ 
+ | Candidate | Decision |
+--- /dev/null
++++ b/docs/performance/production-speed-2026-12-10.md
+@@ -0,0 +1,132 @@
++# Mixed release candidate results, December 10, 2026
++
++The composite candidate completed 12,000 useful calls with zero errors in its 30 cells of the completed 60-cell matrix. Both release comparisons failed the original zero-error quality gate. The v0.2.8 baseline had 523 errors, and the v0.2.9 baseline had 519. These results establish candidate completion on the frozen synthetic fixture. They do not establish a production speedup or independent-arrival capacity.
++
++Service04 ran from `2026-12-10T16:38:21.496463+00:00` to `2026-12-10T17:06:12.640258+00:00`. The December 11 closeout audits saved data and integrates the source replay correction. It adds no timing measurements or product execution. The earlier [mixed release benchmark](production-mixed-2026-12-09.md) remains a separate historical result.
++
++## Workload and accounting
++
++Each release comparison uses five alternating pairs at concurrency 1, 8 and 32. Each cell contains 400 calls, split evenly between two tenants. Origin, gateway and client run in separate processes on loopback. API discovery is outside timing, and mounted calls are browser-free. The origin delay is 5 ms, the request deadline is 20 seconds, and the batch deadline is 120 seconds.
++
++The frozen mixture retains all eight strata, distinct expired keys, and the body, schema, projection, provenance and cache checks.
++
++| Stratum | Calls per cell |
++| --- | ---: |
++| `api_small_miss_json` | 60 |
++| `api_large_nostore_sse` | 40 |
++| `api_large_projected_nostore_json` | 60 |
++| `api_small_hit_sse` | 60 |
++| `api_expired_json` | 40 |
++| `document_small_nostore_json` | 60 |
++| `document_large_nostore_sse` | 40 |
++| `document_large_hit_json` | 40 |
++
++Every matrix cell offered, dispatched and completed all 400 calls. Completed includes failed tool replies. All 1,042 baseline failures were HTTP 200 replies with `result.isError=true` and the retained message `Upstream operation timed out; check the service and retry.` No matrix cell recorded a transport error, unoffered call or counted refusal.
++
++| Comparison | Arm | Cells | Offered | Completed | Useful | Errors |
++| --- | --- | ---: | ---: | ---: | ---: | ---: |
++| v0.2.8 | baseline | 15 | 6,000 | 6,000 | 5,477 | 523 |
++| v0.2.8 | candidate | 15 | 6,000 | 6,000 | 6,000 | 0 |
++| v0.2.9 | baseline | 15 | 6,000 | 6,000 | 5,481 | 519 |
++| v0.2.9 | candidate | 15 | 6,000 | 6,000 | 6,000 | 0 |
++
++The separate candidate preflight completed 1,200 offered and useful calls across three cells with zero errors and three passing contracts. Preflight, controls and the 40 expiry-seed calls per cell are excluded from the matrix totals.
++
++All 60 matrix cells appear below. Each entry is useful/errors. Each entry has 400 offered and completed calls.
++
++| Release | Pair | Baseline c1 | Baseline c8 | Baseline c32 | Candidate c1 | Candidate c8 | Candidate c32 |
++| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
++| v0.2.8 | 1 | 400/0 | 380/20 | 317/83 | 400/0 | 400/0 | 400/0 |
++| v0.2.8 | 2 | 400/0 | 378/22 | 314/86 | 400/0 | 400/0 | 400/0 |
++| v0.2.8 | 3 | 400/0 | 381/19 | 317/83 | 400/0 | 400/0 | 400/0 |
++| v0.2.8 | 4 | 400/0 | 376/24 | 318/82 | 400/0 | 400/0 | 400/0 |
++| v0.2.8 | 5 | 400/0 | 378/22 | 318/82 | 400/0 | 400/0 | 400/0 |
++| v0.2.9 | 1 | 400/0 | 381/19 | 320/80 | 400/0 | 400/0 | 400/0 |
++| v0.2.9 | 2 | 400/0 | 379/21 | 317/83 | 400/0 | 400/0 | 400/0 |
++| v0.2.9 | 3 | 400/0 | 381/19 | 315/85 | 400/0 | 400/0 | 400/0 |
++| v0.2.9 | 4 | 400/0 | 377/23 | 317/83 | 400/0 | 400/0 | 400/0 |
++| v0.2.9 | 5 | 400/0 | 378/22 | 316/84 | 400/0 | 400/0 | 400/0 |
++
++Baseline errors total 107 at c8 and 416 at c32 for v0.2.8, and 104 at c8 and 415 at c32 for v0.2.9. Both baselines have zero c1 errors. All 30 candidate cells pass the retained count and origin contracts. Each candidate cell has exactly 300 timed origin requests, no extra requests and no authority violations. Each baseline cell lacks as many expected origin requests as it has failed tool replies.
++
++## Comparative quality and latency
++
++Both comparison runners exited 1. Each retained summary has `status="failed"` and 10 invalid baseline batches. The c8 and c32 quality gates fail in both comparisons. Service04's `MATRICES_COMPLETE` state records completion of execution, candidate, integrity and cleanup gates. It does not change either failed benchmark result.
++
++At c1, both arms pass quality. Neither comparison meets the declared improvement criteria. The candidate has mixed pair signs, with lower pair p50 in one of five v0.2.8 pairs and two of five v0.2.9 pairs.
++
++| Healthy c1 comparison | Baseline pooled useful p50 ms | Candidate pooled useful p50 ms |
++| --- | ---: | ---: |
++| v0.2.8 | 7.416286 | 7.421273 |
++| v0.2.9 | 7.435563 | 7.407129 |
++
++Each pooled c1 population has 2,000 useful calls per arm. The frozen criteria require zero errors, gains in all five pairs, at least 5% pooled p50 improvement, a median paired gain larger than its range, and the declared stratum, throughput, resource and tail guards. No concurrency qualifies. At c8 and c32, success-only latency compares different useful populations and excludes failed replies. Those conditional percentiles cannot support a speedup claim.
++
++## Measured binary and source identity
++
++The candidate is a composite based on `8e0a53dec0157940c7139aeea4dd280410534a0d`, followed by the `prior13`, `runtime`, `harness` and `umask-replay` layers. Its CLI version remains `reify 0.2.9`. The base commit alone does not identify the measured candidate.
++
++| Identity | Binary SHA256 | Source tree SHA256 |
++| --- | --- | --- |
++| v0.2.8 baseline | `cd33a179da2aef057be95de600b82bafffbec82a31630eda5b4a66d763dd1368` | `4ce6e1b709502d0bf85e19a6e277babab3815aa765147b561a5972d3a57fd3d0` |
++| v0.2.9 baseline | `256d37eee29bff32533b5c77fb8a5b372a7f3799fa23c556c768334004d526b2` | `4db55d354e19de92e44253082c05bb337c09f6d1cf9c5f4bd9d93745ab04f65b` |
++| Composite candidate | `b2f447c43a7d70901a0a4f953a6de90788ecbdc82f35b3a7f998f3883cb90591` | `bf54046d5884854d358a17eb817ef82f69a42e4373ca6ec27a2eb5fa1f2e06ed` |
++
++| Candidate artifact | SHA256 |
++| --- | --- |
++| Complete source archive | `0e9f2e63756e34207b3ff8f45bec26427300b84674ea9e7e99301117dc6a3300` |
++| Source sidecar | `4769958cfc1ecd46f776df0d3b13952884363062a9498ead1b2e40fcad9df1c9` |
++| Build receipt | `df51bdbf3f3307b0921505ce186516e7680d9e9926db7c9be562b18c14b3309a` |
++| Immutable snapshot | `b50031c6adbc1f5cabe276a28453e1ecb348f0978fdc3bbb604fb61d0892fae3` |
++
++The saved-data audit verifies all 421 candidate source files and 515 archive entries, including modes, and links each binary through its source, build receipt, hashed Cargo log and immutable snapshot. All 36 static input hashes match the grant and frozen manifest. Both matrix metadata files and all three final integrity receipts bind the measured identities.
++
++The retained build uses locked offline dependencies, two jobs and the production release profile with optimization level 3, fat LTO, one codegen unit, panic abort and stripping. The Cargo artifact record has `profile.opt_level="3"`, `profile.test=false` and `fresh=false`. This closeout reads those receipts without running Cargo or the binary.
++
++The integrated replay correction sets `umask=0o022` only on the two `git apply` child calls. Its contract reconstructs a two-layer source under parent umask `0077`, verifies that the parent umask remains `0077`, and preserves drift rejection. It changes source verification reproducibility. It adds no runtime speed evidence and does not alter the frozen archives or historical receipts.
++
++## Resource observations
++
++These are observed minimum and maximum values across 15 cells per row. CPU denominators count useful calls, so baseline failures affect the denominator. The ranges describe the retained runs without establishing a resource improvement.
++
++| Comparison | Arm | Gateway CPU ms/useful range | Client CPU ms/useful range | Origin CPU ms/useful range |
++| --- | --- | ---: | ---: | ---: |
++| v0.2.8 | baseline | 0.550000 to 0.694006 | 1.400000 to 1.829653 | 0.283912 to 0.345912 |
++| v0.2.8 | candidate | 0.500000 to 0.675000 | 1.400000 to 1.625000 | 0.275000 to 0.350000 |
++| v0.2.9 | baseline | 0.525000 to 0.725552 | 1.425000 to 1.766562 | 0.281250 to 0.341207 |
++| v0.2.9 | candidate | 0.550000 to 0.675000 | 1.400000 to 1.625000 | 0.300000 to 0.350000 |
++
++| Comparison | Arm | Gateway sampled peak RSS bytes range | Client sampled peak RSS bytes range | Origin sampled peak RSS bytes range |
++| --- | --- | ---: | ---: | ---: |
++| v0.2.8 | baseline | 23,285,760 to 33,124,352 | 36,904,960 to 48,803,840 | 33,292,288 to 35,201,024 |
++| v0.2.8 | candidate | 23,486,464 to 32,653,312 | 41,811,968 to 48,218,112 | 33,579,008 to 34,971,648 |
++| v0.2.9 | baseline | 24,322,048 to 34,344,960 | 37,036,032 to 50,372,608 | 33,775,616 to 35,172,352 |
++| v0.2.9 | candidate | 23,990,272 to 32,235,520 | 42,774,528 to 49,881,088 | 33,632,256 to 34,967,552 |
++
++RSS samples occur approximately every 50 ms and may miss peaks. CPU uses 10 ms ticks. The host has unrelated workloads and no exclusive reservation. The audit recomputes the gateway, client and origin CPU deltas and sampled peaks from retained `resource_samples`. It adds no direct queue-wait attribution or profiler evidence.
++
++## Retained cleanup evidence
++
++All 21 sessions, including preflight, retain 16 useful control checks, 16 first-use entries and six expected authentication or policy refusals each. These untimed expected refusals are separate from matrix errors. Each session records `cleanup_ok=true`, removal of its synthetic token file, no gateway descendants after discovery, and two final owned process cleanup records with `alive=false` and `process_group_alive=false`.
++
++The acquire, held and release receipts bind service PID 1052252, lock inode 351 and the same grant hash. Release records `state="RELEASED"` and `input_integrity=true`. The post-release probe binds the release receipt hash and records `free=true` with exit 0. The final result binds the probe hash. The release's earlier result hash is reproducible after removing the three later `post_release_probe_*` fields with the service's exact JSON serialization.
++
++All four post-start profile inventories, including the exit inventory, match the before inventory. Six historical Reify profile directories were already missing before Service04 and remain missing. The retained inventory records no new difference for Service04. It does not explain the earlier disappearance. Cleanup and reservation findings describe execution-time receipts. This closeout performs no fresh live process, profile or lock inspection.
++
++## Evidence and limits
++
++The [complete saved-data audit]($HOME/.t3/worktrees/reify/codex-reify-prior-audit-20261211/plans/035-prior-matrix-closeout.md), [machine-readable evidence]($HOME/.t3/worktrees/reify/codex-reify-prior-audit-20261211/plans/035-prior-matrix-evidence.json) and [stdlib audit script]($HOME/.t3/worktrees/reify/codex-reify-prior-audit-20261211/plans/035-prior-matrix-audit.py) retain the detailed checks and raw receipt paths in the read-only audit worktree. These local links require the retained worktrees. The evidence JSON SHA256 is `9d2ed7a944f5978bac777ad101c42cf2b3be266a338098ad36aff48150b3d09d`. A saved-data recheck during integration reproduced that JSON byte for byte.
++
++| Retained receipt | SHA256 |
++| --- | --- |
++| [Service04 result]($HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/measurement-service-04-result.json) | `1cca01beda5fbd5984b54f11dec278a09205a68b72e63292c8c4ab1f907b3653` |
++| [v0.2.8 comparison summary]($HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/summary.json) | `e9e5eb7c16e21a41fea4e60fbaf9faef8bcd75858d2ec07a689e894c6e3e57e6` |
++| [v0.2.9 comparison summary]($HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/summary.json) | `f9aa1d54cdd4cd115cc309523478cb720bb147cec1d5887e205b57b32d324632` |
++| [Frozen inputs]($HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/measurement-service-04-frozen-inputs.json) | `e7c44f6f4f2eaebed5655abb650a3df11e4701ec495c4458bac4c685b9fb385e` |
++| [Resource release]($HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/measurement-service-04-resource-release.json) | `facded05d31440ea613189f63945e2777132ba28a3cd30e9954c5010d96f3530` |
++| [Post-release probe]($HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/measurement-service-04-post-release-probe.json) | `81138a1f3bde7932e187d1e6be2362cdd08f900239ffe32b61882b9b859873bc` |
++| [Exit profile inventory]($HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/temp-profiles-at-exit-service-04.json) | `18572e8c81d25a6eab730a949cc0cc3db65c7a23b0993231bea1214d17b6cadc` |
++
++The independent audit checks all 24,000 matrix request records, 1,200 preflight records, 60 service cell records, 60 completion receipts and 120 WAL entries. Useful counts rely on retained useful flags and result digests. Successful timed reply bodies were not retained, so their complete content oracle cannot be independently replayed. Failed reply bodies remain available and their timeout text was checked. Intermediate patch checkpoints were not reconstructed by this saved-data audit.
++
++This synthetic closed-loop workload does not establish a sustainable independent arrival rate or a production traffic distribution. Service04 explicitly did not authorize arrival diagnostics, so the earlier preparation text's arrival protocol produced no results in this run. The results do not isolate which integrated change caused candidate completion. Independent-arrival acceptance and the separate released-regression work's API large-SSE attribution remain open. That work's finite-cohort samples were not re-audited here.
+diff --git a/crates/reify-server/src/handler.rs b/crates/reify-server/src/handler.rs
+--- a/crates/reify-server/src/handler.rs
++++ b/crates/reify-server/src/handler.rs
+@@ -113,6 +113,8 @@
+ struct ToolSseStream {
+     chunks: crate::proxy::UpstreamChunks,
+     collected: Vec<u8>,
++    text_offset: usize,
++    upstream_done: bool,
+     websocket_messages: Option<Vec<Value>>,
+     structured_output: bool,
+     buffer_notifications: bool,
+@@ -133,7 +135,11 @@
+         if self.done {
+             return None;
+         }
+-        while let Some(chunk) = self.chunks.next().await {
++        while !self.upstream_done {
++            let Some(chunk) = self.chunks.next().await else {
++                self.upstream_done = true;
++                break;
++            };
+             match chunk {
+                 Ok(chunk) => {
+                     self.chunk_index += 1;
+@@ -164,34 +170,78 @@
+                         json!({"message":value,"index":self.chunk_index})
+                     } else {
+                         self.collected.extend_from_slice(&chunk);
+-                        json!({"chunk":String::from_utf8_lossy(&chunk),"index":self.chunk_index})
++                        if !self.emits_notifications() {
++                            continue;
++                        }
++                        let Some(text) = self.progressive_text(false) else {
++                            continue;
++                        };
++                        json!({"chunk":text,"index":self.chunk_index})
+                     };
+-                    if !(200..300).contains(&self.status) {
++                    if !self.emits_notifications() {
+                         continue;
+                     }
+-                    // Projection and schema-bound HTTP output require complete JSON.
+-                    if self.projection.is_some()
+-                        || (self.structured_output && self.websocket_messages.is_none())
+-                        || self.buffer_notifications
+-                    {
+-                        continue;
+-                    }
+-                    let notification = json!({
+-                        "jsonrpc":"2.0",
+-                        "method":"notifications/message",
+-                        "params":{
+-                            "level":"info",
+-                            "logger":"reify.upstream",
+-                            "data":data
+-                        }
+-                    });
+-                    return Some((crate::wire::sse_message(&notification), self));
++                    return Some((self.notification(data), self));
+                 }
+                 Err(message) => return Some((self.final_event(Some(message)).await, self)),
+             }
+         }
++        if self.websocket_messages.is_none()
++            && self.emits_notifications()
++            && let Some(text) = self.progressive_text(true)
++        {
++            self.chunk_index += 1;
++            let data = json!({"chunk":text,"index":self.chunk_index});
++            return Some((self.notification(data), self));
++        }
+         Some((self.final_event(None).await, self))
+     }
++
++    fn emits_notifications(&self) -> bool {
++        // Projection and schema-bound HTTP output require complete JSON.
++        (200..300).contains(&self.status)
++            && self.projection.is_none()
++            && !(self.structured_output && self.websocket_messages.is_none())
++            && !self.buffer_notifications
++    }
++
++    /// Leave only a potentially valid, incomplete UTF-8 suffix in the bounded body.
++    fn progressive_text(&mut self, eof: bool) -> Option<String> {
++        let bytes = &self.collected[self.text_offset..];
++        let mut complete = bytes.len();
++        if !eof {
++            let mut offset = 0;
++            while let Err(error) = std::str::from_utf8(&bytes[offset..]) {
++                offset += error.valid_up_to();
++                match error.error_len() {
++                    Some(length) => offset += length,
++                    None => {
++                        complete = offset;
++                        break;
++                    }
++                }
++            }
++            debug_assert!(bytes.len() - complete <= 3);
++        }
++        if complete == 0 {
++            return None;
++        }
++        self.text_offset += complete;
++        Some(String::from_utf8_lossy(&bytes[..complete]).into_owned())
++    }
++
++    fn notification(&self, data: Value) -> Result<Event, ReifyError> {
++        crate::wire::sse_message(&json!({
++            "jsonrpc":"2.0",
++            "method":"notifications/message",
++            "params":{
++                "level":"info",
++                "logger":"reify.upstream",
++                "data":data
++            }
++        }))
++    }
++
+     async fn final_event(&mut self, read_error: Option<&str>) -> Result<Event, ReifyError> {
+         self.done = true;
+         let mut upstream = match read_error {
+@@ -804,6 +854,8 @@
+                         ToolSseStream {
+                             chunks: upstream.chunks,
+                             collected: Vec::new(),
++                            text_offset: 0,
++                            upstream_done: false,
+                             websocket_messages: (tool.execution_mode
+                                 == ToolKind::WebSocketSubscription
+                                 || crate::graphql::is_sse(tool))
+@@ -1052,6 +1104,21 @@
+             Some("Upstream authentication headers are invalid; refresh credentials.")
+         }
+         ReifyError::ExecutionError(message) => {
++            match message.as_str() {
++                "upstream admission deadline exceeded" => {
++                    return Some("Gateway timed out waiting for local admission; retry shortly.");
++                }
++                "upstream admission queue is full" => {
++                    return Some("Gateway admission queue is full; retry shortly.");
++                }
++                "upstream origin admission capacity exceeded" => {
++                    return Some("Gateway origin admission capacity is full; retry shortly.");
++                }
++                "upstream admission state unavailable" => {
++                    return Some("Gateway admission is unavailable; retry shortly.");
++                }
++                _ => {}
++            }
+             if let Some(status) = execution_failure_status(error) {
+                 return Some(safe_http_failure_message(status));
+             }
+@@ -1079,11 +1146,6 @@
+                 Some(
+                     "Upstream DNS or network connection failed; check the service address and connectivity.",
+                 )
+-            } else if matches!(
+-                message.as_str(),
+-                "upstream admission queue is full" | "upstream origin admission capacity exceeded"
+-            ) {
+-                Some("Service capacity is busy; retry shortly.")
+             } else {
+                 None
+             }
+@@ -1221,7 +1283,12 @@
+         domain::{AuthContext, CompiledTool},
+         mcp::ContentBlock,
+     };
+-    use std::{future::Future, pin::Pin};
++    use std::{
++        future::Future,
++        pin::Pin,
++        sync::atomic::{AtomicBool, Ordering},
++        task::{Context, Poll},
++    };
+     use tokio::sync::mpsc;
+ 
+     #[test]
+@@ -1408,6 +1475,8 @@
+                 let mut stream = ToolSseStream {
+                     chunks: Box::pin(stream::empty()),
+                     collected: br#"{"secret":"private-upstream"}"#.to_vec(),
++                    text_offset: 0,
++                    upstream_done: false,
+                     websocket_messages: None,
+                     structured_output: true,
+                     buffer_notifications: false,
+@@ -1446,4 +1515,459 @@
+             );
+         }
+     }
+-}
++
++    struct ControlledChunks {
++        receiver: mpsc::UnboundedReceiver<Result<bytes::Bytes, &'static str>>,
++        ended: bool,
++        dropped: Arc<AtomicBool>,
++    }
++    impl futures_util::Stream for ControlledChunks {
++        type Item = Result<bytes::Bytes, &'static str>;
++
++        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
++            assert!(!self.ended, "completed upstream was polled again");
++            let next = self.receiver.poll_recv(cx);
++            if matches!(next, Poll::Ready(None)) {
++                self.ended = true;
++            }
++            next
++        }
++    }
++    impl Drop for ControlledChunks {
++        fn drop(&mut self) {
++            self.dropped.store(true, Ordering::SeqCst);
++        }
++    }
++
++    async fn text_stream(
++        chunks: crate::proxy::UpstreamChunks,
++        output_schema: Option<Value>,
++    ) -> ToolSseStream {
++        let target = Target::new("https://example.test/", None).unwrap();
++        let tool: CompiledTool = serde_json::from_value(json!({
++            "is_mutation":false,
++            "definition":{
++                "name":"text_fixture", "description":"Streaming text fixture.",
++                "inputSchema":{"type":"object","properties":{}},
++                "outputSchema":output_schema
++            },
++            "execution":{
++                "upstream_url_template":"https://example.test/text", "http_method":"GET",
++                "query_param_mappings":{}, "body_template":null, "required_auth_keys":[]
++            }
++        }))
++        .unwrap();
++        let structured_output = tool.definition.output_schema.is_some();
++        let renderer = reify_synth::compiler::PreparedTool::new(&tool).unwrap();
++        let app = CachedApp {
++            target,
++            tools: vec![tool],
++            auth: AuthContext::default(),
++            created_at: std::time::Instant::now(),
++            ttl: Duration::from_secs(60),
++            rendered_document: None,
++        };
++        let key = app.key();
++        let store = crate::store::ServerStore::new();
++        store.insert(key, app).await.unwrap();
++        let cached = store.current(&key).await.unwrap();
++        let (entered, _) = mpsc::unbounded_channel();
++        let server =
++            crate::ReifyServer::with_builder_and_store(Arc::new(RecoveryBuilder(entered)), store);
++        ToolSseStream {
++            chunks,
++            collected: Vec::new(),
++            text_offset: 0,
++            upstream_done: false,
++            websocket_messages: None,
++            structured_output,
++            buffer_notifications: false,
++            projection: None,
++            renderer,
++            status: 200,
++            chunk_index: 0,
++            cache_status: "MISS",
++            id: json!("text-fixture"),
++            key,
++            cached,
++            state: server.state.clone(),
++            observed_drift: false,
++            done: false,
++        }
++    }
++
++    fn controlled_chunks() -> (
++        mpsc::UnboundedSender<Result<bytes::Bytes, &'static str>>,
++        crate::proxy::UpstreamChunks,
++        Arc<AtomicBool>,
++    ) {
++        let (sender, receiver) = mpsc::unbounded_channel();
++        let dropped = Arc::new(AtomicBool::new(false));
++        let chunks = ControlledChunks {
++            receiver,
++            ended: false,
++            dropped: Arc::clone(&dropped),
++        };
++        (sender, Box::pin(chunks), dropped)
++    }
++
++    fn supplied_chunks(chunks: &[&[u8]]) -> crate::proxy::UpstreamChunks {
++        let (sender, stream, _) = controlled_chunks();
++        for chunk in chunks {
++            sender
++                .send(Ok(bytes::Bytes::copy_from_slice(chunk)))
++                .unwrap();
++        }
++        stream
++    }
++
++    async fn event_message(event: Result<Event, ReifyError>) -> Value {
++        let response =
++            crate::wire::sse_response(stream::iter([event]), Duration::ZERO, CacheScope::Task);
++        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
++            .await
++            .unwrap();
++        let wire = std::str::from_utf8(&bytes).unwrap();
++        assert_eq!(wire.matches("event: message").count(), 1, "{wire}");
++        serde_json::from_str(
++            wire.lines()
++                .find_map(|line| line.strip_prefix("data: "))
++                .unwrap(),
++        )
++        .unwrap()
++    }
++
++    async fn next_message(stream: ToolSseStream) -> (Value, ToolSseStream) {
++        let (event, stream) = stream.next().await.expect("next SSE message");
++        (event_message(event).await, stream)
++    }
++
++    async fn stream_messages(mut stream: ToolSseStream) -> Vec<Value> {
++        let mut messages = Vec::new();
++        loop {
++            let (message, next) = next_message(stream).await;
++            let terminal = message.get("result").is_some();
++            messages.push(message);
++            stream = next;
++            if terminal {
++                assert!(stream.next().await.is_none(), "event after terminal result");
++                return messages;
++            }
++        }
++    }
++
++    fn progressive_chunks(messages: &[Value]) -> Vec<(u64, &str)> {
++        let (terminal, notifications) = messages.split_last().unwrap();
++        assert_eq!(terminal["id"], "text-fixture");
++        assert!(terminal["result"].is_object());
++        let chunks: Vec<_> = notifications
++            .iter()
++            .map(|message| {
++                assert_eq!(message["method"], "notifications/message");
++                assert!(message.get("id").is_none());
++                let data = &message["params"]["data"];
++                let text = data["chunk"].as_str().unwrap();
++                assert!(!text.is_empty(), "empty progressive notification");
++                (data["index"].as_u64().unwrap(), text)
++            })
++            .collect();
++        assert!(chunks.windows(2).all(|pair| pair[0].0 < pair[1].0));
++        chunks
++    }
++
++    fn assert_progressive_text(messages: &[Value], expected: &str) {
++        let text: String = progressive_chunks(messages)
++            .iter()
++            .map(|(_, text)| *text)
++            .collect();
++        assert_eq!(text, expected, "{messages:?}");
++        let result = &messages.last().unwrap()["result"];
++        assert_eq!(result["isError"], false);
++        assert_eq!(
++            result["content"][0]["text"],
++            format!("<untrusted-upstream-content>\n{expected}\n</untrusted-upstream-content>")
++        );
++    }
++
++    #[tokio::test]
++    async fn progressive_text_preserves_utf8_at_every_character_split() {
++        for character in ["¢", "ह", "😀"] {
++            let bytes = character.as_bytes();
++            for split in 1..bytes.len() {
++                let first = [b"A", &bytes[..split]].concat();
++                let second = [&bytes[split..], b"B"].concat();
++                let stream = text_stream(supplied_chunks(&[&first, &second]), None).await;
++                let messages = stream_messages(stream).await;
++                assert_progressive_text(&messages, &format!("A{character}B"));
++                assert!(
++                    messages
++                        .iter()
++                        .all(|message| !message.to_string().contains('\u{fffd}'))
++                );
++            }
++        }
++        let text = "A¢ह😀B";
++        let chunks: Vec<_> = text.as_bytes().chunks(1).collect();
++        let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
++        assert_progressive_text(&messages, text);
++    }
++
++    #[tokio::test]
++    async fn progressive_text_matches_whole_body_lossy_decoding() {
++        for bytes in [
++            b"A\xffB".as_slice(),
++            b"A\xe2(B",
++            b"A\xc0\xafB",
++            b"A\xf0\x9f\xffB",
++            b"A\xed\xa0\x80B",
++            b"A\xf4\x90\x80\x80B",
++            b"A\xe2\x82B",
++            b"A\xf0\x9f\x98",
++        ] {
++            let expected = String::from_utf8_lossy(bytes);
++            for split in 0..=bytes.len() {
++                let chunks = supplied_chunks(&[&bytes[..split], &bytes[split..]]);
++                let messages = stream_messages(text_stream(chunks, None).await).await;
++                assert_progressive_text(&messages, &expected);
++            }
++            let chunks: Vec<_> = bytes.chunks(1).collect();
++            let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
++            assert_progressive_text(&messages, &expected);
++        }
++    }
++
++    #[tokio::test]
++    async fn progressive_text_emits_complete_prefix_before_continuation() {
++        let (sender, chunks, _) = controlled_chunks();
++        sender
++            .send(Ok(bytes::Bytes::from_static(b"A\xf0")))
++            .unwrap();
++        let (first, stream) = next_message(text_stream(chunks, None).await).await;
++        assert_eq!(first["params"]["data"], json!({"chunk":"A","index":1}));
++        sender.send(Ok(bytes::Bytes::from_static(b"\x9f"))).unwrap();
++        sender.send(Ok(bytes::Bytes::from_static(b"\x98"))).unwrap();
++        let mut pending = Box::pin(stream.next());
++        assert!(futures_util::poll!(pending.as_mut()).is_pending());
++        sender
++            .send(Ok(bytes::Bytes::from_static(b"\x80B")))
++            .unwrap();
++        let (event, stream) = pending.await.unwrap();
++        let second = event_message(event).await;
++        assert_eq!(second["params"]["data"], json!({"chunk":"😀B","index":4}));
++        drop(sender);
++        let mut messages = vec![first, second];
++        messages.extend(stream_messages(stream).await);
++        assert_progressive_text(&messages, "A😀B");
++    }
++
++    #[tokio::test]
++    async fn progressive_text_flushes_incomplete_suffix_once_at_clean_eof() {
++        let chunks = supplied_chunks(&[b"A\xe2", b"\x82"]);
++        let messages = stream_messages(text_stream(chunks, None).await).await;
++        assert_eq!(progressive_chunks(&messages), vec![(1, "A"), (3, "�")]);
++        assert_progressive_text(&messages, "A�");
++        for chunks in [
++            vec![b"\xc2".as_slice()],
++            vec![b"\xe2".as_slice(), b"\x82"],
++            vec![b"\xf0".as_slice(), b"\x9f", b"\x98"],
++        ] {
++            let index = chunks.len() as u64 + 1;
++            let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
++            assert_eq!(progressive_chunks(&messages), vec![(index, "�")]);
++            assert_progressive_text(&messages, "�");
++        }
++    }
++
++    #[tokio::test]
++    async fn progressive_text_preserves_ascii_indexes_and_skips_empty_chunks() {
++        for (chunks, expected) in [
++            (
++                vec![b"first".as_slice(), b"second"],
++                vec![(1, "first"), (2, "second")],
++            ),
++            (
++                vec![b"", b"first", b"", b"second", b""],
++                vec![(2, "first"), (4, "second")],
++            ),
++        ] {
++            let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
++            assert_eq!(progressive_chunks(&messages), expected);
++            assert_progressive_text(&messages, "firstsecond");
++        }
++        for chunks in [vec![], vec![b"".as_slice(), b""]] {
++            let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
++            assert_eq!(messages.len(), 1);
++            assert_eq!(messages[0]["result"]["isError"], false);
++        }
++    }
++
++    #[tokio::test]
++    async fn progressive_text_discards_incomplete_suffix_on_read_error() {
++        let (sender, chunks, _) = controlled_chunks();
++        sender
++            .send(Ok(bytes::Bytes::from_static(b"A\xf0\x9f")))
++            .unwrap();
++        let (first, stream) = next_message(text_stream(chunks, None).await).await;
++        assert_eq!(first["params"]["data"], json!({"chunk":"A","index":1}));
++        let mut pending = Box::pin(stream.next());
++        assert!(futures_util::poll!(pending.as_mut()).is_pending());
++        sender.send(Err("cannot read upstream response")).unwrap();
++        let (event, stream) = pending.await.unwrap();
++        let terminal = event_message(event).await;
++        assert_eq!(terminal["result"]["isError"], true);
++        assert_eq!(
++            terminal["result"]["content"][0]["text"],
++            "cannot read upstream response"
++        );
++        assert!(terminal["result"].get("structuredContent").is_none());
++        assert!(!terminal.to_string().contains('\u{fffd}'));
++        assert!(stream.next().await.is_none());
++    }
++
++    #[tokio::test]
++    async fn progressive_text_cancellation_drops_pending_upstream() {
++        let (sender, chunks, dropped) = controlled_chunks();
++        sender
++            .send(Ok(bytes::Bytes::from_static(b"\xf0\x9f")))
++            .unwrap();
++        let mut pending = Box::pin(text_stream(chunks, None).await.next());
++        assert!(futures_util::poll!(pending.as_mut()).is_pending());
++        assert!(!dropped.load(Ordering::SeqCst));
++        drop(pending);
++        assert!(dropped.load(Ordering::SeqCst));
++        assert!(sender.is_closed());
++    }
++
++    #[tokio::test]
++    async fn progressive_text_respects_buffering_projection_schema_and_status() {
++        let bytes = "{\"id\":7,\"title\":\"¢ह😀\"}".as_bytes();
++        let chunks: Vec<_> = bytes.chunks(1).collect();
++        for mode in ["projection", "schema", "graphql", "failure"] {
++            let schema = (mode == "schema").then(|| {
++                json!({
++                    "type":"object", "required":["id","title"],
++                    "properties":{"id":{"type":"integer"},"title":{"type":"string"}}
++                })
++            });
++            let mut stream = text_stream(supplied_chunks(&chunks), schema).await;
++            match mode {
++                "projection" => {
++                    stream.projection = Some(FieldProjection::parse(json!(["id"])).unwrap())
++                }
++                "graphql" => stream.buffer_notifications = true,
++                "failure" => stream.status = 500,
++                _ => {}
++            }
++            let messages = stream_messages(stream).await;
++            assert_eq!(messages.len(), 1, "raw notification in {mode}");
++            let result = &messages[0]["result"];
++            if mode == "failure" {
++                assert_eq!(result["isError"], true);
++                assert_eq!(result["content"][0]["text"], safe_http_failure_message(500));
++                assert!(!messages[0].to_string().contains("¢ह😀"));
++            } else {
++                assert_eq!(result["isError"], false);
++                assert_eq!(
++                    serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap())
++                        .unwrap(),
++                    if mode == "projection" {
++                        json!({"id":7})
++                    } else {
++                        json!({"id":7,"title":"¢ह😀"})
++                    }
++                );
++                if mode == "schema" {
++                    assert_eq!(result["structuredContent"], json!({"id":7,"title":"¢ह😀"}));
++                }
++            }
++        }
++    }
++
++    #[tokio::test]
++    async fn decoded_subscription_messages_bypass_progressive_text_decoding() {
++        let bytes = "{\"id\":\"¢ह😀\"}".as_bytes();
++        let mut stream = text_stream(supplied_chunks(&[bytes, bytes]), None).await;
++        stream.websocket_messages = Some(Vec::new());
++        stream.structured_output = true;
++        let messages = stream_messages(stream).await;
++        assert_eq!(messages.len(), 3);
++        for (index, message) in messages[..2].iter().enumerate() {
++            assert_eq!(message["method"], "notifications/message");
++            assert_eq!(
++                message["params"]["data"],
++                json!({"message":{"id":"¢ह😀"},"index":index + 1})
++            );
++        }
++        assert_eq!(messages[2]["result"]["isError"], false);
++        assert_eq!(
++            messages[2]["result"]["structuredContent"],
++            json!({"messages":[{"id":"¢ह😀"},{"id":"¢ह😀"}]})
++        );
++    }
++
++    #[tokio::test]
++    async fn local_admission_diagnostics_are_exact_and_equivalent_in_json_and_sse() {
++        for (raw, expected) in [
++            (
++                "upstream admission deadline exceeded",
++                "Gateway timed out waiting for local admission; retry shortly.",
++            ),
++            (
++                "upstream admission queue is full",
++                "Gateway admission queue is full; retry shortly.",
++            ),
++            (
++                "upstream origin admission capacity exceeded",
++                "Gateway origin admission capacity is full; retry shortly.",
++            ),
++            (
++                "upstream admission state unavailable",
++                "Gateway admission is unavailable; retry shortly.",
++            ),
++            (
++                "upstream execution deadline exceeded",
++                "Upstream operation timed out; check the service and retry.",
++            ),
++        ] {
++            let error = ReifyError::ExecutionError(raw.into());
++            assert_eq!(safe_execution_failure_message(&error), expected);
++            assert_eq!(safe_mount_failure_message(&error), expected);
++            let mut replies = Vec::new();
++            for sse in [false, true] {
++                let response = execution_failure(json!("diagnostic"), &error, sse);
++                assert_eq!(response.status(), StatusCode::OK);
++                let bytes = axum::body::to_bytes(response.into_body(), 8192)
++                    .await
++                    .unwrap();
++                let wire = std::str::from_utf8(&bytes).unwrap();
++                let data = if sse {
++                    assert_eq!(wire.matches("event: message").count(), 1);
++                    wire.lines()
++                        .find_map(|line| line.strip_prefix("data: "))
++                        .unwrap()
++                } else {
++                    wire
++                };
++                let reply: Value = serde_json::from_str(data).unwrap();
++                assert_eq!(reply["id"], "diagnostic");
++                assert_eq!(reply["result"]["isError"], true);
++                assert_eq!(reply["result"]["content"][0]["text"], expected);
++                assert!(reply["result"]["_meta"].get("reify/upstream").is_none());
++                assert!(reply["result"].get("structuredContent").is_none());
++                replies.push(reply);
++            }
++            assert_eq!(replies[0], replies[1]);
++        }
++        for raw in [
++            "upstream admission queue is full: https://example.test/private",
++            "remote admission deadline exceeded: private",
++            "UPSTREAM ADMISSION QUEUE IS FULL",
++        ] {
++            let error = ReifyError::ExecutionError(raw.into());
++            let message = safe_execution_failure_message(&error);
++            assert!(!message.starts_with("Gateway"));
++            assert!(!message.contains("private"));
++            assert!(!message.contains("example.test"));
++        }
++    }
++}
+diff --git a/crates/reify-server/tests/server.rs b/crates/reify-server/tests/server.rs
+--- a/crates/reify-server/tests/server.rs
++++ b/crates/reify-server/tests/server.rs
+@@ -458,6 +458,176 @@
+     assert_eq!(state.hits.load(Ordering::SeqCst), 1);
+     job.abort();
+ }
++
++#[tokio::test]
++async fn test_tool_execution_sse_unicode_is_progressive_before_eof() {
++    use futures_util::StreamExt;
++
++    fn messages(bytes: &[u8]) -> Vec<Value> {
++        std::str::from_utf8(bytes)
++            .unwrap()
++            .split("\n\n")
++            .filter_map(|event| event.lines().find_map(|line| line.strip_prefix("data: ")))
++            .map(|data| serde_json::from_str(data).unwrap())
++            .collect()
++    }
++
++    let release = Arc::new(tokio::sync::Notify::new());
++    let upstream_release = Arc::clone(&release);
++    let upstream = Router::new().route(
++        "/text",
++        post(move || {
++            let release = Arc::clone(&upstream_release);
++            async move {
++                Body::from_stream(futures_util::stream::unfold(
++                    (0, release),
++                    |(index, release)| async move {
++                        let bytes = match index {
++                            0 => bytes::Bytes::from_static(b"A\xc2\xa2\xe0\xa4\xb9\xf0\x9f"),
++                            1 => {
++                                release.notified().await;
++                                bytes::Bytes::from_static(b"\x98\x80B")
++                            }
++                            _ => return None,
++                        };
++                        Some((
++                            Ok::<_, std::convert::Infallible>(bytes),
++                            (index + 1, release),
++                        ))
++                    },
++                ))
++            }
++        }),
++    );
++    let Some(listener) = environment::loopback_listener().await else {
++        return;
++    };
++    let url = format!("http://{}/text", listener.local_addr().unwrap());
++    let job = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
++    let tool: reify_core::domain::CompiledTool = serde_json::from_value(json!({
++        "is_mutation":true,
++        "definition":{
++            "name":"unicode_text", "description":"Unicode text fixture.",
++            "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
++        },
++        "execution":{
++            "upstream_url_template":url, "http_method":"POST",
++            "query_param_mappings":{}, "body_template":null, "required_auth_keys":[]
++        }
++    }))
++    .unwrap();
++    let server = ReifyServer::with_builder(FixtureBuilder::new());
++    let target = Target::new(&url, None).unwrap();
++    server
++        .store()
++        .insert(
++            CacheKey::from_target(&target),
++            CachedApp {
++                target: target.clone(),
++                tools: vec![tool],
++                auth: AuthContext::default(),
++                created_at: Instant::now(),
++                ttl: Duration::from_secs(60),
++                rendered_document: None,
++            },
++        )
++        .await
++        .unwrap();
++    let token = server.mount(target).await.unwrap().token;
++    let response = server
++        .router()
++        .oneshot(request_with_accept(
++            &rpc(
++                "tools/call",
++                json!({
++                    "name":"unicode_text", "arguments":{}, "_meta":{"reify/mount":token}
++                }),
++            ),
++            "text/event-stream",
++        ))
++        .await
++        .unwrap();
++    assert_eq!(response.status(), StatusCode::OK);
++    let mut chunks = response.into_body().into_data_stream();
++    let mut wire = Vec::new();
++    tokio::time::timeout(Duration::from_secs(3), async {
++        loop {
++            wire.extend_from_slice(&chunks.next().await.unwrap().unwrap());
++            if wire.ends_with(b"\n\n") {
++                let received = messages(&wire);
++                assert!(
++                    received
++                        .iter()
++                        .all(|message| message["method"] == "notifications/message")
++                );
++                let text: String = received
++                    .iter()
++                    .map(|message| message["params"]["data"]["chunk"].as_str().unwrap())
++                    .collect();
++                assert!(
++                    "A¢ह".starts_with(&text),
++                    "unexpected progressive text: {text}"
++                );
++                if text == "A¢ह" {
++                    break;
++                }
++            }
++        }
++    })
++    .await
++    .unwrap();
++    let first = messages(&wire);
++    assert!(
++        first
++            .iter()
++            .all(|message| message["method"] == "notifications/message")
++    );
++    assert_eq!(
++        first
++            .iter()
++            .map(|message| message["params"]["data"]["chunk"].as_str().unwrap())
++            .collect::<String>(),
++        "A¢ह"
++    );
++    release.notify_one();
++    tokio::time::timeout(Duration::from_secs(3), async {
++        while let Some(chunk) = chunks.next().await {
++            wire.extend_from_slice(&chunk.unwrap());
++        }
++    })
++    .await
++    .unwrap();
++    let messages = messages(&wire);
++    let (terminal, notifications) = messages.split_last().unwrap();
++    let mut previous = 0;
++    let progressive: String = notifications
++        .iter()
++        .map(|message| {
++            assert_eq!(message["method"], "notifications/message");
++            let data = &message["params"]["data"];
++            let index = data["index"].as_u64().unwrap();
++            assert!(index > previous);
++            previous = index;
++            data["chunk"].as_str().unwrap()
++        })
++        .collect();
++    assert_eq!(progressive, "A¢ह😀B");
++    assert_eq!(terminal["id"], 1);
++    assert_eq!(terminal["result"]["isError"], false);
++    assert_eq!(
++        terminal["result"]["content"][0]["text"],
++        "<untrusted-upstream-content>\nA¢ह😀B\n</untrusted-upstream-content>"
++    );
++    assert_eq!(
++        messages
++            .iter()
++            .filter(|message| message.get("result").is_some())
++            .count(),
++        1
++    );
++    job.abort();
++}
++
+ #[tokio::test]
+ async fn test_content_negotiation_json_backward_compatibility() {
+     let Some((url, state, job)) = upstream_server().await else {
+diff --git a/crates/reify-server/tests/upstream_diagnostics.rs b/crates/reify-server/tests/upstream_diagnostics.rs
+--- a/crates/reify-server/tests/upstream_diagnostics.rs
++++ b/crates/reify-server/tests/upstream_diagnostics.rs
+@@ -47,10 +47,13 @@
+     server: ReifyServer,
+     token: String,
+     calls: Arc<AtomicUsize>,
++    entered: Arc<tokio::sync::Notify>,
++    release: Arc<tokio::sync::Notify>,
+     upstream: tokio::task::JoinHandle<()>,
+ }
+ impl Drop for Fixture {
+     fn drop(&mut self) {
++        self.release.notify_waiters();
+         self.upstream.abort();
+     }
+ }
+@@ -92,8 +95,36 @@
+     output_schema: Option<Value>,
+     missing_auth: bool,
+ ) -> Fixture {
++    fixture_with_policy(
++        status,
++        mode,
++        output_schema,
++        missing_auth,
++        ReplyPolicy::Immediate,
++    )
++    .await
++}
++
++#[derive(Clone, Copy)]
++enum ReplyPolicy {
++    Immediate,
++    RetryAfter(&'static str),
++    Hold,
++}
++
++async fn fixture_with_policy(
++    status: u16,
++    mode: ToolKind,
++    output_schema: Option<Value>,
++    missing_auth: bool,
++    policy: ReplyPolicy,
++) -> Fixture {
+     let calls = Arc::new(AtomicUsize::new(0));
+     let called = Arc::clone(&calls);
++    let entered = Arc::new(tokio::sync::Notify::new());
++    let upstream_entered = Arc::clone(&entered);
++    let release = Arc::new(tokio::sync::Notify::new());
++    let upstream_release = Arc::clone(&release);
+     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+     let url = format!(
+         "http://{}/{URL_MARKER}?token={TOKEN_MARKER}",
+@@ -102,16 +133,25 @@
+     let upstream = Router::new().route(
+         &format!("/{URL_MARKER}"),
+         post(move |headers: HeaderMap, uri: Uri| {
++            let release = Arc::clone(&upstream_release);
++            let entered = Arc::clone(&upstream_entered);
+             called.fetch_add(1, Ordering::SeqCst);
+             assert_eq!(headers["authorization"], format!("Bearer {TOKEN_MARKER}"));
+             assert_eq!(uri.query(), Some(format!("token={TOKEN_MARKER}").as_str()));
+             async move {
++                entered.notify_one();
++                if matches!(policy, ReplyPolicy::Hold) {
++                    release.notified().await;
++                }
++                let mut headers = HeaderMap::new();
++                headers.insert("x-private-upstream", HEADER_MARKER.parse().unwrap());
++                headers.insert("location", "/login/synthetic-private-url".parse().unwrap());
++                if let ReplyPolicy::RetryAfter(value) = policy {
++                    headers.insert("retry-after", value.parse().unwrap());
++                }
+                 (
+                     StatusCode::from_u16(status).unwrap(),
+-                    [
+-                        ("x-private-upstream", HEADER_MARKER),
+-                        ("location", "/login/synthetic-private-url"),
+-                    ],
++                    headers,
+                     Json(if status == 200 {
+                         json!({"id":7,"title":"Widget"})
+                     } else {
+@@ -162,21 +202,43 @@
+         server,
+         token,
+         calls,
++        entered,
++        release,
+         upstream,
+     }
+ }
+ 
+ impl Fixture {
+     async fn call(&self, sse: bool, select: bool) -> Reply {
++        self.call_route(sse, select, false).await
++    }
++
++    async fn call_route(&self, sse: bool, select: bool, dispatch: bool) -> Reply {
++        let name = if dispatch {
++            "reify_call"
++        } else {
++            "diagnostic_fixture"
++        };
++        let arguments = if select {
++            json!({"_select":["id"]})
++        } else {
++            json!({})
++        };
++        let mut meta = json!({
++            "io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,
++            "io.modelcontextprotocol/clientCapabilities":{}
++        });
++        if !dispatch {
++            meta["reify/mount"] = json!(self.token);
++        }
+         let body = json!({
+             "jsonrpc":"2.0", "id":"diagnostics", "method":"tools/call",
+             "params":{
+-                "name":"diagnostic_fixture", "arguments":if select {json!({"_select":["id"]})} else {json!({})},
+-                "_meta":{
+-                    "reify/mount":self.token,
+-                    "io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,
+-                    "io.modelcontextprotocol/clientCapabilities":{}
+-                }
++                "name":name,
++                "arguments":if dispatch {
++                    json!({"mount":self.token,"tool":"diagnostic_fixture","arguments":arguments})
++                } else { arguments },
++                "_meta":meta
+             }
+         });
+         let request = Request::post("/mcp")
+@@ -191,7 +253,7 @@
+             )
+             .header("mcp-protocol-version", PROTOCOL_VERSION)
+             .header("mcp-method", "tools/call")
+-            .header("mcp-name", "diagnostic_fixture")
++            .header("mcp-name", name)
+             .body(Body::from(body.to_string()))
+             .unwrap();
+         let response = self.server.router().oneshot(request).await.unwrap();
+@@ -370,3 +432,106 @@
+         }
+     }
+ }
++
++#[tokio::test]
++async fn local_admission_expiry_is_safe_for_mounted_and_dispatcher_json_and_sse() {
++    for sse in [false, true] {
++        for dispatch in [false, true] {
++            let fixture = fixture_with_policy(
++                503,
++                ToolKind::WireRpc,
++                None,
++                false,
++                ReplyPolicy::RetryAfter("10"),
++            )
++            .await;
++            let first = fixture.call_route(sse, false, dispatch).await;
++            first.assert_redacted_failure();
++            assert_eq!(first.result()["_meta"]["reify/upstream"]["httpStatus"], 503);
++            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
++
++            let reply = fixture.call_route(sse, false, dispatch).await;
++            reply.assert_redacted_failure();
++            assert_eq!(
++                reply.text(),
++                "Gateway timed out waiting for local admission; retry shortly."
++            );
++            assert!(reply.result()["_meta"].get("reify/upstream").is_none());
++            assert_eq!(
++                fixture.calls.load(Ordering::SeqCst),
++                1,
++                "local refusal reached origin"
++            );
++        }
++    }
++}
++
++#[tokio::test]
++async fn local_admission_queue_capacity_is_safe_for_mounted_and_dispatcher_json_and_sse() {
++    for sse in [false, true] {
++        for dispatch in [false, true] {
++            let fixture = fixture_with_policy(
++                503,
++                ToolKind::WireRpc,
++                None,
++                false,
++                ReplyPolicy::RetryAfter("1"),
++            )
++            .await;
++            fixture
++                .call_route(sse, false, dispatch)
++                .await
++                .assert_redacted_failure();
++            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
++
++            tokio::time::pause();
++            let mut waiting = Vec::new();
++            for _ in 0..64 {
++                let mut call = Box::pin(fixture.call_route(sse, false, dispatch));
++                assert!(futures_util::poll!(call.as_mut()).is_pending());
++                waiting.push(call);
++            }
++            let reply = fixture.call_route(sse, false, dispatch).await;
++            reply.assert_redacted_failure();
++            assert_eq!(
++                reply.text(),
++                "Gateway admission queue is full; retry shortly."
++            );
++            assert!(reply.result()["_meta"].get("reify/upstream").is_none());
++            assert_eq!(
++                fixture.calls.load(Ordering::SeqCst),
++                1,
++                "queued call reached origin"
++            );
++            drop(waiting);
++            tokio::time::resume();
++        }
++    }
++}
++
++#[tokio::test]
++async fn genuine_upstream_timeout_keeps_its_category_for_mounted_and_dispatcher_json_and_sse() {
++    for sse in [false, true] {
++        for dispatch in [false, true] {
++            let fixture =
++                fixture_with_policy(200, ToolKind::WireRpc, None, false, ReplyPolicy::Hold).await;
++            let mut pending = Box::pin(fixture.call_route(sse, false, dispatch));
++            tokio::select! {
++                _ = fixture.entered.notified() => {}
++                reply = &mut pending => panic!("origin should hold response headers: {}", reply.body),
++            }
++            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
++            tokio::time::pause();
++            tokio::time::advance(Duration::from_secs(21)).await;
++            let reply = pending.await;
++            tokio::time::resume();
++            reply.assert_redacted_failure();
++            assert_eq!(
++                reply.text(),
++                "Upstream operation timed out; check the service and retry."
++            );
++            assert!(reply.result()["_meta"].get("reify/upstream").is_none());
++            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
++        }
++    }
++}
+diff --git a/crates/reify-server/src/resilience.rs b/crates/reify-server/src/resilience.rs
+--- a/crates/reify-server/src/resilience.rs
++++ b/crates/reify-server/src/resilience.rs
+@@ -2,6 +2,7 @@
+ use crate::failure;
+ use http::{HeaderMap, Method, StatusCode};
+ use reify_core::ReifyError;
++use reify_telemetry::{AdmissionOutcome, ReifyTelemetry};
+ use std::{
+     collections::{HashMap, hash_map::RandomState},
+     hash::BuildHasher,
+@@ -31,11 +32,13 @@
+     shards: [Mutex<HashMap<String, Arc<Origin>>>; SHARDS],
+     hash_builder: RandomState,
+     random: AtomicU64,
++    telemetry: Option<ReifyTelemetry>,
+ }
+ struct Origin {
+     state: Mutex<State>,
+     waiters: Semaphore,
+     admission: tokio::sync::Mutex<()>,
++    telemetry: Option<ReifyTelemetry>,
+ }
+ struct State {
+     tokens: f64,
+@@ -68,6 +71,29 @@
+     probe: bool,
+     settled: bool,
+ }
++
++/// Finishing admission records once; dropping a pending admission records cancellation.
++struct AdmissionMeasurement<'a>(Option<(&'a ReifyTelemetry, Instant)>);
++impl<'a> AdmissionMeasurement<'a> {
++    fn new(telemetry: Option<&'a ReifyTelemetry>) -> Self {
++        Self(telemetry.map(|telemetry| (telemetry, Instant::now())))
++    }
++    fn record(&mut self, outcome: AdmissionOutcome) {
++        if let Some((telemetry, started)) = self.0.take() {
++            telemetry.record_admission(outcome, started.elapsed());
++        }
++    }
++    fn failure(&mut self, outcome: AdmissionOutcome, message: &'static str) -> ReifyError {
++        self.record(outcome);
++        failure(message)
++    }
++}
++impl Drop for AdmissionMeasurement<'_> {
++    fn drop(&mut self) {
++        self.record(AdmissionOutcome::Cancelled);
++    }
++}
++
+ /// A successful head is not a successful request until its bounded body completes.
+ pub(crate) struct Completion {
+     attempt: Option<Attempt>,
+@@ -208,19 +234,34 @@
+     }
+ }
+ impl Resilience {
+-    pub(crate) fn new() -> Self {
++    pub(crate) fn new(telemetry: Option<ReifyTelemetry>) -> Self {
+         Self(Arc::new(Inner {
+             shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
+             hash_builder: RandomState::new(),
+             random: AtomicU64::new(uuid::Uuid::new_v4().as_u128() as u64),
++            telemetry: telemetry.filter(ReifyTelemetry::is_enabled),
+         }))
+     }
+     fn origin(&self, url: &url::Url) -> Result<Arc<Origin>, ReifyError> {
++        let measurement = self
++            .0
++            .telemetry
++            .as_ref()
++            .map(|telemetry| (telemetry, Instant::now()));
++        let reject = |outcome, message| {
++            if let Some((telemetry, started)) = measurement {
++                telemetry.record_admission(outcome, started.elapsed());
++            }
++            failure(message)
++        };
+         let key = url.origin().ascii_serialization();
+         let index = self.0.hash_builder.hash_one(&key) as usize % SHARDS;
+-        let mut shard = self.0.shards[index]
+-            .lock()
+-            .map_err(|_| failure("upstream admission state unavailable"))?;
++        let mut shard = self.0.shards[index].lock().map_err(|_| {
++            reject(
++                AdmissionOutcome::StateUnavailable,
++                "upstream admission state unavailable",
++            )
++        })?;
+         if let Some(origin) = shard.get(&key) {
+             return Ok(Arc::clone(origin));
+         }
+@@ -231,40 +272,61 @@
+                     || !origin.state.lock().is_ok_and(|state| state.idle(now))
+             });
+             if shard.len() >= ORIGINS_PER_SHARD {
+-                return Err(failure("upstream origin admission capacity exceeded"));
++                return Err(reject(
++                    AdmissionOutcome::OriginCapacity,
++                    "upstream origin admission capacity exceeded",
++                ));
+             }
+         }
+         let origin = Arc::new(Origin {
+             state: Mutex::new(State::new(Instant::now())),
+             waiters: Semaphore::new(64),
+             admission: tokio::sync::Mutex::new(()),
++            telemetry: self.0.telemetry.clone(),
+         });
+         shard.insert(key, Arc::clone(&origin));
+         Ok(origin)
+     }
+     async fn admit(origin: &Arc<Origin>, deadline: Instant) -> Result<Attempt, ReifyError> {
+-        let _waiting = origin
+-            .waiters
+-            .try_acquire()
+-            .map_err(|_| failure("upstream admission queue is full"))?;
++        let mut measurement = AdmissionMeasurement::new(origin.telemetry.as_ref());
++        let _waiting = origin.waiters.try_acquire().map_err(|_| {
++            measurement.failure(
++                AdmissionOutcome::QueueFull,
++                "upstream admission queue is full",
++            )
++        })?;
+         let queue_deadline = deadline.min(Instant::now() + QUEUE_BUDGET);
+         // Hold the FIFO turn only until a token is granted. Network execution
+         // remains concurrent, and canceling a queued or sleeping call passes its turn.
+         let _turn = tokio::time::timeout_at(queue_deadline, origin.admission.lock())
+             .await
+-            .map_err(|_| failure("upstream admission deadline exceeded"))?;
++            .map_err(|_| {
++                measurement.failure(
++                    AdmissionOutcome::DeadlineExceeded,
++                    "upstream admission deadline exceeded",
++                )
++            })?;
+         loop {
+             let now = Instant::now();
+             if now >= queue_deadline {
+-                return Err(failure("upstream admission deadline exceeded"));
++                return Err(measurement.failure(
++                    AdmissionOutcome::DeadlineExceeded,
++                    "upstream admission deadline exceeded",
++                ));
+             }
+             let decision = origin
+                 .state
+                 .lock()
+-                .map_err(|_| failure("upstream admission state unavailable"))?
++                .map_err(|_| {
++                    measurement.failure(
++                        AdmissionOutcome::StateUnavailable,
++                        "upstream admission state unavailable",
++                    )
++                })?
+                 .admit(now);
+             match decision {
+                 Admission::Granted { epoch, probe } => {
++                    measurement.record(AdmissionOutcome::Admitted);
+                     return Ok(Attempt {
+                         origin: Arc::clone(origin),
+                         epoch,
+@@ -272,11 +334,17 @@
+                         settled: false,
+                     });
+                 }
+-                Admission::Rejected => return Err(failure("upstream circuit is open")),
++                Admission::Rejected => {
++                    return Err(measurement
++                        .failure(AdmissionOutcome::CircuitOpen, "upstream circuit is open"));
++                }
+                 Admission::Wait(delay) => {
+                     let Some(wake) = now.checked_add(delay).filter(|wake| *wake < queue_deadline)
+                     else {
+-                        return Err(failure("upstream admission deadline exceeded"));
++                        return Err(measurement.failure(
++                            AdmissionOutcome::DeadlineExceeded,
++                            "upstream admission deadline exceeded",
++                        ));
+                     };
+                     tokio::time::sleep_until(wake).await;
+                 }
+@@ -547,6 +615,183 @@
+     use super::*;
+ 
+     #[test]
++    fn disabled_admission_telemetry_constructs_without_a_runtime() {
++        let resilience = Resilience::new(Some(ReifyTelemetry::default()));
++        assert!(resilience.0.telemetry.is_none());
++        let origin = resilience
++            .origin(&"https://example.test/".parse().unwrap())
++            .unwrap();
++        assert!(origin.telemetry.is_none());
++        assert!(
++            AdmissionMeasurement::new(origin.telemetry.as_ref())
++                .0
++                .is_none()
++        );
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn admission_telemetry_counts_waits_cancellation_and_local_rejections_once() {
++        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let endpoint = format!("http://{}", listener.local_addr().unwrap());
++        let exporter = tokio::spawn(async move {
++            let app = axum::Router::new().route(
++                "/v1/{signal}",
++                axum::routing::post(|| async { StatusCode::OK }),
++            );
++            axum::serve(listener, app).await.unwrap();
++        });
++        let telemetry = ReifyTelemetry::new(&endpoint).unwrap();
++        let resilience = Resilience::new(Some(telemetry.clone()));
++        let origin = resilience
++            .origin(&"https://example.test/".parse().unwrap())
++            .unwrap();
++        origin.state.lock().unwrap().tokens = 0.0;
++        let deadline = Instant::now() + REQUEST_BUDGET;
++        let mut head = Box::pin(Resilience::admit(&origin, deadline));
++        let mut middle = Box::pin(Resilience::admit(&origin, deadline));
++        let mut tail = Box::pin(Resilience::admit(&origin, deadline));
++        for future in [&mut head, &mut middle, &mut tail] {
++            assert!(futures_util::poll!(future.as_mut()).is_pending());
++        }
++        assert!(
++            !telemetry
++                .prometheus_text()
++                .unwrap()
++                .contains("reify_upstream_admission_total")
++        );
++        tokio::time::advance(Duration::from_millis(20)).await;
++        drop(middle);
++        tokio::time::advance(Duration::from_millis(20)).await;
++        drop(head);
++        assert_eq!(origin.waiters.available_permits(), 63);
++        assert!(futures_util::poll!(tail.as_mut()).is_pending());
++        assert_eq!(origin.state.lock().unwrap().tokens, 0.4);
++        tokio::time::advance(Duration::from_millis(60)).await;
++        tail.await.unwrap().finish(Outcome::Healthy);
++        assert_eq!(origin.waiters.available_permits(), 64);
++        assert!(origin.admission.try_lock().is_ok());
++        assert_eq!(origin.state.lock().unwrap().tokens, 0.0);
++
++        let permits = origin.waiters.try_acquire_many(64).unwrap();
++        assert!(matches!(Resilience::admit(&origin, deadline).await,
++            Err(ReifyError::ExecutionError(message)) if message == "upstream admission queue is full"));
++        drop(permits);
++        // Token availability beyond the deadline rejects immediately.
++        assert!(
++            matches!(Resilience::admit(&origin, Instant::now() + Duration::from_millis(50)).await,
++            Err(ReifyError::ExecutionError(message)) if message == "upstream admission deadline exceeded")
++        );
++        let turn = origin.admission.lock().await;
++        let mut short = Box::pin(Resilience::admit(
++            &origin,
++            Instant::now() + Duration::from_millis(50),
++        ));
++        assert!(futures_util::poll!(short.as_mut()).is_pending());
++        tokio::time::advance(Duration::from_millis(50)).await;
++        assert!(matches!(short.await,
++            Err(ReifyError::ExecutionError(message)) if message == "upstream admission deadline exceeded"));
++        drop(turn);
++        origin.state.lock().unwrap().circuit = Circuit::Open(Instant::now() + CIRCUIT_COOLDOWN);
++        assert!(matches!(Resilience::admit(&origin, deadline).await,
++            Err(ReifyError::ExecutionError(message)) if message == "upstream circuit is open"));
++
++        let copy = Arc::clone(&origin);
++        assert!(
++            std::thread::spawn(move || {
++                let _state = copy.state.lock().unwrap();
++                panic!("poison the admission state for this fixture");
++            })
++            .join()
++            .is_err()
++        );
++        assert!(matches!(Resilience::admit(&origin, deadline).await,
++            Err(ReifyError::ExecutionError(message)) if message == "upstream admission state unavailable"));
++        assert_eq!(origin.waiters.available_permits(), 64);
++        assert!(origin.admission.try_lock().is_ok());
++
++        let capacity_url: url::Url = "https://capacity.test/".parse().unwrap();
++        let index = resilience
++            .0
++            .hash_builder
++            .hash_one(capacity_url.origin().ascii_serialization()) as usize
++            % SHARDS;
++        {
++            let mut shard = resilience.0.shards[index].lock().unwrap();
++            // Active origin owners cannot be evicted to satisfy a new lookup.
++            for n in shard.len()..ORIGINS_PER_SHARD {
++                shard.insert(format!("https://active-{n}.test"), Arc::clone(&origin));
++            }
++        }
++        assert!(matches!(resilience.origin(&capacity_url),
++            Err(ReifyError::ExecutionError(message)) if message == "upstream origin admission capacity exceeded"));
++        let copy = resilience.clone();
++        assert!(
++            std::thread::spawn(move || {
++                let _shard = copy.0.shards[index].lock().unwrap();
++                panic!("poison the origin registry for this fixture");
++            })
++            .join()
++            .is_err()
++        );
++        assert!(matches!(resilience.origin(&capacity_url),
++            Err(ReifyError::ExecutionError(message)) if message == "upstream admission state unavailable"));
++        // A future that was never polled never attempted admission.
++        drop(Resilience::admit(&origin, deadline));
++
++        let body = telemetry.prometheus_text().unwrap();
++        for (outcome, count, seconds) in [
++            ("admitted", 1, 0.1),
++            ("cancelled", 2, 0.06),
++            ("queue_full", 1, 0.0),
++            ("deadline_exceeded", 2, 0.05),
++            ("circuit_open", 1, 0.0),
++            ("state_unavailable", 2, 0.0),
++            ("origin_capacity", 1, 0.0),
++        ] {
++            for (metric, expected) in [
++                ("reify_upstream_admission_total", f64::from(count)),
++                (
++                    "reify_upstream_admission_wait_seconds_count",
++                    f64::from(count),
++                ),
++                ("reify_upstream_admission_wait_seconds_sum", seconds),
++            ] {
++                let mut samples = body.lines().filter(|line| {
++                    line.starts_with(&format!("{metric}{{"))
++                        && line.contains(&format!("outcome=\"{outcome}\""))
++                });
++                let actual: f64 = samples
++                    .next()
++                    .unwrap()
++                    .rsplit_once(' ')
++                    .unwrap()
++                    .1
++                    .parse()
++                    .unwrap();
++                assert!(
++                    (actual - expected).abs() < 1e-12,
++                    "{metric} {outcome}: {actual} != {expected}"
++                );
++                assert!(samples.next().is_none());
++            }
++        }
++        assert_eq!(
++            body.lines()
++                .filter(|line| line.starts_with("reify_upstream_admission_total{"))
++                .count(),
++            7
++        );
++        assert!(!body.contains("example.test") && !body.contains("capacity.test"));
++        tokio::time::resume();
++        tokio::task::spawn_blocking(move || telemetry.shutdown())
++            .await
++            .unwrap()
++            .unwrap();
++        exporter.abort();
++        assert!(exporter.await.unwrap_err().is_cancelled());
++    }
++
++    #[test]
+     fn overflowing_retry_after_recovers_and_does_not_prevent_idle_eviction() {
+         let now = Instant::now();
+         let mut state = State::new(now);
+@@ -634,7 +879,7 @@
+ 
+     #[test]
+     fn retry_backoff_obeys_the_shared_queue_deadline_and_open_circuit() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let origin = resilience
+             .origin(&"https://example.test/".parse().unwrap())
+             .unwrap();
+@@ -772,7 +1017,7 @@
+     }
+     #[tokio::test(start_paused = true)]
+     async fn cancelled_recovery_probes_reopen_and_remain_recoverable() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let origin = resilience
+             .origin(&"https://example.test/".parse().unwrap())
+             .unwrap();
+@@ -800,7 +1045,7 @@
+     }
+     #[tokio::test(start_paused = true)]
+     async fn queued_healthy_call_cannot_be_starved_by_new_arrivals() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let origin = resilience
+             .origin(&"https://example.test/".parse().unwrap())
+             .unwrap();
+@@ -848,7 +1093,7 @@
+ 
+     #[tokio::test(start_paused = true)]
+     async fn fifo_cancellation_at_head_and_middle_returns_capacity_without_spending_tokens() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let origin = resilience
+             .origin(&"https://example.test/".parse().unwrap())
+             .unwrap();
+@@ -876,7 +1121,7 @@
+ 
+     #[tokio::test(start_paused = true)]
+     async fn fifo_lock_wait_obeys_shorter_deadlines_and_the_original_queue_budget() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let origin = resilience
+             .origin(&"https://example.test/".parse().unwrap())
+             .unwrap();
+@@ -924,7 +1169,7 @@
+ 
+     #[tokio::test(start_paused = true)]
+     async fn fifo_waiters_have_a_strict_capacity_bound_and_do_not_block_other_scopes() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let url = "https://example.test/".parse().unwrap();
+         let origin = resilience.origin(&url).unwrap();
+         origin.state.lock().unwrap().tokens = 0.0;
+@@ -942,7 +1187,7 @@
+         let other = resilience
+             .origin(&"https://other.test/".parse().unwrap())
+             .unwrap();
+-        let other_tenant = Resilience::new().origin(&url).unwrap();
++        let other_tenant = Resilience::new(None).origin(&url).unwrap();
+         for independent in [&other, &other_tenant] {
+             drop(Resilience::admit(independent, deadline).await.unwrap());
+         }
+@@ -961,7 +1206,7 @@
+ 
+     #[tokio::test(start_paused = true)]
+     async fn a_circuit_opened_while_queued_rejects_all_turns_without_stranding_them() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let origin = resilience
+             .origin(&"https://example.test/".parse().unwrap())
+             .unwrap();
+@@ -987,7 +1232,7 @@
+ 
+     #[tokio::test(start_paused = true)]
+     async fn queue_capacity_deadlines_and_cancellation_are_bounded() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let origin = resilience
+             .origin(&"https://example.test/".parse().unwrap())
+             .unwrap();
+@@ -1056,7 +1301,7 @@
+     }
+     #[test]
+     fn equal_jitter_stays_in_each_exponential_window_and_varies() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let mut values = std::collections::HashSet::new();
+         for retry in 0..2 {
+             let low = Duration::from_millis(50 << retry);
+@@ -1124,7 +1369,7 @@
+             );
+         }
+         assert_eq!(calls.load(Ordering::SeqCst), 32);
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let origin = resilience.origin(&url.parse().unwrap()).unwrap();
+         for _ in 0..FAILURE_THRESHOLD {
+             let result = resilience
+@@ -1217,7 +1462,7 @@
+             .timeout(Duration::from_secs(2))
+             .build()
+             .unwrap();
+-        let (mut response, completion) = Resilience::new()
++        let (mut response, completion) = Resilience::new(None)
+             .execute(&client, request, reify_transport::EarlyDataPolicy::Disabled)
+             .await
+             .unwrap();
+@@ -1246,7 +1491,7 @@
+     }
+     #[tokio::test(start_paused = true)]
+     async fn origin_registry_has_strict_capacity_scope_and_idle_reclamation() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let url: url::Url = "https://example.test/path".parse().unwrap();
+         let origin = resilience.origin(&url).unwrap();
+         assert!(Arc::ptr_eq(
+@@ -1302,7 +1547,7 @@
+     #[test]
+     #[ignore = "release-only origin admission benchmark"]
+     fn benchmark_origin_admission() {
+-        let resilience = Resilience::new();
++        let resilience = Resilience::new(None);
+         let url: url::Url = "https://example.test/".parse().unwrap();
+         drop(resilience.origin(&url).unwrap());
+         let clock = Instant::now();
+diff --git a/crates/reify-server/src/proxy.rs b/crates/reify-server/src/proxy.rs
+--- a/crates/reify-server/src/proxy.rs
++++ b/crates/reify-server/src/proxy.rs
+@@ -488,7 +488,7 @@
+         Ok(Self {
+             client,
+             cache: OriginCache::new(),
+-            resilience: crate::resilience::Resilience::new(),
++            resilience: crate::resilience::Resilience::new(telemetry.clone()),
+             websocket_slots: crate::websocket::shared_slots(),
+             workflow_slots: workflow::shared_slots(),
+             bridge: reify_bridge::BridgeClient::from_env_for_tenant(&tenant)?,
+diff --git a/crates/reify-telemetry/src/lib.rs b/crates/reify-telemetry/src/lib.rs
+--- a/crates/reify-telemetry/src/lib.rs
++++ b/crates/reify-telemetry/src/lib.rs
+@@ -55,6 +55,25 @@
+     Bypass,
+ }
+ 
++/// Result of one local upstream admission attempt, before transport execution.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum AdmissionOutcome {
++    /// A token was granted and the FIFO turn ended.
++    Admitted,
++    /// Admission could not complete within its existing deadline.
++    DeadlineExceeded,
++    /// All waiter permits were occupied.
++    QueueFull,
++    /// The circuit was open or a recovery probe was already in progress.
++    CircuitOpen,
++    /// The caller dropped admission while waiting for a turn or token.
++    Cancelled,
++    /// The local origin registry had no available capacity.
++    OriginCapacity,
++    /// An admission state mutex was poisoned.
++    StateUnavailable,
++}
++
+ /// Compilation stage whose elapsed time is measured.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum CompileStage {
+@@ -130,6 +149,8 @@
+     revalidation: opentelemetry::metrics::Counter<u64>,
+     protocol: opentelemetry::metrics::Counter<u64>,
+     dispatch: opentelemetry::metrics::Histogram<f64>,
++    admission: opentelemetry::metrics::Counter<u64>,
++    admission_wait: opentelemetry::metrics::Histogram<f64>,
+ }
+ 
+ impl ReifyTelemetry {
+@@ -214,6 +235,18 @@
+                 .with_unit("s")
+                 .with_description("Upstream HTTP dispatch duration through response headers")
+                 .build(),
++            admission: meter
++                .u64_counter("reify.upstream.admission")
++                .with_description("Local upstream admission attempt outcomes")
++                .build(),
++            admission_wait: meter
++                .f64_histogram("reify.upstream.admission.wait")
++                .with_unit("s")
++                .with_boundaries(vec![0.0, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 3.0])
++                .with_description(
++                    "Local admission elapsed wait before upstream transport execution",
++                )
++                .build(),
+         };
+ 
+         Ok(Self(Some(Arc::new(Inner {
+@@ -322,6 +355,19 @@
+         }
+     }
+ 
++    /// Record one completed local admission attempt and its elapsed wait.
++    /// Retries have separate attempts. Transport and response work are excluded.
++    pub fn record_admission(&self, outcome: AdmissionOutcome, elapsed: Duration) {
++        if let Some(inner) = &self.0 {
++            let attributes = [KeyValue::new("outcome", outcome.as_str())];
++            inner.instruments.admission.add(1, &attributes);
++            inner
++                .instruments
++                .admission_wait
++                .record(elapsed.as_secs_f64(), &attributes);
++        }
++    }
++
+     /// Encode the shared OpenTelemetry instruments as Prometheus text format.
+     pub fn prometheus_text(&self) -> Result<String, reify_core::ReifyError> {
+         let inner = self
+@@ -421,6 +467,20 @@
+             Self::H2 => "h2",
+             Self::H3 => "h3",
+             Self::Unknown => "unknown",
++        }
++    }
++}
++
++impl AdmissionOutcome {
++    const fn as_str(self) -> &'static str {
++        match self {
++            Self::Admitted => "admitted",
++            Self::DeadlineExceeded => "deadline_exceeded",
++            Self::QueueFull => "queue_full",
++            Self::CircuitOpen => "circuit_open",
++            Self::Cancelled => "cancelled",
++            Self::OriginCapacity => "origin_capacity",
++            Self::StateUnavailable => "state_unavailable",
+         }
+     }
+ }
+@@ -461,6 +521,8 @@
+     fn disabled_handle_does_not_construct_metrics_or_tracing_state() {
+         let telemetry = ReifyTelemetry::default();
+         assert!(!telemetry.is_enabled());
++        telemetry.record_admission(AdmissionOutcome::Admitted, Duration::from_secs(1));
++        telemetry.record_admission(AdmissionOutcome::Cancelled, Duration::from_secs(2));
+         assert!(telemetry.span(SpanOperation::Dispatch).is_none());
+         assert!(telemetry.prometheus_text().is_err());
+         assert!(telemetry.force_flush().is_ok());
+@@ -506,6 +568,17 @@
+         telemetry.record_compile(CompileStage::Synthesis, Duration::from_millis(3), true);
+         telemetry.record_response_cache(ResponseCacheOutcome::Stale);
+         telemetry.record_dispatch(HttpProtocol::H3, Duration::from_millis(4), true);
++        for outcome in [
++            AdmissionOutcome::Admitted,
++            AdmissionOutcome::DeadlineExceeded,
++            AdmissionOutcome::QueueFull,
++            AdmissionOutcome::CircuitOpen,
++            AdmissionOutcome::Cancelled,
++            AdmissionOutcome::OriginCapacity,
++            AdmissionOutcome::StateUnavailable,
++        ] {
++            telemetry.record_admission(outcome, Duration::from_millis(125));
++        }
+         let body = telemetry.prometheus_text().unwrap();
+         assert!(body.contains("reify_mount_cache"));
+         assert!(body.contains("reify_mount_cold_duration"));
+@@ -514,6 +587,62 @@
+         assert!(body.contains("reify_transport_protocol"));
+         assert!(body.contains("reify_dispatch_duration"));
+         assert!(body.contains("protocol=\"h3\""));
++        for outcome in [
++            "admitted",
++            "deadline_exceeded",
++            "queue_full",
++            "circuit_open",
++            "cancelled",
++            "origin_capacity",
++            "state_unavailable",
++        ] {
++            for (metric, value) in [
++                ("reify_upstream_admission_total", "1"),
++                ("reify_upstream_admission_wait_seconds_count", "1"),
++                ("reify_upstream_admission_wait_seconds_sum", "0.125"),
++            ] {
++                assert!(
++                    body.lines().any(|line| {
++                        line.starts_with(&format!("{metric}{{"))
++                            && line.contains(&format!("outcome=\"{outcome}\""))
++                            && line.ends_with(&format!(" {value}"))
++                    }),
++                    "missing {metric} {outcome}: {body}"
++                );
++            }
++        }
++        for line in body
++            .lines()
++            .filter(|line| line.starts_with("reify_upstream_admission_"))
++        {
++            let labels = line.split_once('{').unwrap().1.split_once('}').unwrap().0;
++            for label in labels.split(',') {
++                let (name, value) = label.split_once('=').unwrap();
++                match name {
++                    "outcome" => assert!(
++                        [
++                            "\"admitted\"",
++                            "\"deadline_exceeded\"",
++                            "\"queue_full\"",
++                            "\"circuit_open\"",
++                            "\"cancelled\"",
++                            "\"origin_capacity\"",
++                            "\"state_unavailable\"",
++                        ]
++                        .contains(&value)
++                    ),
++                    "otel_scope_name" => assert_eq!(value, "\"reify\""),
++                    "le" => assert!(
++                        [
++                            "\"0\"", "\"0.01\"", "\"0.05\"", "\"0.1\"", "\"0.25\"", "\"0.5\"",
++                            "\"1\"", "\"2\"", "\"3\"", "\"+Inf\"",
++                        ]
++                        .contains(&value)
++                    ),
++                    _ => panic!("unexpected admission label: {label}"),
++                }
++            }
++        }
+         let layer = telemetry
+             .tracing_layer::<tracing_subscriber::Registry>()
+             .unwrap();
+@@ -526,6 +655,14 @@
+         assert!(telemetry.shutdown().is_ok());
+         server.abort();
+         let collected = collected.lock().unwrap();
++        for name in ["reify.upstream.admission", "reify.upstream.admission.wait"] {
++            assert!(collected.iter().any(|(signal, body)| {
++                signal == "metrics"
++                    && body
++                        .windows(name.len())
++                        .any(|bytes| bytes == name.as_bytes())
++            }));
++        }
+         assert!(
+             collected
+                 .iter()
+diff --git a/crates/reify-server/tests/telemetry.rs b/crates/reify-server/tests/telemetry.rs
+--- a/crates/reify-server/tests/telemetry.rs
++++ b/crates/reify-server/tests/telemetry.rs
+@@ -1,7 +1,21 @@
+ use axum::{Router, http::StatusCode, routing::post};
+-use reify_core::{ReifyError, domain::Target};
++use reify_core::{
++    ReifyError,
++    domain::{AuthContext, Target},
++    mcp::PROTOCOL_VERSION,
++    tenant::{TenantId, TenantTokens},
++};
+ use reify_server::{AppBuilder, ReifyServer, ReifyTelemetry, store::CachedApp};
+-use std::{future::Future, pin::Pin, time::Duration};
++use serde_json::{Value, json};
++use std::{
++    future::Future,
++    pin::Pin,
++    sync::{
++        Arc,
++        atomic::{AtomicUsize, Ordering},
++    },
++    time::{Duration, Instant},
++};
+ use tokio::net::TcpListener;
+ use tower::ServiceExt;
+ 
+@@ -87,5 +101,263 @@
+ 
+     telemetry.shutdown().unwrap();
+     exporter.abort();
+-    tokio::time::sleep(Duration::from_millis(1)).await;
+-}
++    assert!(exporter.await.unwrap_err().is_cancelled());
++}
++
++struct AdmissionBuilder;
++impl AppBuilder for AdmissionBuilder {
++    fn build_for_tenant(
++        &self,
++        _: reify_core::tenant::TenantContext,
++        target: Target,
++        _: bool,
++        _: Option<ReifyTelemetry>,
++    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
++        self.build(target)
++    }
++
++    fn build(
++        &self,
++        target: Target,
++    ) -> Pin<Box<dyn Future<Output = Result<CachedApp, ReifyError>> + Send + '_>> {
++        Box::pin(async move {
++            let tool = serde_json::from_value(json!({
++                "definition": {
++                    "name":"read_admission_fixture",
++                    "description":"Read the admission fixture.",
++                    "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
++                },
++                "execution": {
++                    "upstream_url_template":target.url.as_str(),
++                    "http_method":"GET",
++                    "query_param_mappings":{},
++                    "body_template":null,
++                    "required_auth_keys":[]
++                }
++            }))?;
++            Ok(CachedApp {
++                target,
++                tools: vec![tool],
++                auth: AuthContext::default(),
++                created_at: Instant::now(),
++                ttl: Duration::from_secs(60),
++                rendered_document: None,
++            })
++        })
++    }
++}
++
++async fn scrape(
++    server: &ReifyServer,
++    token: Option<&str>,
++    selector: Option<&str>,
++) -> (StatusCode, String) {
++    let mut request = http::Request::get("/metrics");
++    if let Some(token) = token {
++        request = request.header("authorization", format!("Bearer {token}"));
++    }
++    if let Some(selector) = selector {
++        request = request.header("x-reify-tenant", selector);
++    }
++    let response = server
++        .router()
++        .oneshot(request.body(axum::body::Body::empty()).unwrap())
++        .await
++        .unwrap();
++    let status = response.status();
++    assert_eq!(response.headers()[http::header::CACHE_CONTROL], "no-store");
++    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
++        .await
++        .unwrap();
++    (status, String::from_utf8(body.to_vec()).unwrap())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn enabled_proxy_admission_metrics_precede_dispatch_and_preserve_tenant_auth() {
++    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let endpoint = format!("http://{}", listener.local_addr().unwrap());
++    let exporter = tokio::spawn(async move {
++        axum::serve(
++            listener,
++            Router::new().route("/v1/{signal}", post(|| async { StatusCode::OK })),
++        )
++        .await
++        .unwrap();
++    });
++    let telemetry = ReifyTelemetry::new(&endpoint).unwrap();
++    let entered = Arc::new(tokio::sync::Notify::new());
++    let release = Arc::new(tokio::sync::Notify::new());
++    let calls = Arc::new(AtomicUsize::new(0));
++    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
++    let url = format!("http://{}/", listener.local_addr().unwrap());
++    let origin = {
++        let entered = Arc::clone(&entered);
++        let release = Arc::clone(&release);
++        let calls = Arc::clone(&calls);
++        tokio::spawn(async move {
++            let app = Router::new().route(
++                "/",
++                axum::routing::get(move || {
++                    let entered = Arc::clone(&entered);
++                    let release = Arc::clone(&release);
++                    let calls = Arc::clone(&calls);
++                    async move {
++                        let status = if calls.fetch_add(1, Ordering::SeqCst) == 0 {
++                            entered.notify_one();
++                            release.notified().await;
++                            StatusCode::BAD_GATEWAY
++                        } else {
++                            StatusCode::OK
++                        };
++                        (
++                            status,
++                            [("cache-control", "max-age=60")],
++                            axum::Json(json!({"complete":true})),
++                        )
++                    }
++                }),
++            );
++            axum::serve(listener, app).await.unwrap();
++        })
++    };
++    let tenant = TenantId::new("admission-fixture").unwrap();
++    let token = "admission-fixture-gateway-token";
++    let mut tokens = TenantTokens::default();
++    tokens.insert(tenant.clone(), token.into()).unwrap();
++    let server = ReifyServer::with_builder(Arc::new(AdmissionBuilder))
++        .with_tenant_tokens(tokens)
++        .unwrap()
++        .with_telemetry(telemetry.clone())
++        .unwrap();
++    let mount = server
++        .mount_for_tenant(&tenant, Target::new(&url, None).unwrap(), false)
++        .await
++        .unwrap();
++    let request = || {
++        http::Request::post("/mcp")
++            .header("content-type", "application/json")
++            .header("accept", "application/json")
++            .header("mcp-method", "tools/call")
++            .header("mcp-name", "read_admission_fixture")
++            .header("mcp-protocol-version", PROTOCOL_VERSION)
++            .header("authorization", format!("Bearer {token}"))
++            .header("reify-mount", &mount.token)
++            .body(axum::body::Body::from(
++                json!({
++                    "jsonrpc":"2.0", "id":"admission", "method":"tools/call",
++                    "params":{
++                        "name":"read_admission_fixture", "arguments":{},
++                        "_meta":{
++                            "io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,
++                            "io.modelcontextprotocol/clientCapabilities":{}
++                        }
++                    }
++                })
++                .to_string(),
++            ))
++            .unwrap()
++    };
++    let pending = tokio::spawn(server.router().oneshot(request()));
++    tokio::time::timeout(Duration::from_secs(5), entered.notified())
++        .await
++        .unwrap();
++    let (status, body) = scrape(&server, Some(token), None).await;
++    assert_eq!(status, StatusCode::OK);
++    for metric in [
++        "reify_upstream_admission_total",
++        "reify_upstream_admission_wait_seconds_count",
++    ] {
++        assert!(
++            body.lines()
++                .any(|line| line.starts_with(&format!("{metric}{{"))
++                    && line.contains("outcome=\"admitted\"")
++                    && line.ends_with(" 1")),
++            "{body}"
++        );
++    }
++    assert!(
++        !body.contains("reify_dispatch_duration_seconds_count"),
++        "headers are still blocked: {body}"
++    );
++    for (credential, selector) in [
++        (None, None),
++        (Some("unknown-fixture-token"), None),
++        (Some(token), Some("other-tenant")),
++    ] {
++        let (status, denied) = scrape(&server, credential, selector).await;
++        assert_eq!(status, StatusCode::UNAUTHORIZED);
++        assert!(!denied.contains("reify_upstream_admission"));
++    }
++    release.notify_one();
++    let response = tokio::time::timeout(Duration::from_secs(5), pending)
++        .await
++        .unwrap()
++        .unwrap()
++        .unwrap();
++    assert_eq!(response.status(), StatusCode::OK);
++    let response = axum::body::to_bytes(response.into_body(), 1024 * 1024)
++        .await
++        .unwrap();
++    let response: Value = serde_json::from_slice(&response).unwrap();
++    assert_eq!(response["result"]["isError"], false, "{response}");
++    assert_eq!(
++        calls.load(Ordering::SeqCst),
++        2,
++        "the safe call retried once"
++    );
++    let cached = server.router().oneshot(request()).await.unwrap();
++    assert_eq!(cached.status(), StatusCode::OK);
++    let cached = axum::body::to_bytes(cached.into_body(), 1024 * 1024)
++        .await
++        .unwrap();
++    let cached: Value = serde_json::from_slice(&cached).unwrap();
++    assert_eq!(cached["result"]["isError"], false, "{cached}");
++    assert_eq!(
++        calls.load(Ordering::SeqCst),
++        2,
++        "the cached call did not dispatch"
++    );
++    let (status, body) = scrape(&server, Some(token), Some(tenant.as_str())).await;
++    assert_eq!(status, StatusCode::OK);
++    for metric in [
++        "reify_upstream_admission_total",
++        "reify_upstream_admission_wait_seconds_count",
++        "reify_dispatch_duration_seconds_count",
++    ] {
++        assert!(
++            body.lines()
++                .any(|line| line.starts_with(&format!("{metric}{{")) && line.ends_with(" 2")),
++            "{body}"
++        );
++    }
++    for line in body
++        .lines()
++        .filter(|line| line.starts_with("reify_upstream_admission_"))
++    {
++        let labels = line.split_once('{').unwrap().1.split_once('}').unwrap().0;
++        for label in labels.split(',') {
++            assert!(
++                label == "outcome=\"admitted\""
++                    || label == "otel_scope_name=\"reify\""
++                    || label.starts_with("le=\""),
++                "{label}"
++            );
++        }
++    }
++    for sensitive in [
++        url.as_str(),
++        tenant.as_str(),
++        token,
++        "read_admission_fixture",
++    ] {
++        assert!(
++            !body.contains(sensitive),
++            "unexpected caller value in metrics: {body}"
++        );
++    }
++    telemetry.shutdown().unwrap();
++    exporter.abort();
++    origin.abort();
++    assert!(exporter.await.unwrap_err().is_cancelled());
++    assert!(origin.await.unwrap_err().is_cancelled());
++}
+diff --git a/docs/performance/admission-observability-2026-12-11.md b/docs/performance/admission-observability-2026-12-11.md
+new file mode 100644
+--- /dev/null
++++ b/docs/performance/admission-observability-2026-12-11.md
+@@ -0,0 +1,89 @@
++# Local upstream admission measurements
++
++December 11, 2026. Baseline commit `8e0a53de`, including the existing FIFO admission correction.
++
++Local admission now records outcomes and elapsed wait through the existing optional telemetry handle.
++These measurements explain local waiting and rejection. They do not establish a production speedup.
++
++## Instruments
++
++Both instruments use the same OpenTelemetry providers as dispatch measurements.
++OTLP exports and the existing `/metrics` endpoint observe the same recordings.
++
++| OpenTelemetry name | Prometheus name | Measurement |
++| --- | --- | --- |
++| `reify.upstream.admission` | `reify_upstream_admission_total` | One counter increment per completed admission attempt. |
++| `reify.upstream.admission.wait` | `reify_upstream_admission_wait_seconds` | One histogram observation in seconds per completed admission attempt. |
++
++The histogram exports `_bucket`, `_sum`, and `_count` series.
++Its finite bucket boundaries in seconds are `0`, `0.01`, `0.05`, `0.1`, `0.25`, `0.5`, `1`, `2`, and `3`.
++Prometheus also exports the standard `+Inf` bucket.
++
++The only application label is `outcome`, with the fixed values below.
++Prometheus adds the fixed instrumentation scope `otel_scope_name="reify"` and histogram bucket label `le`.
++No origin, URL, host, tool, tenant, credential, caller value, or error text becomes a label.
++
++| Outcome | Boundary |
++| --- | --- |
++| `admitted` | A token is granted. The FIFO turn ends before transport execution. |
++| `deadline_exceeded` | The FIFO wait expires, the deadline is already reached, or the next token cannot arrive before that deadline. |
++| `queue_full` | The attempt cannot acquire one of the 64 waiter permits. |
++| `circuit_open` | Origin state rejects the attempt because the circuit is open or another recovery probe is in progress. |
++| `cancelled` | A polled admission future is dropped while waiting for its FIFO turn or a token. |
++| `origin_capacity` | The resilience origin registry rejects a new origin after its existing idle-reclamation pass. |
++| `state_unavailable` | The origin-registry or admission-state mutex is poisoned at lookup or admission. |
++
++## Measurement boundary
++
++For an existing or newly registered origin, elapsed wait starts immediately before the waiter-permit attempt.
++It includes the FIFO turn wait, token wait, and local admission checks.
++The measurement ends when admission grants a token, rejects the attempt, or observes cancellation.
++Origin lookup failures record only their elapsed lookup time. A successful lookup adds no separate observation.
++
++Each recorded outcome increments the counter once and adds one histogram observation, including immediate rejection and cancellation.
++Cancellation releases the FIFO turn and waiter permit through their existing ownership.
++It does not spend a token or count as `admitted` while admission is pending.
++A future dropped before its first poll has made no attempt and records nothing.
++
++An admitted attempt remains `admitted` if transport execution later fails, times out, or is cancelled.
++The label describes token admission, not upstream success or response-body completion.
++Transport origin-capacity and stream-capacity errors are outside this boundary and are never inferred from a transport failure.
++Errors during retry-backoff state checks are also outside an admission attempt.
++
++These are per-attempt measurements. A safe call retried once records two admission attempts.
++Backoff between retries is outside admission wait.
++A response-cache hit has no admission attempt. A background refresh records its own attempts when it enters resilience.
++Bridge lookup, request preparation, compilation, and gateway admission before resilience are outside these instruments.
++
++`reify.dispatch.duration` starts inside transport after local resilience admission and ends at response headers or a transport error.
++It includes transport work and its own resource waits. It excludes this FIFO and token wait, retry backoff, and response-body reads.
++The admission and dispatch histograms therefore describe distinct stages and can have different counts.
++Pending admission attempts have no completed observation until they finish or are dropped.
++
++## Policy and access
++
++Admission retains the existing maximum rate of 10 requests per second, burst of 10, adaptive floor, and 64 waiter permits per origin.
++The FIFO turn and token wait share the existing three-second admission budget, bounded by a shorter caller deadline.
++The request budget remains 20 seconds. Retry-After, circuit recovery, safe-method retries, and mutation non-replay retain their current behavior.
++The FIFO mutex still ends before network work. Tenant proxies retain separate origin state, and response caching keeps its existing boundaries.
++
++`/metrics` uses the existing tenant authentication checks and `Cache-Control: no-store`.
++Enabled telemetry remains one shared server measurement set. Tenant authentication grants access to that shared set, without tenant labels or per-tenant filtering.
++Disabled telemetry creates no exporters or admission measurements and preserves proxy construction without a Tokio runtime.
++
++## Focused evidence
++
++The resilience unit test `admission_telemetry_counts_waits_cancellation_and_local_rejections_once` uses paused Tokio time and explicit polling.
++It cancels the middle FIFO waiter at 20 milliseconds and the head token waiter at 40 milliseconds.
++The remaining waiter receives its token at 100 milliseconds, including 40 milliseconds for the FIFO turn and 60 milliseconds for the token.
++The test checks exact outcome counts, histogram counts and sums, mutex availability, and return of all 64 waiter permits.
++It also exercises both admission and registry state failures at their actual local boundaries.
++
++The telemetry export test checks all seven outcomes, their exact counter and histogram observations, fixed labels, and both OTLP metric names.
++The server integration test `enabled_proxy_admission_metrics_precede_dispatch_and_preserve_tenant_auth` uses a real loopback origin through the authenticated MCP router.
++It checks that admission metrics exist while the first response head is blocked, one retry creates a second attempt, and a cache hit creates none.
++It also checks that missing or invalid credentials and a spoofed tenant selector cannot scrape enabled metrics.
++
++Existing FIFO integration assertions remain in `crates/reify-server/tests/resilience.rs` without edits.
++Focused correctness checks cover resilience, telemetry export, retries, bodies, deadlines, and tenant isolation.
++No production release build, timing experiment, or benchmark matrix is part of this change.

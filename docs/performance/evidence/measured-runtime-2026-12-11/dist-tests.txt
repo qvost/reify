@@ -1,0 +1,34 @@
+test_windows_line_endings_preserve_lock_hash_and_clean_generated_declarations (__main__.CheckoutTests.test_windows_line_endings_preserve_lock_hash_and_clean_generated_declarations) ... ok
+test_archive_byte_tamper_is_rejected (__main__.DistributionTests.test_archive_byte_tamper_is_rejected) ... ok
+test_archive_path_traversal_is_rejected (__main__.DistributionTests.test_archive_path_traversal_is_rejected) ... ok
+test_binding_manifest_rejects_artifact_checksum_changes (__main__.DistributionTests.test_binding_manifest_rejects_artifact_checksum_changes) ... ok
+test_changed_binary_with_updated_outer_hash_is_rejected (__main__.DistributionTests.test_changed_binary_with_updated_outer_hash_is_rejected) ... ok
+test_changed_embedded_provenance_is_rejected (__main__.DistributionTests.test_changed_embedded_provenance_is_rejected) ... ok
+test_checksum_manifest_requires_exact_coverage_and_valid_digests (__main__.DistributionTests.test_checksum_manifest_requires_exact_coverage_and_valid_digests) ... ok
+test_complete_assembly_has_real_hashes_and_no_template_tokens (__main__.DistributionTests.test_complete_assembly_has_real_hashes_and_no_template_tokens) ... ok
+test_compressed_tar_expansion_is_bounded_before_parsing (__main__.DistributionTests.test_compressed_tar_expansion_is_bounded_before_parsing) ... ok
+test_container_filesystem_is_usable_by_its_non_root_user (__main__.DistributionTests.test_container_filesystem_is_usable_by_its_non_root_user) ... ok
+test_container_rejects_unwritable_tmp_or_unreadable_licenses (__main__.DistributionTests.test_container_rejects_unwritable_tmp_or_unreadable_licenses) ... ok
+test_duplicate_and_link_tar_members_are_rejected (__main__.DistributionTests.test_duplicate_and_link_tar_members_are_rejected) ... ok
+test_dynamic_linux_binaries_are_rejected (__main__.DistributionTests.test_dynamic_linux_binaries_are_rejected) ... ok
+test_every_archive_round_trips_and_is_deterministic (__main__.DistributionTests.test_every_archive_round_trips_and_is_deterministic) ... ok
+test_existing_outputs_are_preserved (__main__.DistributionTests.test_existing_outputs_are_preserved) ... ok
+test_five_explicit_native_targets (__main__.DistributionTests.test_five_explicit_native_targets) ... ok
+test_incomplete_and_unexpected_release_assets_are_rejected (__main__.DistributionTests.test_incomplete_and_unexpected_release_assets_are_rejected) ... ok
+test_macos_node_package_checks_addon_architecture_and_library_type (__main__.DistributionTests.test_macos_node_package_checks_addon_architecture_and_library_type) ... ok
+test_macos_non_system_dylibs_are_rejected (__main__.DistributionTests.test_macos_non_system_dylibs_are_rejected) ... ok
+test_macos_wheel_checks_compiled_extension_architecture_and_library_type (__main__.DistributionTests.test_macos_wheel_checks_compiled_extension_architecture_and_library_type) ... ok
+test_manifest_cannot_change_archive_path (__main__.DistributionTests.test_manifest_cannot_change_archive_path) ... ok
+test_missing_archive_member_is_rejected (__main__.DistributionTests.test_missing_archive_member_is_rejected) ... ok
+test_mixed_source_dirty_lockfile_and_toolchain_are_rejected (__main__.DistributionTests.test_mixed_source_dirty_lockfile_and_toolchain_are_rejected) ... ok
+test_plan_rejects_mismatched_or_injected_tags (__main__.DistributionTests.test_plan_rejects_mismatched_or_injected_tags) ... ok
+test_python_wheel_filename_identity_must_match_metadata (__main__.DistributionTests.test_python_wheel_filename_identity_must_match_metadata) ... ok
+test_unsupported_target_cannot_escape_output_directory (__main__.DistributionTests.test_unsupported_target_cannot_escape_output_directory) ... ok
+test_windows_dynamic_crt_is_rejected (__main__.DistributionTests.test_windows_dynamic_crt_is_rejected) ... ok
+test_wrong_architecture_and_truncated_binaries_are_rejected (__main__.DistributionTests.test_wrong_architecture_and_truncated_binaries_are_rejected) ... ok
+test_zip_links_and_traversal_are_rejected (__main__.DistributionTests.test_zip_links_and_traversal_are_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 29 tests in 0.501s
+
+OK

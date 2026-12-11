@@ -1,0 +1,3459 @@
+{
+  "cells": [
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/pair1-candidate/batch-c1.json",
+      "batch_sha256": "18431a89a3f2f198b27418748ddb4499fb086c94536cf1b212c852349b42907d",
+      "comparison": "preflight",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5799999999999996,
+          "observed_peak_rss_bytes": 37318656
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 23633920
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 34058240
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/pair1-candidate/batch-c8.json",
+      "batch_sha256": "9b612b86717a41596e1947bba7cd2a39bcf247305a61294e43b30e5bd397fdc3",
+      "comparison": "preflight",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6299999999999999,
+          "observed_peak_rss_bytes": 39202816
+        },
+        "gateway": {
+          "cpu_seconds": 0.26000000000000006,
+          "observed_peak_rss_bytes": 26910720
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 34320384
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/pair1-candidate/batch-c32.json",
+      "batch_sha256": "64c7a153f92ffd7549e1cc6dddece406077f677b6e7c15d964a683ab1545e0f1",
+      "comparison": "preflight",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6599999999999997,
+          "observed_peak_rss_bytes": 43393024
+        },
+        "gateway": {
+          "cpu_seconds": 0.26,
+          "observed_peak_rss_bytes": 31105024
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34975744
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-baseline/batch-c1.json",
+      "batch_sha256": "153328e626468b0d2f0df110f364c1b4d43303a923015d4fd1aa21a5d98dbb98",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 36904960
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 24743936
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 33533952
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-baseline/batch-c8.json",
+      "batch_sha256": "77f5f62449cf74ca18370b724bd6487a8e8027a5d0981c3a3b4f1d5baa010629",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 11, '/docs/small-nostore': 3, '/docs/large-nostore': 2, '/api/expired?nonce=p0-c8-i9': 1, '/api/expired?nonce=p0-c8-i102': 1, '/api/expired?nonce=p0-c8-i154': 1, '/api/small-miss?nonce=p0-c8-i189': 1}}",
+        "/api/small-miss: observed 59, expected 60",
+        "/api/large-nostore: observed 89, expected 100",
+        "/api/expired: observed 37, expected 40",
+        "/docs/small-nostore: observed 57, expected 60",
+        "/docs/large-nostore: observed 38, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 20,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 20
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 20
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 20,
+      "origin_requests": 280,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5699999999999998,
+          "observed_peak_rss_bytes": 39018496
+        },
+        "gateway": {
+          "cpu_seconds": 0.23000000000000004,
+          "observed_peak_rss_bytes": 27627520
+        },
+        "origin": {
+          "cpu_seconds": 0.11000000000000004,
+          "observed_peak_rss_bytes": 33796096
+        }
+      },
+      "tool_errors": 20,
+      "transport_errors": 0,
+      "useful": 380
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-baseline/batch-c32.json",
+      "batch_sha256": "aecac06d8a64156432b54e52067293ca614845ee96dc24ca5db603fbc2adfe93",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/docs/large-nostore': 9, '/api/large-nostore?nonce=stable': 23, '/docs/small-nostore': 20, '/api/small-miss?nonce=p0-c32-i41': 1, '/api/expired?nonce=p0-c32-i31': 1, '/api/expired?nonce=p0-c32-i33': 1, '/api/expired?nonce=p0-c32-i39': 1, '/api/small-miss?nonce=p0-c32-i15': 1, '/api/expired?nonce=p0-c32-i37': 1, '/api/small-miss?nonce=p0-c32-i64': 1, '/api/small-miss?nonce=p0-c32-i100': 1, '/api/small-miss?nonce=p0-c32-i112': 1, '/api/expired?nonce=p0-c32-i137': 1, '/api/expired?nonce=p0-c32-i146': 1, '/api/expired?nonce=p0-c32-i138': 1, '/api/small-miss?nonce=p0-c32-i160': 1, '/api/small-miss?nonce=p0-c32-i142': 1, '/api/small-miss?nonce=p0-c32-i162': 1, '/api/small-miss?nonce=p0-c32-i151': 1, '/api/expired?nonce=p0-c32-i155': 1, '/api/small-miss?nonce=p0-c32-i157': 1, '/api/small-miss?nonce=p0-c32-i166': 1, '/api/small-miss?nonce=p0-c32-i175': 1, '/api/expired?nonce=p0-c32-i246': 1, '/api/small-miss?nonce=p0-c32-i251': 1, '/api/small-miss?nonce=p0-c32-i252': 1, '/api/small-miss?nonce=p0-c32-i254': 1, '/api/expired?nonce=p0-c32-i262': 1, '/api/small-miss?nonce=p0-c32-i265': 1, '/api/small-miss?nonce=p0-c32-i271': 1, '/api/expired?nonce=p0-c32-i279': 1, '/api/expired?nonce=p0-c32-i289': 1, '/api/expired?nonce=p0-c32-i296': 1, '/api/small-miss?nonce=p0-c32-i309': 1}}",
+        "/docs/large-nostore: observed 31, expected 40",
+        "/api/large-nostore: observed 77, expected 100",
+        "/api/small-miss: observed 42, expected 60",
+        "/api/expired: observed 27, expected 40",
+        "/docs/small-nostore: observed 40, expected 60"
+      ],
+      "dispatched": 400,
+      "errors": 83,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 83
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 83
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 83,
+      "origin_requests": 217,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5500000000000003,
+          "observed_peak_rss_bytes": 42250240
+        },
+        "gateway": {
+          "cpu_seconds": 0.20999999999999996,
+          "observed_peak_rss_bytes": 32608256
+        },
+        "origin": {
+          "cpu_seconds": 0.10000000000000003,
+          "observed_peak_rss_bytes": 34582528
+        }
+      },
+      "tool_errors": 83,
+      "transport_errors": 0,
+      "useful": 317
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-candidate/batch-c1.json",
+      "batch_sha256": "75cfd434f077ce4de900285e4cf40186557aff77d0a674eef4f00eaefff6e7d7",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5599999999999996,
+          "observed_peak_rss_bytes": 42225664
+        },
+        "gateway": {
+          "cpu_seconds": 0.2,
+          "observed_peak_rss_bytes": 24002560
+        },
+        "origin": {
+          "cpu_seconds": 0.10999999999999999,
+          "observed_peak_rss_bytes": 33837056
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-candidate/batch-c8.json",
+      "batch_sha256": "b20964c9d3ac7538b8d215cd229d5b91cde414ce4ba57ab49ed0e2e303d18936",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6299999999999999,
+          "observed_peak_rss_bytes": 41811968
+        },
+        "gateway": {
+          "cpu_seconds": 0.26,
+          "observed_peak_rss_bytes": 26624000
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 34099200
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-candidate/batch-c32.json",
+      "batch_sha256": "b01701a4a8ce0e9fd557d3cf59bb1fabe4145d0773108f5868267c6a223d6206",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6500000000000004,
+          "observed_peak_rss_bytes": 44322816
+        },
+        "gateway": {
+          "cpu_seconds": 0.2599999999999999,
+          "observed_peak_rss_bytes": 32653312
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34754560
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-candidate/batch-c1.json",
+      "batch_sha256": "be8fa02a7473e0a022b64fef91df5831f687c2f405e7bdff069d476b15a34ac4",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5999999999999996,
+          "observed_peak_rss_bytes": 44355584
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 24489984
+        },
+        "origin": {
+          "cpu_seconds": 0.11000000000000001,
+          "observed_peak_rss_bytes": 33824768
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-candidate/batch-c8.json",
+      "batch_sha256": "d2ef508eda1fe6f9dfe39edd456c94f6cea06f1d68894427820c82dc0d9689ba",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6299999999999999,
+          "observed_peak_rss_bytes": 43675648
+        },
+        "gateway": {
+          "cpu_seconds": 0.24000000000000005,
+          "observed_peak_rss_bytes": 26718208
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 33955840
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-candidate/batch-c32.json",
+      "batch_sha256": "23e2b709b055652929401c33399ef6d767b1055e46e7f52fb593f4f38787ec68",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.629999999999999,
+          "observed_peak_rss_bytes": 45428736
+        },
+        "gateway": {
+          "cpu_seconds": 0.2699999999999999,
+          "observed_peak_rss_bytes": 31961088
+        },
+        "origin": {
+          "cpu_seconds": 0.13999999999999996,
+          "observed_peak_rss_bytes": 34611200
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-baseline/batch-c1.json",
+      "batch_sha256": "c4594a7aa12d0b8f53f28f1693d5be21b55afe83e6b60af08d72bc3408c5120f",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 45293568
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 24379392
+        },
+        "origin": {
+          "cpu_seconds": 0.12000000000000002,
+          "observed_peak_rss_bytes": 33292288
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-baseline/batch-c8.json",
+      "batch_sha256": "92eb6f75563f9f0b7fd1cf48bf5afd93ea1c8efe012b864f31fb5d5ca3c23b01",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/docs/small-nostore': 3, '/docs/large-nostore': 3, '/api/large-nostore?nonce=stable': 7, '/api/expired?nonce=p1-c8-i7': 1, '/api/small-miss?nonce=p1-c8-i1': 1, '/api/small-miss?nonce=p1-c8-i3': 1, '/api/small-miss?nonce=p1-c8-i5': 1, '/api/small-miss?nonce=p1-c8-i93': 1, '/api/small-miss?nonce=p1-c8-i141': 1, '/api/small-miss?nonce=p1-c8-i181': 1, '/api/small-miss?nonce=p1-c8-i251': 1, '/api/small-miss?nonce=p1-c8-i279': 1}}",
+        "/api/expired: observed 39, expected 40",
+        "/docs/small-nostore: observed 57, expected 60",
+        "/docs/large-nostore: observed 37, expected 40",
+        "/api/small-miss: observed 52, expected 60",
+        "/api/large-nostore: observed 93, expected 100"
+      ],
+      "dispatched": 400,
+      "errors": 22,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 22
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 22
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 22,
+      "origin_requests": 278,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 44580864
+        },
+        "gateway": {
+          "cpu_seconds": 0.23000000000000004,
+          "observed_peak_rss_bytes": 27525120
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 33816576
+        }
+      },
+      "tool_errors": 22,
+      "transport_errors": 0,
+      "useful": 378
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-baseline/batch-c32.json",
+      "batch_sha256": "51788d850b3b35ee824168be953c10fc18d54fa21c681709533ab5cf3533159b",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/docs/small-nostore': 22, '/docs/large-nostore': 7, '/api/large-nostore?nonce=stable': 32, '/api/small-miss?nonce=p1-c32-i17': 1, '/api/small-miss?nonce=p1-c32-i7': 1, '/api/expired?nonce=p1-c32-i45': 1, '/api/expired?nonce=p1-c32-i37': 1, '/api/small-miss?nonce=p1-c32-i53': 1, '/api/expired?nonce=p1-c32-i59': 1, '/api/expired?nonce=p1-c32-i5': 1, '/api/small-miss?nonce=p1-c32-i39': 1, '/api/expired?nonce=p1-c32-i55': 1, '/api/small-miss?nonce=p1-c32-i52': 1, '/api/small-miss?nonce=p1-c32-i24': 1, '/api/small-miss?nonce=p1-c32-i93': 1, '/api/small-miss?nonce=p1-c32-i142': 1, '/api/small-miss?nonce=p1-c32-i150': 1, '/api/expired?nonce=p1-c32-i146': 1, '/api/small-miss?nonce=p1-c32-i148': 1, '/api/small-miss?nonce=p1-c32-i172': 1, '/api/expired?nonce=p1-c32-i174': 1, '/api/small-miss?nonce=p1-c32-i280': 1, '/api/small-miss?nonce=p1-c32-i268': 1, '/api/small-miss?nonce=p1-c32-i273': 1, '/api/expired?nonce=p1-c32-i271': 1, '/api/small-miss?nonce=p1-c32-i283': 1, '/api/small-miss?nonce=p1-c32-i304': 1, '/api/small-miss?nonce=p1-c32-i310': 1}}",
+        "/api/small-miss: observed 43, expected 60",
+        "/docs/small-nostore: observed 38, expected 60",
+        "/docs/large-nostore: observed 33, expected 40",
+        "/api/expired: observed 32, expected 40",
+        "/api/large-nostore: observed 68, expected 100"
+      ],
+      "dispatched": 400,
+      "errors": 86,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 86
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 86
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 86,
+      "origin_requests": 214,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5399999999999991,
+          "observed_peak_rss_bytes": 46006272
+        },
+        "gateway": {
+          "cpu_seconds": 0.20999999999999996,
+          "observed_peak_rss_bytes": 32112640
+        },
+        "origin": {
+          "cpu_seconds": 0.10000000000000003,
+          "observed_peak_rss_bytes": 34734080
+        }
+      },
+      "tool_errors": 86,
+      "transport_errors": 0,
+      "useful": 314
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-baseline/batch-c1.json",
+      "batch_sha256": "eb70ddba263638dfd9c2eb9a6a0b3eb9637ddf095cf62a6cad5bbb685c6fef44",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5799999999999983,
+          "observed_peak_rss_bytes": 45666304
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 23818240
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 33746944
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-baseline/batch-c8.json",
+      "batch_sha256": "8842ade5e366c6680bbefd239e6b59d2f469c4e6f10255c1b9f1cd112e82d3ee",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 5, '/docs/small-nostore': 6, '/docs/large-nostore': 2, '/api/expired?nonce=p2-c8-i1': 1, '/api/small-miss?nonce=p2-c8-i62': 1, '/api/small-miss?nonce=p2-c8-i108': 1, '/api/small-miss?nonce=p2-c8-i117': 1, '/api/small-miss?nonce=p2-c8-i246': 1, '/api/small-miss?nonce=p2-c8-i285': 1}}",
+        "/api/small-miss: observed 55, expected 60",
+        "/api/expired: observed 39, expected 40",
+        "/api/large-nostore: observed 95, expected 100",
+        "/docs/small-nostore: observed 54, expected 60",
+        "/docs/large-nostore: observed 38, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 19,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 19
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 19
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 19,
+      "origin_requests": 281,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5700000000000003,
+          "observed_peak_rss_bytes": 45203456
+        },
+        "gateway": {
+          "cpu_seconds": 0.23000000000000004,
+          "observed_peak_rss_bytes": 26177536
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 34140160
+        }
+      },
+      "tool_errors": 19,
+      "transport_errors": 0,
+      "useful": 381
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-baseline/batch-c32.json",
+      "batch_sha256": "5cb6ec66c2da2c04994fbd7641136bed8acbbed7a5c251c1777b46a13bca7c96",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 27, '/docs/small-nostore': 18, '/docs/large-nostore': 10, '/api/small-miss?nonce=p2-c32-i3': 1, '/api/small-miss?nonce=p2-c32-i5': 1, '/api/small-miss?nonce=p2-c32-i1': 1, '/api/expired?nonce=p2-c32-i29': 1, '/api/small-miss?nonce=p2-c32-i25': 1, '/api/expired?nonce=p2-c32-i9': 1, '/api/expired?nonce=p2-c32-i56': 1, '/api/expired?nonce=p2-c32-i36': 1, '/api/expired?nonce=p2-c32-i42': 1, '/api/small-miss?nonce=p2-c32-i28': 1, '/api/expired?nonce=p2-c32-i81': 1, '/api/small-miss?nonce=p2-c32-i142': 1, '/api/small-miss?nonce=p2-c32-i144': 1, '/api/small-miss?nonce=p2-c32-i147': 1, '/api/small-miss?nonce=p2-c32-i167': 1, '/api/expired?nonce=p2-c32-i159': 1, '/api/expired?nonce=p2-c32-i157': 1, '/api/small-miss?nonce=p2-c32-i139': 1, '/api/expired?nonce=p2-c32-i166': 1, '/api/expired?nonce=p2-c32-i162': 1, '/api/small-miss?nonce=p2-c32-i193': 1, '/api/small-miss?nonce=p2-c32-i218': 1, '/api/expired?nonce=p2-c32-i238': 1, '/api/small-miss?nonce=p2-c32-i261': 1, '/api/expired?nonce=p2-c32-i267': 1, '/api/small-miss?nonce=p2-c32-i271': 1, '/api/small-miss?nonce=p2-c32-i284': 1, '/api/expired?nonce=p2-c32-i302': 1}}",
+        "/api/small-miss: observed 45, expected 60",
+        "/api/expired: observed 27, expected 40",
+        "/api/large-nostore: observed 73, expected 100",
+        "/docs/small-nostore: observed 42, expected 60",
+        "/docs/large-nostore: observed 30, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 83,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 83
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 83
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 83,
+      "origin_requests": 217,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5800000000000001,
+          "observed_peak_rss_bytes": 46305280
+        },
+        "gateway": {
+          "cpu_seconds": 0.21999999999999997,
+          "observed_peak_rss_bytes": 33124352
+        },
+        "origin": {
+          "cpu_seconds": 0.09000000000000002,
+          "observed_peak_rss_bytes": 34664448
+        }
+      },
+      "tool_errors": 83,
+      "transport_errors": 0,
+      "useful": 317
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-candidate/batch-c1.json",
+      "batch_sha256": "24b9d2f989bc18f3df62aa270c24781c5c7a1fcd2f53dbd15a0cb61c095da52c",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6000000000000014,
+          "observed_peak_rss_bytes": 45879296
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 23920640
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 33579008
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-candidate/batch-c8.json",
+      "batch_sha256": "d728d6f284d64a44066bcfc23f6360945c733bcd5f432cfe66cc59ab982bbf98",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 45412352
+        },
+        "gateway": {
+          "cpu_seconds": 0.25000000000000006,
+          "observed_peak_rss_bytes": 27328512
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34103296
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-candidate/batch-c32.json",
+      "batch_sha256": "5bcdb2928c2401d2e6e8e07b15c2e176e6f3f70eadbcaf856a59184b236fd570",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.629999999999999,
+          "observed_peak_rss_bytes": 46526464
+        },
+        "gateway": {
+          "cpu_seconds": 0.26,
+          "observed_peak_rss_bytes": 31784960
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34758656
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-candidate/batch-c1.json",
+      "batch_sha256": "f68bd82b238a99548055c4dadf822678118c63dd68f48fd5de9c5252c1341979",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 47292416
+        },
+        "gateway": {
+          "cpu_seconds": 0.22999999999999998,
+          "observed_peak_rss_bytes": 23486464
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 33660928
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-candidate/batch-c8.json",
+      "batch_sha256": "3ef893ac605f41d0c33ae8a7e79112fc195ef9d7e4cf3d697763e0e06b2947db",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.620000000000001,
+          "observed_peak_rss_bytes": 45907968
+        },
+        "gateway": {
+          "cpu_seconds": 0.25000000000000006,
+          "observed_peak_rss_bytes": 26238976
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 34185216
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-candidate/batch-c32.json",
+      "batch_sha256": "1a9b40feb101dfc7a87f477ba011b9438d2e2efe906a958dc923d9a8109b9f4c",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6099999999999994,
+          "observed_peak_rss_bytes": 46981120
+        },
+        "gateway": {
+          "cpu_seconds": 0.26,
+          "observed_peak_rss_bytes": 31219712
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34709504
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-baseline/batch-c1.json",
+      "batch_sha256": "21fa64cb6ccb7655b8d1510b4b8dd81c369566f161ac685b246d51c7c92003df",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5599999999999987,
+          "observed_peak_rss_bytes": 47624192
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 23851008
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 33759232
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-baseline/batch-c8.json",
+      "batch_sha256": "080be64be697c70bed51a76a6c35deba118ea7903d87fadec39d3e77e7523ee7",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 11, '/docs/small-nostore': 4, '/docs/large-nostore': 2, '/api/expired?nonce=p3-c8-i1': 1, '/api/expired?nonce=p3-c8-i103': 1, '/api/small-miss?nonce=p3-c8-i101': 1, '/api/small-miss?nonce=p3-c8-i147': 1, '/api/expired?nonce=p3-c8-i211': 1, '/api/expired?nonce=p3-c8-i217': 1, '/api/small-miss?nonce=p3-c8-i275': 1}}",
+        "/api/large-nostore: observed 89, expected 100",
+        "/docs/small-nostore: observed 56, expected 60",
+        "/docs/large-nostore: observed 38, expected 40",
+        "/api/small-miss: observed 57, expected 60",
+        "/api/expired: observed 36, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 24,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 24
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 24
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 24,
+      "origin_requests": 276,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5700000000000003,
+          "observed_peak_rss_bytes": 46297088
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 26865664
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 34414592
+        }
+      },
+      "tool_errors": 24,
+      "transport_errors": 0,
+      "useful": 376
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-baseline/batch-c32.json",
+      "batch_sha256": "726dd59a4ac069edfe157e378d9e42944f18cb953a80da78d016cc83e67594ab",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 26, '/docs/small-nostore': 13, '/docs/large-nostore': 11, '/api/expired?nonce=p3-c32-i54': 1, '/api/expired?nonce=p3-c32-i44': 1, '/api/small-miss?nonce=p3-c32-i30': 1, '/api/expired?nonce=p3-c32-i32': 1, '/api/expired?nonce=p3-c32-i48': 1, '/api/small-miss?nonce=p3-c32-i35': 1, '/api/small-miss?nonce=p3-c32-i29': 1, '/api/small-miss?nonce=p3-c32-i19': 1, '/api/expired?nonce=p3-c32-i53': 1, '/api/small-miss?nonce=p3-c32-i43': 1, '/api/small-miss?nonce=p3-c32-i64': 1, '/api/small-miss?nonce=p3-c32-i75': 1, '/api/small-miss?nonce=p3-c32-i89': 1, '/api/small-miss?nonce=p3-c32-i143': 1, '/api/expired?nonce=p3-c32-i158': 1, '/api/expired?nonce=p3-c32-i148': 1, '/api/expired?nonce=p3-c32-i144': 1, '/api/expired?nonce=p3-c32-i146': 1, '/api/expired?nonce=p3-c32-i171': 1, '/api/small-miss?nonce=p3-c32-i163': 1, '/api/small-miss?nonce=p3-c32-i177': 1, '/api/expired?nonce=p3-c32-i247': 1, '/api/small-miss?nonce=p3-c32-i252': 1, '/api/small-miss?nonce=p3-c32-i255': 1, '/api/small-miss?nonce=p3-c32-i261': 1, '/api/small-miss?nonce=p3-c32-i274': 1, '/api/small-miss?nonce=p3-c32-i258': 1, '/api/small-miss?nonce=p3-c32-i264': 1, '/api/small-miss?nonce=p3-c32-i270': 1, '/api/expired?nonce=p3-c32-i280': 1, '/api/expired?nonce=p3-c32-i268': 1, '/api/expired?nonce=p3-c32-i319': 1}}",
+        "/api/large-nostore: observed 74, expected 100",
+        "/docs/small-nostore: observed 47, expected 60",
+        "/docs/large-nostore: observed 29, expected 40",
+        "/api/small-miss: observed 42, expected 60",
+        "/api/expired: observed 26, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 82,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 82
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 82
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 82,
+      "origin_requests": 218,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5300000000000011,
+          "observed_peak_rss_bytes": 47476736
+        },
+        "gateway": {
+          "cpu_seconds": 0.19999999999999996,
+          "observed_peak_rss_bytes": 32632832
+        },
+        "origin": {
+          "cpu_seconds": 0.10000000000000003,
+          "observed_peak_rss_bytes": 35201024
+        }
+      },
+      "tool_errors": 82,
+      "transport_errors": 0,
+      "useful": 318
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-baseline/batch-c1.json",
+      "batch_sha256": "4f6f21edbf5262b541d81689ba773437a55e4f3c46a38c8872017e3b49e5cd16",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6099999999999994,
+          "observed_peak_rss_bytes": 47362048
+        },
+        "gateway": {
+          "cpu_seconds": 0.24,
+          "observed_peak_rss_bytes": 23285760
+        },
+        "origin": {
+          "cpu_seconds": 0.13000000000000003,
+          "observed_peak_rss_bytes": 33767424
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-baseline/batch-c8.json",
+      "batch_sha256": "74d85166785801fba96415650c55c53ba742d0fdbabdc2ec578ef4bcd9f1c728",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 5, '/docs/small-nostore': 3, '/docs/large-nostore': 4, '/api/small-miss?nonce=p4-c8-i15': 1, '/api/small-miss?nonce=p4-c8-i7': 1, '/api/small-miss?nonce=p4-c8-i110': 1, '/api/expired?nonce=p4-c8-i111': 1, '/api/small-miss?nonce=p4-c8-i117': 1, '/api/expired?nonce=p4-c8-i169': 1, '/api/expired?nonce=p4-c8-i189': 1, '/api/expired?nonce=p4-c8-i193': 1, '/api/small-miss?nonce=p4-c8-i263': 1, '/api/small-miss?nonce=p4-c8-i289': 1}}",
+        "/api/large-nostore: observed 95, expected 100",
+        "/docs/small-nostore: observed 57, expected 60",
+        "/api/small-miss: observed 54, expected 60",
+        "/api/expired: observed 36, expected 40",
+        "/docs/large-nostore: observed 36, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 22,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 22
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 22
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 22,
+      "origin_requests": 278,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 48803840
+        },
+        "gateway": {
+          "cpu_seconds": 0.24000000000000005,
+          "observed_peak_rss_bytes": 26431488
+        },
+        "origin": {
+          "cpu_seconds": 0.10999999999999999,
+          "observed_peak_rss_bytes": 34160640
+        }
+      },
+      "tool_errors": 22,
+      "transport_errors": 0,
+      "useful": 378
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-baseline/batch-c32.json",
+      "batch_sha256": "5da39837b9c3d34f4887193346b36bae9976784335c2495bf524eba1db7a3a1e",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 28, '/docs/large-nostore': 14, '/docs/small-nostore': 16, '/api/expired?nonce=p4-c32-i43': 1, '/api/expired?nonce=p4-c32-i35': 1, '/api/expired?nonce=p4-c32-i45': 1, '/api/small-miss?nonce=p4-c32-i3': 1, '/api/expired?nonce=p4-c32-i17': 1, '/api/expired?nonce=p4-c32-i5': 1, '/api/small-miss?nonce=p4-c32-i11': 1, '/api/small-miss?nonce=p4-c32-i54': 1, '/api/small-miss?nonce=p4-c32-i38': 1, '/api/expired?nonce=p4-c32-i59': 1, '/api/small-miss?nonce=p4-c32-i68': 1, '/api/expired?nonce=p4-c32-i119': 1, '/api/small-miss?nonce=p4-c32-i142': 1, '/api/expired?nonce=p4-c32-i150': 1, '/api/small-miss?nonce=p4-c32-i141': 1, '/api/expired?nonce=p4-c32-i155': 1, '/api/expired?nonce=p4-c32-i168': 1, '/api/small-miss?nonce=p4-c32-i176': 1, '/api/small-miss?nonce=p4-c32-i234': 1, '/api/small-miss?nonce=p4-c32-i248': 1, '/api/small-miss?nonce=p4-c32-i252': 1, '/api/small-miss?nonce=p4-c32-i257': 1, '/api/small-miss?nonce=p4-c32-i282': 1, '/api/small-miss?nonce=p4-c32-i316': 1}}",
+        "/api/large-nostore: observed 72, expected 100",
+        "/api/small-miss: observed 46, expected 60",
+        "/docs/large-nostore: observed 26, expected 40",
+        "/api/expired: observed 30, expected 40",
+        "/docs/small-nostore: observed 44, expected 60"
+      ],
+      "dispatched": 400,
+      "errors": 82,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 82
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 82
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 82,
+      "origin_requests": 218,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5500000000000007,
+          "observed_peak_rss_bytes": 47960064
+        },
+        "gateway": {
+          "cpu_seconds": 0.21999999999999997,
+          "observed_peak_rss_bytes": 31281152
+        },
+        "origin": {
+          "cpu_seconds": 0.11000000000000004,
+          "observed_peak_rss_bytes": 34816000
+        }
+      },
+      "tool_errors": 82,
+      "transport_errors": 0,
+      "useful": 318
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-candidate/batch-c1.json",
+      "batch_sha256": "5b9b80f4893d1d939336f93cf55f515ba7354c7203b34fa780cfeffdd41be159",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6099999999999994,
+          "observed_peak_rss_bytes": 47980544
+        },
+        "gateway": {
+          "cpu_seconds": 0.22999999999999998,
+          "observed_peak_rss_bytes": 23822336
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 33660928
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-candidate/batch-c8.json",
+      "batch_sha256": "33a4e5212ddbf532690318da85b006f5893ba1c4b403f8e0c47f7bfa8fd6579f",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.639999999999997,
+          "observed_peak_rss_bytes": 47194112
+        },
+        "gateway": {
+          "cpu_seconds": 0.26000000000000006,
+          "observed_peak_rss_bytes": 26574848
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 34054144
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-candidate/batch-c32.json",
+      "batch_sha256": "4106284e15bcc3b7d5109a8e16040e48daf0dad15af10c02371128974a34dcd2",
+      "comparison": "v0.2.8",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6400000000000006,
+          "observed_peak_rss_bytes": 48218112
+        },
+        "gateway": {
+          "cpu_seconds": 0.26,
+          "observed_peak_rss_bytes": 31031296
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34971648
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-baseline/batch-c1.json",
+      "batch_sha256": "fe592c3217fd081eb3d258e7969bafd2bfc0335429d61690434019c6fd3d453b",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6099999999999999,
+          "observed_peak_rss_bytes": 37036032
+        },
+        "gateway": {
+          "cpu_seconds": 0.24,
+          "observed_peak_rss_bytes": 24322048
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 33939456
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-baseline/batch-c8.json",
+      "batch_sha256": "529a9edf21c7566caede21f1b3381523c430865c1aa279510a83181b022cec18",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 8, '/docs/small-nostore': 6, '/docs/large-nostore': 1, '/api/expired?nonce=p0-c8-i9': 1, '/api/expired?nonce=p0-c8-i102': 1, '/api/small-miss?nonce=p0-c8-i189': 1, '/api/small-miss?nonce=p0-c8-i192': 1}}",
+        "/api/large-nostore: observed 92, expected 100",
+        "/api/small-miss: observed 58, expected 60",
+        "/api/expired: observed 38, expected 40",
+        "/docs/small-nostore: observed 54, expected 60",
+        "/docs/large-nostore: observed 39, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 19,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 19
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 19
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 19,
+      "origin_requests": 281,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5699999999999998,
+          "observed_peak_rss_bytes": 39198720
+        },
+        "gateway": {
+          "cpu_seconds": 0.24999999999999994,
+          "observed_peak_rss_bytes": 27467776
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 34332672
+        }
+      },
+      "tool_errors": 19,
+      "transport_errors": 0,
+      "useful": 381
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-baseline/batch-c32.json",
+      "batch_sha256": "d29c25e6240530bc072abb714f013ad1a0964eb4a9db137bf0988c97094ebb99",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/docs/large-nostore': 8, '/api/large-nostore?nonce=stable': 22, '/docs/small-nostore': 17, '/api/small-miss?nonce=p0-c32-i44': 1, '/api/expired?nonce=p0-c32-i17': 1, '/api/small-miss?nonce=p0-c32-i15': 1, '/api/expired?nonce=p0-c32-i33': 1, '/api/small-miss?nonce=p0-c32-i9': 1, '/api/expired?nonce=p0-c32-i37': 1, '/api/small-miss?nonce=p0-c32-i64': 1, '/api/small-miss?nonce=p0-c32-i100': 1, '/api/small-miss?nonce=p0-c32-i112': 1, '/api/small-miss?nonce=p0-c32-i141': 1, '/api/expired?nonce=p0-c32-i137': 1, '/api/expired?nonce=p0-c32-i135': 1, '/api/small-miss?nonce=p0-c32-i142': 1, '/api/expired?nonce=p0-c32-i138': 1, '/api/small-miss?nonce=p0-c32-i162': 1, '/api/expired?nonce=p0-c32-i146': 1, '/api/expired?nonce=p0-c32-i155': 1, '/api/small-miss?nonce=p0-c32-i151': 1, '/api/small-miss?nonce=p0-c32-i157': 1, '/api/small-miss?nonce=p0-c32-i166': 1, '/api/small-miss?nonce=p0-c32-i175': 1, '/api/expired?nonce=p0-c32-i191': 1, '/api/expired?nonce=p0-c32-i218': 1, '/api/expired?nonce=p0-c32-i246': 1, '/api/expired?nonce=p0-c32-i250': 1, '/api/small-miss?nonce=p0-c32-i251': 1, '/api/small-miss?nonce=p0-c32-i254': 1, '/api/expired?nonce=p0-c32-i262': 1, '/api/expired?nonce=p0-c32-i279': 1, '/api/small-miss?nonce=p0-c32-i271': 1, '/api/small-miss?nonce=p0-c32-i288': 1, '/api/expired?nonce=p0-c32-i289': 1, '/api/expired?nonce=p0-c32-i296': 1}}",
+        "/docs/large-nostore: observed 32, expected 40",
+        "/api/small-miss: observed 43, expected 60",
+        "/api/large-nostore: observed 78, expected 100",
+        "/api/expired: observed 24, expected 40",
+        "/docs/small-nostore: observed 43, expected 60"
+      ],
+      "dispatched": 400,
+      "errors": 80,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 80
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 80
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 80,
+      "origin_requests": 220,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5399999999999996,
+          "observed_peak_rss_bytes": 42889216
+        },
+        "gateway": {
+          "cpu_seconds": 0.2300000000000001,
+          "observed_peak_rss_bytes": 33103872
+        },
+        "origin": {
+          "cpu_seconds": 0.09000000000000002,
+          "observed_peak_rss_bytes": 35119104
+        }
+      },
+      "tool_errors": 80,
+      "transport_errors": 0,
+      "useful": 320
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-candidate/batch-c1.json",
+      "batch_sha256": "fb99749d0c3e4115c00e864a4c7ebafef95285fe9d3a48883cd8e6e29906a14b",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5599999999999996,
+          "observed_peak_rss_bytes": 43053056
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 24215552
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 33632256
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-candidate/batch-c8.json",
+      "batch_sha256": "3539ad2ca32e326736243809f3800943d9432833d21b196ba3dc3d31391b76ff",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 42774528
+        },
+        "gateway": {
+          "cpu_seconds": 0.24000000000000005,
+          "observed_peak_rss_bytes": 27230208
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34025472
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-candidate/batch-c32.json",
+      "batch_sha256": "b27dbe60a4e01fa36a8ed076272af97e8b1d93ea625b069f54f06a58f19a8bd7",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 1,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6499999999999995,
+          "observed_peak_rss_bytes": 44109824
+        },
+        "gateway": {
+          "cpu_seconds": 0.2699999999999999,
+          "observed_peak_rss_bytes": 32079872
+        },
+        "origin": {
+          "cpu_seconds": 0.13999999999999996,
+          "observed_peak_rss_bytes": 34418688
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-candidate/batch-c1.json",
+      "batch_sha256": "10076b246e98f5fafac9c274a101d7a53455bc54f534708b72830ddbbf13c260",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5700000000000003,
+          "observed_peak_rss_bytes": 44093440
+        },
+        "gateway": {
+          "cpu_seconds": 0.23000000000000004,
+          "observed_peak_rss_bytes": 24633344
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 33918976
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-candidate/batch-c8.json",
+      "batch_sha256": "e471727b365ec9aeb63997bfb13af83149695bfa52ac4caacad6b9854ba3e0cc",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6200000000000001,
+          "observed_peak_rss_bytes": 43708416
+        },
+        "gateway": {
+          "cpu_seconds": 0.24000000000000005,
+          "observed_peak_rss_bytes": 27648000
+        },
+        "origin": {
+          "cpu_seconds": 0.14,
+          "observed_peak_rss_bytes": 34574336
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-candidate/batch-c32.json",
+      "batch_sha256": "7b7a352d46c63b705b984478b41a67fb327743031d01e33ef8e8db3a58ef6224",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6300000000000008,
+          "observed_peak_rss_bytes": 44990464
+        },
+        "gateway": {
+          "cpu_seconds": 0.2599999999999999,
+          "observed_peak_rss_bytes": 32235520
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34967552
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-baseline/batch-c1.json",
+      "batch_sha256": "80eeb01b2b6edbca21fb2ba0803fba70881c186d0d9c67a67c62e1615c411698",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5700000000000003,
+          "observed_peak_rss_bytes": 44986368
+        },
+        "gateway": {
+          "cpu_seconds": 0.21000000000000002,
+          "observed_peak_rss_bytes": 26087424
+        },
+        "origin": {
+          "cpu_seconds": 0.12000000000000002,
+          "observed_peak_rss_bytes": 33861632
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-baseline/batch-c8.json",
+      "batch_sha256": "d8080e252a1f69c44e3c4de7766b84d9522f87009b6b54ab5ca2c415c98bc30f",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/docs/large-nostore': 2, '/docs/small-nostore': 3, '/api/large-nostore?nonce=stable': 7, '/api/small-miss?nonce=p1-c8-i3': 1, '/api/small-miss?nonce=p1-c8-i1': 1, '/api/small-miss?nonce=p1-c8-i5': 1, '/api/expired?nonce=p1-c8-i7': 1, '/api/small-miss?nonce=p1-c8-i93': 1, '/api/small-miss?nonce=p1-c8-i183': 1, '/api/small-miss?nonce=p1-c8-i195': 1, '/api/expired?nonce=p1-c8-i239': 1, '/api/small-miss?nonce=p1-c8-i279': 1}}",
+        "/api/expired: observed 38, expected 40",
+        "/docs/large-nostore: observed 38, expected 40",
+        "/docs/small-nostore: observed 57, expected 60",
+        "/api/small-miss: observed 53, expected 60",
+        "/api/large-nostore: observed 93, expected 100"
+      ],
+      "dispatched": 400,
+      "errors": 21,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 21
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 21
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 21,
+      "origin_requests": 279,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5700000000000003,
+          "observed_peak_rss_bytes": 44548096
+        },
+        "gateway": {
+          "cpu_seconds": 0.23000000000000004,
+          "observed_peak_rss_bytes": 29102080
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 34385920
+        }
+      },
+      "tool_errors": 21,
+      "transport_errors": 0,
+      "useful": 379
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-baseline/batch-c32.json",
+      "batch_sha256": "2c990b30265f38e39311f559673d65a91eb63c2af886623c252ab3ac71a34fc9",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/docs/small-nostore': 25, '/docs/large-nostore': 4, '/api/large-nostore?nonce=stable': 30, '/api/expired?nonce=p1-c32-i5': 1, '/api/expired?nonce=p1-c32-i37': 1, '/api/small-miss?nonce=p1-c32-i53': 1, '/api/expired?nonce=p1-c32-i59': 1, '/api/expired?nonce=p1-c32-i55': 1, '/api/small-miss?nonce=p1-c32-i39': 1, '/api/small-miss?nonce=p1-c32-i17': 1, '/api/expired?nonce=p1-c32-i45': 1, '/api/small-miss?nonce=p1-c32-i7': 1, '/api/small-miss?nonce=p1-c32-i93': 1, '/api/expired?nonce=p1-c32-i104': 1, '/api/small-miss?nonce=p1-c32-i142': 1, '/api/small-miss?nonce=p1-c32-i148': 1, '/api/small-miss?nonce=p1-c32-i150': 1, '/api/expired?nonce=p1-c32-i146': 1, '/api/expired?nonce=p1-c32-i157': 1, '/api/expired?nonce=p1-c32-i174': 1, '/api/small-miss?nonce=p1-c32-i172': 1, '/api/small-miss?nonce=p1-c32-i190': 1, '/api/small-miss?nonce=p1-c32-i217': 1, '/api/small-miss?nonce=p1-c32-i268': 1, '/api/small-miss?nonce=p1-c32-i273': 1, '/api/small-miss?nonce=p1-c32-i283': 1, '/api/expired?nonce=p1-c32-i271': 1}}",
+        "/docs/small-nostore: observed 35, expected 60",
+        "/api/small-miss: observed 46, expected 60",
+        "/docs/large-nostore: observed 36, expected 40",
+        "/api/expired: observed 30, expected 40",
+        "/api/large-nostore: observed 70, expected 100"
+      ],
+      "dispatched": 400,
+      "errors": 83,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 83
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 83
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 83,
+      "origin_requests": 217,
+      "pair": 2,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5600000000000005,
+          "observed_peak_rss_bytes": 45645824
+        },
+        "gateway": {
+          "cpu_seconds": 0.22999999999999998,
+          "observed_peak_rss_bytes": 34344960
+        },
+        "origin": {
+          "cpu_seconds": 0.10000000000000003,
+          "observed_peak_rss_bytes": 35172352
+        }
+      },
+      "tool_errors": 83,
+      "transport_errors": 0,
+      "useful": 317
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-baseline/batch-c1.json",
+      "batch_sha256": "02dc7a01d4a4b5d7316517070476b8f19694ed116fd4c030e00cd64ec4537518",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5799999999999983,
+          "observed_peak_rss_bytes": 45355008
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 25874432
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 33869824
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-baseline/batch-c8.json",
+      "batch_sha256": "a703691eb408315c65969f742ff34987c1997df22c4f85d0dc1c626a0ad45af5",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 5, '/docs/small-nostore': 3, '/docs/large-nostore': 4, '/api/small-miss?nonce=p2-c8-i11': 1, '/api/small-miss?nonce=p2-c8-i48': 1, '/api/small-miss?nonce=p2-c8-i117': 1, '/api/expired?nonce=p2-c8-i171': 1, '/api/expired?nonce=p2-c8-i228': 1, '/api/small-miss?nonce=p2-c8-i248': 1, '/api/small-miss?nonce=p2-c8-i304': 1}}",
+        "/api/expired: observed 38, expected 40",
+        "/api/small-miss: observed 55, expected 60",
+        "/api/large-nostore: observed 95, expected 100",
+        "/docs/small-nostore: observed 57, expected 60",
+        "/docs/large-nostore: observed 36, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 19,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 19
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 19
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 19,
+      "origin_requests": 281,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5800000000000001,
+          "observed_peak_rss_bytes": 45154304
+        },
+        "gateway": {
+          "cpu_seconds": 0.24000000000000005,
+          "observed_peak_rss_bytes": 28889088
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34263040
+        }
+      },
+      "tool_errors": 19,
+      "transport_errors": 0,
+      "useful": 381
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-baseline/batch-c32.json",
+      "batch_sha256": "4c2479f7df719ba75d0d4a48578fe90bd5b4d5d24cae501ec9d125a34b3cb3af",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 31, '/docs/small-nostore': 17, '/docs/large-nostore': 9, '/api/small-miss?nonce=p2-c32-i5': 1, '/api/small-miss?nonce=p2-c32-i27': 1, '/api/expired?nonce=p2-c32-i29': 1, '/api/small-miss?nonce=p2-c32-i3': 1, '/api/small-miss?nonce=p2-c32-i25': 1, '/api/expired?nonce=p2-c32-i9': 1, '/api/expired?nonce=p2-c32-i42': 1, '/api/expired?nonce=p2-c32-i36': 1, '/api/small-miss?nonce=p2-c32-i28': 1, '/api/expired?nonce=p2-c32-i26': 1, '/api/expired?nonce=p2-c32-i81': 1, '/api/small-miss?nonce=p2-c32-i156': 1, '/api/small-miss?nonce=p2-c32-i142': 1, '/api/small-miss?nonce=p2-c32-i144': 1, '/api/expired?nonce=p2-c32-i159': 1, '/api/small-miss?nonce=p2-c32-i147': 1, '/api/small-miss?nonce=p2-c32-i139': 1, '/api/expired?nonce=p2-c32-i157': 1, '/api/small-miss?nonce=p2-c32-i153': 1, '/api/expired?nonce=p2-c32-i166': 1, '/api/small-miss?nonce=p2-c32-i172': 1, '/api/small-miss?nonce=p2-c32-i193': 1, '/api/expired?nonce=p2-c32-i238': 1, '/api/small-miss?nonce=p2-c32-i261': 1, '/api/expired?nonce=p2-c32-i267': 1, '/api/small-miss?nonce=p2-c32-i280': 1, '/api/small-miss?nonce=p2-c32-i271': 1, '/api/small-miss?nonce=p2-c32-i293': 1}}",
+        "/api/small-miss: observed 43, expected 60",
+        "/api/expired: observed 29, expected 40",
+        "/api/large-nostore: observed 69, expected 100",
+        "/docs/small-nostore: observed 43, expected 60",
+        "/docs/large-nostore: observed 31, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 85,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 85
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 85
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 85,
+      "origin_requests": 215,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5400000000000009,
+          "observed_peak_rss_bytes": 45977600
+        },
+        "gateway": {
+          "cpu_seconds": 0.20999999999999996,
+          "observed_peak_rss_bytes": 33083392
+        },
+        "origin": {
+          "cpu_seconds": 0.10000000000000003,
+          "observed_peak_rss_bytes": 34787328
+        }
+      },
+      "tool_errors": 85,
+      "transport_errors": 0,
+      "useful": 315
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-candidate/batch-c1.json",
+      "batch_sha256": "fcc9d156b0b9bcd716bacbe91c194241ffe8ef4a8c3edc8a8b6bad5024ad0898",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5800000000000001,
+          "observed_peak_rss_bytes": 47534080
+        },
+        "gateway": {
+          "cpu_seconds": 0.23000000000000004,
+          "observed_peak_rss_bytes": 23990272
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 34017280
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-candidate/batch-c8.json",
+      "batch_sha256": "0a84fbb722df36806bd1aa0f2dd203bafeb586d60a5fc86e9ae0fe52eea833e2",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5999999999999996,
+          "observed_peak_rss_bytes": 46014464
+        },
+        "gateway": {
+          "cpu_seconds": 0.25000000000000006,
+          "observed_peak_rss_bytes": 26611712
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 34410496
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-candidate/batch-c32.json",
+      "batch_sha256": "31ffb83814923d40a4f1889c381bc3a34940491193862c0bfc584ea8d811027e",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 3,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.620000000000001,
+          "observed_peak_rss_bytes": 47128576
+        },
+        "gateway": {
+          "cpu_seconds": 0.27,
+          "observed_peak_rss_bytes": 31723520
+        },
+        "origin": {
+          "cpu_seconds": 0.11999999999999994,
+          "observed_peak_rss_bytes": 34803712
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-candidate/batch-c1.json",
+      "batch_sha256": "575035244fd2e2a499a2a6401a0fd23cc9ad2acbe1d9978ec1016ba8cb75ca82",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 47132672
+        },
+        "gateway": {
+          "cpu_seconds": 0.22999999999999998,
+          "observed_peak_rss_bytes": 24809472
+        },
+        "origin": {
+          "cpu_seconds": 0.12000000000000002,
+          "observed_peak_rss_bytes": 33751040
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-candidate/batch-c8.json",
+      "batch_sha256": "74ff789028bb87984a650d9b6d008af0c2c809ac81fa5bcb7108186a8026c932",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 48705536
+        },
+        "gateway": {
+          "cpu_seconds": 0.23000000000000004,
+          "observed_peak_rss_bytes": 26906624
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 33882112
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-candidate/batch-c32.json",
+      "batch_sha256": "ab59fe049b93115b5b8b6d2443d405ff6e145ad41e2674913e7bf09261207ff5",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.629999999999999,
+          "observed_peak_rss_bytes": 49881088
+        },
+        "gateway": {
+          "cpu_seconds": 0.25,
+          "observed_peak_rss_bytes": 31756288
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34406400
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-baseline/batch-c1.json",
+      "batch_sha256": "dec3efd56d156e7a2fe22e30ee9824b21216e7edad78dc1dfe105f9812986d39",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5999999999999979,
+          "observed_peak_rss_bytes": 49717248
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 25292800
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 33775616
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-baseline/batch-c8.json",
+      "batch_sha256": "b00d24164cfbbc121572799a4819eab1a2f5846742afe0b0fdd452558e795f5f",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 8, '/docs/small-nostore': 4, '/docs/large-nostore': 2, '/api/expired?nonce=p3-c8-i1': 1, '/api/small-miss?nonce=p3-c8-i101': 1, '/api/expired?nonce=p3-c8-i103': 1, '/api/small-miss?nonce=p3-c8-i147': 1, '/api/small-miss?nonce=p3-c8-i185': 1, '/api/expired?nonce=p3-c8-i211': 1, '/api/expired?nonce=p3-c8-i217': 1, '/api/small-miss?nonce=p3-c8-i275': 1, '/api/small-miss?nonce=p3-c8-i321': 1}}",
+        "/api/large-nostore: observed 92, expected 100",
+        "/docs/small-nostore: observed 56, expected 60",
+        "/docs/large-nostore: observed 38, expected 40",
+        "/api/small-miss: observed 55, expected 60",
+        "/api/expired: observed 36, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 23,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 23
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 23
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 23,
+      "origin_requests": 277,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 49586176
+        },
+        "gateway": {
+          "cpu_seconds": 0.25000000000000006,
+          "observed_peak_rss_bytes": 28569600
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 34037760
+        }
+      },
+      "tool_errors": 23,
+      "transport_errors": 0,
+      "useful": 377
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-baseline/batch-c32.json",
+      "batch_sha256": "bace2ad9c4e0fed7cfc7398bf96df9426f1ddcd1df2a5a0535f724f310cc36d1",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 23, '/docs/large-nostore': 11, '/docs/small-nostore': 16, '/api/expired?nonce=p3-c32-i44': 1, '/api/expired?nonce=p3-c32-i50': 1, '/api/small-miss?nonce=p3-c32-i30': 1, '/api/expired?nonce=p3-c32-i32': 1, '/api/expired?nonce=p3-c32-i48': 1, '/api/expired?nonce=p3-c32-i40': 1, '/api/expired?nonce=p3-c32-i33': 1, '/api/small-miss?nonce=p3-c32-i43': 1, '/api/small-miss?nonce=p3-c32-i29': 1, '/api/small-miss?nonce=p3-c32-i35': 1, '/api/small-miss?nonce=p3-c32-i19': 1, '/api/small-miss?nonce=p3-c32-i64': 1, '/api/small-miss?nonce=p3-c32-i89': 1, '/api/small-miss?nonce=p3-c32-i143': 1, '/api/expired?nonce=p3-c32-i158': 1, '/api/expired?nonce=p3-c32-i144': 1, '/api/expired?nonce=p3-c32-i146': 1, '/api/expired?nonce=p3-c32-i148': 1, '/api/expired?nonce=p3-c32-i171': 1, '/api/small-miss?nonce=p3-c32-i163': 1, '/api/expired?nonce=p3-c32-i191': 1, '/api/expired?nonce=p3-c32-i249': 1, '/api/small-miss?nonce=p3-c32-i256': 1, '/api/small-miss?nonce=p3-c32-i255': 1, '/api/small-miss?nonce=p3-c32-i261': 1, '/api/small-miss?nonce=p3-c32-i274': 1, '/api/expired?nonce=p3-c32-i268': 1, '/api/small-miss?nonce=p3-c32-i264': 1, '/api/expired?nonce=p3-c32-i280': 1, '/api/small-miss?nonce=p3-c32-i270': 1, '/api/small-miss?nonce=p3-c32-i279': 1, '/api/small-miss?nonce=p3-c32-i296': 1, '/api/expired?nonce=p3-c32-i302': 1}}",
+        "/api/large-nostore: observed 77, expected 100",
+        "/api/small-miss: observed 43, expected 60",
+        "/docs/large-nostore: observed 29, expected 40",
+        "/docs/small-nostore: observed 44, expected 60",
+        "/api/expired: observed 24, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 83,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 83
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 83
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 83,
+      "origin_requests": 217,
+      "pair": 4,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5599999999999987,
+          "observed_peak_rss_bytes": 50372608
+        },
+        "gateway": {
+          "cpu_seconds": 0.22999999999999998,
+          "observed_peak_rss_bytes": 33026048
+        },
+        "origin": {
+          "cpu_seconds": 0.10000000000000003,
+          "observed_peak_rss_bytes": 34824192
+        }
+      },
+      "tool_errors": 83,
+      "transport_errors": 0,
+      "useful": 317
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-baseline/batch-c1.json",
+      "batch_sha256": "53477b5627c8d7a8389b7042292c64eae556037f0c6a67fd4989d37548a86036",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 49168384
+        },
+        "gateway": {
+          "cpu_seconds": 0.22000000000000003,
+          "observed_peak_rss_bytes": 25550848
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 33808384
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-baseline/batch-c8.json",
+      "batch_sha256": "10f54319673152dec864aee5dd62f6af119edfaa7e8e2c6b7b38cb04dc98e2d9",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 8, '/docs/small-nostore': 3, '/docs/large-nostore': 3, '/api/small-miss?nonce=p4-c8-i7': 1, '/api/small-miss?nonce=p4-c8-i1': 1, '/api/small-miss?nonce=p4-c8-i15': 1, '/api/expired?nonce=p4-c8-i111': 1, '/api/small-miss?nonce=p4-c8-i117': 1, '/api/expired?nonce=p4-c8-i169': 1, '/api/expired?nonce=p4-c8-i193': 1, '/api/small-miss?nonce=p4-c8-i263': 1}}",
+        "/api/large-nostore: observed 92, expected 100",
+        "/docs/small-nostore: observed 57, expected 60",
+        "/api/small-miss: observed 55, expected 60",
+        "/api/expired: observed 37, expected 40",
+        "/docs/large-nostore: observed 37, expected 40"
+      ],
+      "dispatched": 400,
+      "errors": 22,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 22
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 22
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 22,
+      "origin_requests": 278,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5900000000000034,
+          "observed_peak_rss_bytes": 48603136
+        },
+        "gateway": {
+          "cpu_seconds": 0.24000000000000005,
+          "observed_peak_rss_bytes": 27910144
+        },
+        "origin": {
+          "cpu_seconds": 0.12,
+          "observed_peak_rss_bytes": 34332672
+        }
+      },
+      "tool_errors": 22,
+      "transport_errors": 0,
+      "useful": 378
+    },
+    {
+      "arm": "baseline",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-baseline/batch-c32.json",
+      "batch_sha256": "e6f01f99694e2144f74d5f606cc172bf16e4f0f6a085614fac8ea61f92881b6d",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": false,
+      "count_errors": [
+        "exact origin targets/counts mismatch: {'extra': {}, 'missing': {'/api/large-nostore?nonce=stable': 31, '/docs/large-nostore': 12, '/docs/small-nostore': 17, '/api/expired?nonce=p4-c32-i43': 1, '/api/small-miss?nonce=p4-c32-i11': 1, '/api/expired?nonce=p4-c32-i17': 1, '/api/small-miss?nonce=p4-c32-i3': 1, '/api/expired?nonce=p4-c32-i35': 1, '/api/small-miss?nonce=p4-c32-i41': 1, '/api/expired?nonce=p4-c32-i5': 1, '/api/expired?nonce=p4-c32-i40': 1, '/api/small-miss?nonce=p4-c32-i38': 1, '/api/small-miss?nonce=p4-c32-i68': 1, '/api/expired?nonce=p4-c32-i119': 1, '/api/small-miss?nonce=p4-c32-i152': 1, '/api/small-miss?nonce=p4-c32-i142': 1, '/api/expired?nonce=p4-c32-i150': 1, '/api/small-miss?nonce=p4-c32-i163': 1, '/api/expired?nonce=p4-c32-i145': 1, '/api/expired?nonce=p4-c32-i155': 1, '/api/small-miss?nonce=p4-c32-i141': 1, '/api/expired?nonce=p4-c32-i168': 1, '/api/small-miss?nonce=p4-c32-i176': 1, '/api/small-miss?nonce=p4-c32-i248': 1, '/api/small-miss?nonce=p4-c32-i252': 1, '/api/small-miss?nonce=p4-c32-i278': 1, '/api/small-miss?nonce=p4-c32-i305': 1}}",
+        "/api/small-miss: observed 46, expected 60",
+        "/api/large-nostore: observed 69, expected 100",
+        "/docs/large-nostore: observed 28, expected 40",
+        "/api/expired: observed 30, expected 40",
+        "/docs/small-nostore: observed 43, expected 60"
+      ],
+      "dispatched": 400,
+      "errors": 84,
+      "failed_rpc_messages": {
+        "Upstream operation timed out; check the service and retry.": 84
+      },
+      "failed_sample_errors": {
+        "RPC/tool error or empty result": 84
+      },
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 84,
+      "origin_requests": 216,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5399999999999991,
+          "observed_peak_rss_bytes": 49352704
+        },
+        "gateway": {
+          "cpu_seconds": 0.20999999999999996,
+          "observed_peak_rss_bytes": 33415168
+        },
+        "origin": {
+          "cpu_seconds": 0.10000000000000003,
+          "observed_peak_rss_bytes": 34988032
+        }
+      },
+      "tool_errors": 84,
+      "transport_errors": 0,
+      "useful": 316
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-candidate/batch-c1.json",
+      "batch_sha256": "77710989852819a851714e7c5829f3732f719b4f357ba651f2bb881b1a348156",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 1,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.5899999999999999,
+          "observed_peak_rss_bytes": 49008640
+        },
+        "gateway": {
+          "cpu_seconds": 0.24,
+          "observed_peak_rss_bytes": 24547328
+        },
+        "origin": {
+          "cpu_seconds": 0.12000000000000002,
+          "observed_peak_rss_bytes": 33849344
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-candidate/batch-c8.json",
+      "batch_sha256": "22cc45771b853d11e2aba281516a57081d70431567fc75908a5feda8600f3dd8",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 8,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6099999999999994,
+          "observed_peak_rss_bytes": 48701440
+        },
+        "gateway": {
+          "cpu_seconds": 0.24000000000000005,
+          "observed_peak_rss_bytes": 27037696
+        },
+        "origin": {
+          "cpu_seconds": 0.13,
+          "observed_peak_rss_bytes": 34242560
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "batch_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-candidate/batch-c32.json",
+      "batch_sha256": "6dbbfb1254774cbfc01b9496ba9024b6eafe33c1f82ad2ab78ed3cb546357dcc",
+      "comparison": "v0.2.9",
+      "completed": 400,
+      "concurrency": 32,
+      "contract_ok": true,
+      "count_errors": [],
+      "dispatched": 400,
+      "errors": 0,
+      "failed_rpc_messages": {},
+      "failed_sample_errors": {},
+      "not_offered": 0,
+      "offered": 400,
+      "origin_authority_violations": 0,
+      "origin_extra_count": 0,
+      "origin_missing_count": 0,
+      "origin_requests": 300,
+      "pair": 5,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_seconds": 0.6199999999999974,
+          "observed_peak_rss_bytes": 49164288
+        },
+        "gateway": {
+          "cpu_seconds": 0.25,
+          "observed_peak_rss_bytes": 31625216
+        },
+        "origin": {
+          "cpu_seconds": 0.12999999999999995,
+          "observed_peak_rss_bytes": 34766848
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    }
+  ],
+  "count_summary_service_cell_and_wal_checks": "passed",
+  "evidence_root": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210",
+  "groups": [
+    {
+      "arm": "candidate",
+      "comparison": "preflight",
+      "completed": 400,
+      "concurrency": 1,
+      "dispatched": 400,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 400,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "comparison": "preflight",
+      "completed": 400,
+      "concurrency": 8,
+      "dispatched": 400,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 400,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "candidate",
+      "comparison": "preflight",
+      "completed": 400,
+      "concurrency": 32,
+      "dispatched": 400,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 400,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 400
+    },
+    {
+      "arm": "baseline",
+      "comparison": "v0.2.8",
+      "completed": 2000,
+      "concurrency": 1,
+      "dispatched": 2000,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 2000
+    },
+    {
+      "arm": "baseline",
+      "comparison": "v0.2.8",
+      "completed": 2000,
+      "concurrency": 8,
+      "dispatched": 2000,
+      "errors": 107,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 107,
+      "transport_errors": 0,
+      "useful": 1893
+    },
+    {
+      "arm": "baseline",
+      "comparison": "v0.2.8",
+      "completed": 2000,
+      "concurrency": 32,
+      "dispatched": 2000,
+      "errors": 416,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 416,
+      "transport_errors": 0,
+      "useful": 1584
+    },
+    {
+      "arm": "candidate",
+      "comparison": "v0.2.8",
+      "completed": 2000,
+      "concurrency": 1,
+      "dispatched": 2000,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 2000
+    },
+    {
+      "arm": "candidate",
+      "comparison": "v0.2.8",
+      "completed": 2000,
+      "concurrency": 8,
+      "dispatched": 2000,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 2000
+    },
+    {
+      "arm": "candidate",
+      "comparison": "v0.2.8",
+      "completed": 2000,
+      "concurrency": 32,
+      "dispatched": 2000,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 2000
+    },
+    {
+      "arm": "baseline",
+      "comparison": "v0.2.9",
+      "completed": 2000,
+      "concurrency": 1,
+      "dispatched": 2000,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 2000
+    },
+    {
+      "arm": "baseline",
+      "comparison": "v0.2.9",
+      "completed": 2000,
+      "concurrency": 8,
+      "dispatched": 2000,
+      "errors": 104,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 104,
+      "transport_errors": 0,
+      "useful": 1896
+    },
+    {
+      "arm": "baseline",
+      "comparison": "v0.2.9",
+      "completed": 2000,
+      "concurrency": 32,
+      "dispatched": 2000,
+      "errors": 415,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 415,
+      "transport_errors": 0,
+      "useful": 1585
+    },
+    {
+      "arm": "candidate",
+      "comparison": "v0.2.9",
+      "completed": 2000,
+      "concurrency": 1,
+      "dispatched": 2000,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 2000
+    },
+    {
+      "arm": "candidate",
+      "comparison": "v0.2.9",
+      "completed": 2000,
+      "concurrency": 8,
+      "dispatched": 2000,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 2000
+    },
+    {
+      "arm": "candidate",
+      "comparison": "v0.2.9",
+      "completed": 2000,
+      "concurrency": 32,
+      "dispatched": 2000,
+      "errors": 0,
+      "not_offered": 0,
+      "offered": 2000,
+      "refusals": 0,
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "useful": 2000
+    }
+  ],
+  "healthy_c1": [
+    {
+      "candidate_gain_ms_by_pair": [
+        0.2133329999196576,
+        -0.013000999388168566,
+        -0.1679419983702246,
+        -0.3534639999998035,
+        -0.00034799995773937553
+      ],
+      "comparison": "v0.2.8",
+      "pooled_p50_ms": {
+        "baseline": 7.416286000079708,
+        "candidate": 7.42127299963613
+      },
+      "scoped_improvement_eligible": false
+    },
+    {
+      "candidate_gain_ms_by_pair": [
+        0.2363699986744905,
+        -0.060168000345584005,
+        -0.004001001798314974,
+        -0.15467399862245657,
+        0.0328779988194583
+      ],
+      "comparison": "v0.2.9",
+      "pooled_p50_ms": {
+        "baseline": 7.435562998580281,
+        "candidate": 7.407129000057466
+      },
+      "scoped_improvement_eligible": false
+    }
+  ],
+  "identity_and_cleanup": {
+    "build_tree_rows_checked": 430,
+    "execution_files_checked": 7,
+    "historical_input_files_checked": 7,
+    "historical_profiles_missing_at_service04_start_and_exit": [
+      "/tmp/reify-chromium-604139c4-6a87-4ada-9f61-1cc04e334da7",
+      "/tmp/reify-chromium-66d3428f-f44e-4b1a-959c-2fcbf9747bbd",
+      "/tmp/reify-chromium-6f78d76c-6ea0-4406-a2f0-0c5dc2975605",
+      "/tmp/reify-chromium-7b176cd9-d710-4cc4-a506-c1df323b148b",
+      "/tmp/reify-chromium-c67060d5-7724-4d62-a01e-1391d0a2896d",
+      "/tmp/reify-chromium-ecda34f7-718a-48e1-b16c-f9afade0df66"
+    ],
+    "limits": [
+      "Intermediate patch checkpoints were not reconstructed or re-executed in this audit.",
+      "Cleanup and lock checks describe retained execution-time receipts, not current live process or lock state."
+    ],
+    "preflight_tree_rows_checked": 44,
+    "preserved_partial_directories_checked": 57,
+    "preserved_partial_files_checked": 756,
+    "profiles_match": {
+      "temp-profiles-after-preflight-service-04.json": true,
+      "temp-profiles-after-service-04.json": true,
+      "temp-profiles-after-v028-service-04.json": true,
+      "temp-profiles-at-exit-service-04.json": true
+    },
+    "release_chain_verified": true,
+    "release_result_hash_reproduced_by_removing_three_post_probe_fields": true,
+    "root_content_differences": [
+      {
+        "candidate_sha256": "7883bc99a30adb76e12a4a7087aa5af9ee425aaee44736ef632c8eda53275414",
+        "path": "scripts/benchmark-production-mixed.py",
+        "root_sha256": "34aa612161ff48915a58032d04c0f40086d91a36c400d2f1b15e249b8487d6ae"
+      },
+      {
+        "candidate_sha256": "36fdc3bd5185a182386145c61e9bb5286816347f4e1eea65c33006c0fdb11f00",
+        "path": "scripts/test-benchmark-production-mixed.py",
+        "root_sha256": "c46780c4a407f42ffb9d2a166a79b2c9b197fae07c2b747c11a3bb38f7e5c3cf"
+      }
+    ],
+    "root_mode_differences": [
+      {
+        "candidate_mode": 420,
+        "path": "reify_benchmark_matrix.png",
+        "root_mode": 438
+      },
+      {
+        "candidate_mode": 420,
+        "path": "reify_benchmark_matrix.svg",
+        "root_mode": 438
+      },
+      {
+        "candidate_mode": 420,
+        "path": "reify_tradeoff_curve.png",
+        "root_mode": 438
+      },
+      {
+        "candidate_mode": 420,
+        "path": "reify_tradeoff_curve.svg",
+        "root_mode": 438
+      }
+    ],
+    "run_integrity": [
+      {
+        "run": "candidate-preflight-02",
+        "sha256": "a32af7f69fb13c675c88353246c0efcf7a27769609e34ac0f5d1259261bef492",
+        "verified_independently": true
+      },
+      {
+        "run": "release-v028-measure-04",
+        "sha256": "a32af7f69fb13c675c88353246c0efcf7a27769609e34ac0f5d1259261bef492",
+        "verified_independently": true
+      },
+      {
+        "run": "release-v029-measure-04",
+        "sha256": "fcb68db179e89b2b00771e10183a2df0e19f49fb24bdb99b45def3974b5ff42f",
+        "verified_independently": true
+      }
+    ],
+    "sealed_identities": [
+      {
+        "binary_sha256": "cd33a179da2aef057be95de600b82bafffbec82a31630eda5b4a66d763dd1368",
+        "cargo_artifact_fresh": false,
+        "immutable_snapshot_sha256": "389b1bd0d7ec2b503bc0f15890b8550f4801075eb24cd216f76363d83baa179c",
+        "receipt_path": "$HOME/.t3/worktrees/reify/perf-mixed-api-document-suite/private/production-20261209-attempt-02/reify-v0.2.8-receipt.json",
+        "receipt_sha256": "165801fa0e52e9ba753bd828a5de3471243208a8ae5ba7a0ac421ffa202c634e",
+        "source_archive_sha256": "6abcf9bc1b55f90251d269c7ae12951567942ba13660a9fb4d9a27996c8181cf",
+        "source_files": 358,
+        "source_tree_sha256": "4ce6e1b709502d0bf85e19a6e277babab3815aa765147b561a5972d3a57fd3d0",
+        "tar_members": 444
+      },
+      {
+        "binary_sha256": "256d37eee29bff32533b5c77fb8a5b372a7f3799fa23c556c768334004d526b2",
+        "cargo_artifact_fresh": false,
+        "immutable_snapshot_sha256": "5e067cf59363338027dbe40a4dc24ed56b95c8a2ca1f387d507f125c357218ad",
+        "receipt_path": "$HOME/.t3/worktrees/reify/perf-mixed-api-document-suite/private/production-20261209-attempt-02/reify-v0.2.9-receipt.json",
+        "receipt_sha256": "feacb229a3cc4d58623a7a73bd43b844ba0ce7bd2844111325a0b064d9c4183e",
+        "source_archive_sha256": "b68998f77007b89b407230482b245e1ae7b3a8fcb9a54695c710e1d4e5560120",
+        "source_files": 412,
+        "source_tree_sha256": "4db55d354e19de92e44253082c05bb337c09f6d1cf9c5f4bd9d93745ab04f65b",
+        "tar_members": 505
+      },
+      {
+        "binary_sha256": "b2f447c43a7d70901a0a4f953a6de90788ecbdc82f35b3a7f998f3883cb90591",
+        "cargo_artifact_fresh": false,
+        "immutable_snapshot_sha256": "b50031c6adbc1f5cabe276a28453e1ecb348f0978fdc3bbb604fb61d0892fae3",
+        "receipt_path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-build-03/receipt.json",
+        "receipt_sha256": "df51bdbf3f3307b0921505ce186516e7680d9e9926db7c9be562b18c14b3309a",
+        "source_archive_sha256": "0e9f2e63756e34207b3ff8f45bec26427300b84674ea9e7e99301117dc6a3300",
+        "source_files": 421,
+        "source_tree_sha256": "bf54046d5884854d358a17eb817ef82f69a42e4373ca6ec27a2eb5fa1f2e06ed",
+        "tar_members": 515
+      }
+    ],
+    "sessions": [
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "907ea015b936b20ce4325b5a985441812bb11a9a740a063e459ed751aa5d2a46",
+        "lifecycle_sha256": "d365c83e75b67890bc0ebb7c83b30de5cea524b2144f607ba212e1be6f680614",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/pair1-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "aa78873ceb6b87754f9718234ef6c4ef79f2a202234239fa58a3b8bd80683795",
+        "lifecycle_sha256": "3e046159609b5e8068a09e655342152e91c891df71dd97b34a0bcf7d07f21ce8",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "88134ac339a88a8118a4b3276819a9edb9d1719243201321484cf21b0fcbea92",
+        "lifecycle_sha256": "4a9a21ca1c24f7f880e88ec350524a453822f05ea60d42ce5a36310d3c7b56a6",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "d7d6a33892eca1b3d4e8f45e9f4fd9121528755230356dc1228c6ef2b4351841",
+        "lifecycle_sha256": "aec477822088d33b0801a4c02ada01f21e4c00215e27e6129300b55b2f1b59a7",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "b053eeef9c67b226df4e13d255993f2142cbd34ad3a02c3ead23b31d7a9b659a",
+        "lifecycle_sha256": "d7477cd1bc5a36181eb94cf8efe3c22edaf76b93240cf7ea1caf8cf43f7de0cc",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "f58583e073b84b4f6dad0076f4610eb53b744410e8ada9d4f34543e9901da59a",
+        "lifecycle_sha256": "fe125a1b010f62da16fc707443fc0d4bd7e46fad8a16efdb6e887fb7c40c89f0",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "9075875268de1b9f043aabfe2f9bfb1036f2f8628ebc90b6932a3ff70de5f769",
+        "lifecycle_sha256": "cfb8c4f69fbd15f148ec032461ce7ba9fc4f6a8ad2b4b136156d5d66958003a6",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "c50571844ed55e3283716c2f493d1b568ab16556348ad0c6a6f8b0ebb61cb81b",
+        "lifecycle_sha256": "0cc3eb60bd49e5ef2ca6f9eeea531a6e399e4c546156b34d9916a2126cd3d850",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "d59edda64e71b7fda3924f5f310f5ad092f6cabea4151dad9564cf59e6388075",
+        "lifecycle_sha256": "6f742d4b4b434659684245ce0a46f644e193ce1574193e56a5d50512db198505",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "874bcf1dcb1e20761221cca22418b1ee6761ace311e413df236dc468449e7d1b",
+        "lifecycle_sha256": "8536bd8fcc67adfaf542793a4839566581dd249ff0d0531a2a406814cf5340a9",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "2e2bcf8500e8b81415b73075a8b10d4cbaa3c64279cebdc216b12f734a492269",
+        "lifecycle_sha256": "9b1313c392f368be7caa3c0f397eef0b3ddac1526d3dff395d73de5f6f45439a",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "c0137493e3706e8488ae55e1dfa4968984b589cc5531739922157affd2fa758d",
+        "lifecycle_sha256": "c057697eb9149094136bc44599b5dc34bc481a6352c9836ad1e0b5c448a1b57f",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "e44908251dfd1069e38ff6f64b35d82807d06216a7aad3fdacf4410452d3bcba",
+        "lifecycle_sha256": "cd6a7f2f6bb3f412d95a5d548e334f77ee1ba3fa04c3a0a1957aa6f809faef45",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "debf3927d34bbe1258438e49cfab12099ed66b67a28a6280c0f3a123160bf3da",
+        "lifecycle_sha256": "8468050ee5dc17eef520c26d626e6ecee57d0107ef54194748652a2465df4396",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "eabb646b9b6a6df31c7900d9bbbab0b82bfd7f5d9ffa40498dbb6347740cad47",
+        "lifecycle_sha256": "fe20a086b34f4a24e8251bd466be5a4151d08aa0b5cc3cd73d0dee2ab87037ef",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "0c9031b6f7496d1ac4e6f338c59a20835240e61097bc26ee51935ea50288842e",
+        "lifecycle_sha256": "d946771ea9d5b0a9670d7f5d054bd2753e916d077b5aecf979b205339aa313e4",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "bc697bc53c1d8ab8500d916dc5d4256d75ba329180654c7d885a8011d9def8e5",
+        "lifecycle_sha256": "db4345da28720b9f3dfa5017b2d71eb2bd5943c0d3b8d58e01d53810634d0097",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "61670a1fbe6d4a1c9844e1f7c2e0db310db4cc33172aa9e7e5ef8ae1fd7b5699",
+        "lifecycle_sha256": "c1267886a6da528d81b08b3151f34f413b3c68ab5bc342f08f26e77fd9e962ea",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "4174f0477d6d00b60513453c772785eca964b5d6fd8a99e73bac9f74168f0dd2",
+        "lifecycle_sha256": "9fc5041cb648cc4acb28e00a6f36fdbd8af7f4bb10e263cf4c6d23609e77dcbd",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-candidate"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "52d02925217424427e69d60c4e5c9ac098fb57f0191c34e8d052cd57519e788f",
+        "lifecycle_sha256": "153ec0e535f7540f9395d73fe3273a4dc89edec248c6caac2d58bdf734fce611",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-baseline"
+      },
+      {
+        "cleanup_ok": true,
+        "controls_sha256": "fa032f01fabf11487c467e59427708ee5575c6b99d295ac4bf3e60ff9da2c460",
+        "lifecycle_sha256": "cfb55d33c95acb505c2ff8e012aaa290d32e899b0ff7aadb144e360647acd045",
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-candidate"
+      }
+    ],
+    "static_input_count": 36,
+    "static_input_hashes_match_recorded_before_grant_and_freeze": true,
+    "static_inputs": {
+      "baseline_v028": {
+        "path": "$HOME/.t3/worktrees/reify/perf-mixed-api-document-suite/private/production-20261209-attempt-02/bin/reify-v0.2.8",
+        "sha256": "cd33a179da2aef057be95de600b82bafffbec82a31630eda5b4a66d763dd1368"
+      },
+      "baseline_v028_receipt": {
+        "path": "$HOME/.t3/worktrees/reify/perf-mixed-api-document-suite/private/production-20261209-attempt-02/reify-v0.2.8-receipt.json",
+        "sha256": "165801fa0e52e9ba753bd828a5de3471243208a8ae5ba7a0ac421ffa202c634e"
+      },
+      "baseline_v029": {
+        "path": "$HOME/.t3/worktrees/reify/perf-mixed-api-document-suite/private/production-20261209-attempt-02/bin/reify-v0.2.9",
+        "sha256": "256d37eee29bff32533b5c77fb8a5b372a7f3799fa23c556c768334004d526b2"
+      },
+      "baseline_v029_receipt": {
+        "path": "$HOME/.t3/worktrees/reify/perf-mixed-api-document-suite/private/production-20261209-attempt-02/reify-v0.2.9-receipt.json",
+        "sha256": "feacb229a3cc4d58623a7a73bd43b844ba0ce7bd2844111325a0b064d9c4183e"
+      },
+      "builder": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/build-candidate-04.py",
+        "sha256": "14a5eb8f0763f13153852b5648fddf4a4741c304237680735721a25aec785226"
+      },
+      "chromium": {
+        "path": "$HOME/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome",
+        "sha256": "377a9fc07b495c3b8d0ab8ec1fdfd153641759f9756fea34d8dfce4de82f5025"
+      },
+      "composite_archive": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/candidate-composite-03/candidate-source.tar",
+        "sha256": "0e9f2e63756e34207b3ff8f45bec26427300b84674ea9e7e99301117dc6a3300"
+      },
+      "composite_base_archive": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/base-v0.2.9.tar",
+        "sha256": "b68998f77007b89b407230482b245e1ae7b3a8fcb9a54695c710e1d4e5560120"
+      },
+      "composite_freeze": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/candidate-composite-03/freeze-receipt.json",
+        "sha256": "5a77c85060c952b4f7ee4d81d5abf146065a61e9e5a585ee941993651f8c598a"
+      },
+      "composite_patch": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/candidate-composite-03/umask-replay-correction.patch",
+        "sha256": "b8a09f04a568d456dd3799b7bae6cc503325fda800ae99adfe844193e0c2377d"
+      },
+      "composite_sidecar": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/candidate-composite-03/candidate-source.json",
+        "sha256": "4769958cfc1ecd46f776df0d3b13952884363062a9498ead1b2e40fcad9df1c9"
+      },
+      "contracts": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/scripts/test-benchmark-production-mixed.py",
+        "sha256": "36fdc3bd5185a182386145c61e9bb5286816347f4e1eea65c33006c0fdb11f00"
+      },
+      "correction_manifest": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/umask-replay-correction-01.json",
+        "sha256": "dbff1970a3ecad342c4843b0ab5a046d7bb1ce72f62cdb78ee62ca1934ad4e1c"
+      },
+      "correction_patch": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/umask-replay-correction-01.patch",
+        "sha256": "b8a09f04a568d456dd3799b7bae6cc503325fda800ae99adfe844193e0c2377d"
+      },
+      "flock_binary": {
+        "path": "/usr/bin/flock",
+        "sha256": "be9c4d0e6da4a3545caf09ac5347f8ea4f48af0bdb4383de9339c05ee5d0650d"
+      },
+      "harness_v4_patch": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/harness-integration-v4.patch",
+        "sha256": "ab5b9d0505a34afa019d0824637d3da5f2c7ef0b208b4405a0c0daccdcd5b0b4"
+      },
+      "matrix_engine": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/measurement-service-03.py",
+        "sha256": "87b82f14c8d66cc918d6c420230babf6487f241d73388bf943b7ea432ffd735c"
+      },
+      "prior13_patch": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/prior13-integration.patch",
+        "sha256": "679af9ec035d8a1f301aadd7510c45e45215fca1baaf142deba8cfb95531ac09"
+      },
+      "prior_partials_manifest": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/prior-partials-manifest-service-03.json",
+        "sha256": "d063e8d0ba0938f1cb87c1ab2c545dc8aebd5b6247ddd93a2aa7d6644fde40f9"
+      },
+      "prior_profiles": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/historical-profiles-after-rerun.json",
+        "sha256": "c293aa475aca63f90a630737a8d34fe7ebcc4c88bae4cbcc94c548b25b19cd8a"
+      },
+      "profile_before": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/temp-profiles-before-service-04.json",
+        "sha256": "6c2c803d5a7e8fbccaded2cd1be0656f14a45e36ac804e032975d09b615f0ff8"
+      },
+      "protocol": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/protocol.md",
+        "sha256": "831c3afdffb91029ed319de5b4022214d8341c5568e7664e811d6ebda81e1929"
+      },
+      "python_runtime": {
+        "path": "/usr/bin/python3.14",
+        "sha256": "2f02aa4f93265e0ad19d8ffaaef9703d515921c14474a451b8e2d83c583ca233"
+      },
+      "regression_release": {
+        "path": "$HOME/.t3/worktrees/reify/perf-latency-cause-20261210/private/latency-cause-20261210/resource-release.json",
+        "sha256": "72f36329418e530fc442c908b0f4a0664ecd15b9c14580a471360f49936aa22a"
+      },
+      "regression_status": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/regression-status.md",
+        "sha256": "6e55f154a636eb8308c387b0d0464de5bfc8410f624e2897d625458814fa70fb"
+      },
+      "runner": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/scripts/benchmark-production-mixed.py",
+        "sha256": "7883bc99a30adb76e12a4a7087aa5af9ee425aaee44736ef632c8eda53275414"
+      },
+      "runtime_patch": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/runtime-integration.patch",
+        "sha256": "b0b2375bbbf1af35f5e81b5b246de3ec2fb7276f53053dc7d315f12b4ca1e32c"
+      },
+      "runtime_release": {
+        "path": "$HOME/.t3/worktrees/reify/fix-admission-speed-20261210/private/runtime-admission-20261210-attempt01/release-receipt.json",
+        "sha256": "548c9cdd7e81fbf865df119af6304378576408c305f66336a507cb8de435b26e"
+      },
+      "runtime_status": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/runtime-status.md",
+        "sha256": "d941b6fc68218e09ffb63e0a62e6833283ab672c985a004c5ec75d0944f8e529"
+      },
+      "service": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/measurement-service-04.py",
+        "sha256": "8ad79f198ed6640d79ab98d0e93941a74b041e5e7eb3824d4bb767158376c516"
+      },
+      "service03_diagnosis": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/measurement-service-03-diagnosis.json",
+        "sha256": "c748e6eddb281f45362ddda71182373c0770577bddc2f6d266fa80cc14454a49"
+      },
+      "service03_release": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/measurement-service-03-resource-release.json",
+        "sha256": "e6a45f083566439666ba7e2fc2d9029da913d57521f1e0b912eb3f8fb349d98c"
+      },
+      "service_contract_log": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/measurement-service-04-contract-tests-04.log",
+        "sha256": "7d4439d8fb56f039365ab576e3884d90419ee343ad0fc4eef5a20476f7377d62"
+      },
+      "service_contracts": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/test-measurement-service-04.py",
+        "sha256": "39cdcc26d2f95fd1f7213feb6e7830cc32a9f46048011a4ed2ac0e9515c43e33"
+      },
+      "service_unit": {
+        "path": "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/reify-measurement-04.service",
+        "sha256": "06438579e82e4bcd4ffd1aed10bd6054750c24fec8b581af46504f25e82e6edc"
+      },
+      "source_before_manifest": {
+        "path": "$WORKSPACE/target/reify-evidence/production-speed-20261210/source-before.json",
+        "sha256": "d48931f0a606780c59ec5bd00f6281a8749256bcce74afe736e95bdcf8dff5f5"
+      }
+    }
+  },
+  "manifest": {
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/integrity-final.json": "a32af7f69fb13c675c88353246c0efcf7a27769609e34ac0f5d1259261bef492",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/metadata.json": "dee1f1c0b54e9d1c76993958c4d1358b11ee84fd2217cc47830833396a76b2d7",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/pair1-candidate/batch-c1.json": "18431a89a3f2f198b27418748ddb4499fb086c94536cf1b212c852349b42907d",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/pair1-candidate/batch-c32.json": "64c7a153f92ffd7549e1cc6dddece406077f677b6e7c15d964a683ab1545e0f1",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/pair1-candidate/batch-c8.json": "9b612b86717a41596e1947bba7cd2a39bcf247305a61294e43b30e5bd397fdc3",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/candidate-preflight-02/summary.json": "1f4a904b18ba7e8a7bd8a9f93c0277ad8144d1994fa0be47fe26655c9737f253",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair1-baseline-c1-complete.json": "260aed63136a6753295ebdaf67e31150286578c023ca668ab850d1a0ae97e7b9",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair1-baseline-c32-complete.json": "73277485f88708093daf8a82bd2f6857a42cb0a309027c78887a059fdc642be8",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair1-baseline-c8-complete.json": "b1644c169787124556c1423931ed748eb9b1ba5ea28d9142277eb189202c4b91",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair1-candidate-c1-complete.json": "b3f1c6540375035ac7f878ab755c5de237629c6f84714651715240dcd6de2dbb",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair1-candidate-c32-complete.json": "b3557303d4c7f649533087576923dd24dc722cbe6db7486b929b425e75885704",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair1-candidate-c8-complete.json": "32639e1692a12cef6accc8e32af647cebbc95250094069dfbb7b3531fbd1f388",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair2-baseline-c1-complete.json": "c30aaa81a3e9d71e65a6217e6440aaf867a00524f46fb5e2f7176e4ac3a3c4bf",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair2-baseline-c32-complete.json": "2f189568c6e4ee2ac9e744382e4ae84f681f1801c8712097de5eabfb8a57a273",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair2-baseline-c8-complete.json": "0ef8d09683a5d2705003a0f817158d891b1d94275ba5083f80233b467a65c0e0",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair2-candidate-c1-complete.json": "10448216943dbc2833f0a97071b76b5e862c249538db16361afa18b057f69a7d",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair2-candidate-c32-complete.json": "90de34e961462bbc5fd93932100e14a924e5c647d52595ec150849f3faa2c619",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair2-candidate-c8-complete.json": "1035b1f9b64f7ffbe9c62568a586dbd34c394ae0b563d943d009f0402cd0e47d",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair3-baseline-c1-complete.json": "4af864f54f431535d479ddb5deb364a1c146b4291f3f262d1141c502dd1b73b5",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair3-baseline-c32-complete.json": "5efbe5ddbd4fb1a4bf48da61eef910495a79abc03357b03f617b8c163bc159d3",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair3-baseline-c8-complete.json": "e444bc6b185061750267d8ae5d3e4fafe9284ef6bf8ad9154cab98138755bb20",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair3-candidate-c1-complete.json": "596205e8128f89b6abd5b8240bb33d3df258594c4252bfa5196cb8ccb53e2c5a",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair3-candidate-c32-complete.json": "206c0568393f3cce9da2c3d6d7dcd31e12cd89c245ada1af5d8972e84312e1c6",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair3-candidate-c8-complete.json": "7727d0115117d4709d012c789e6485821138682fd54736d208fdbb3fe96df4ca",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair4-baseline-c1-complete.json": "dcbed039e2bd010b66769ced1721cbba115cfd9877cdcb15d47ed0e3f39aaa51",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair4-baseline-c32-complete.json": "e7226e4e64ba1acf3e7ddbf855dd12548b6daa39a6fb699c8ca3f66415871c96",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair4-baseline-c8-complete.json": "da3408080e5be234f4f87c47d038c1dd285ab64eb9a4cc49851769f8ed8756c8",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair4-candidate-c1-complete.json": "ef1261174cd269271b17e5f894b64b0e94bd10b2b2b77786a0c2953d748150e6",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair4-candidate-c32-complete.json": "421b461db91d120f65e12b1d7a71ed7794d5b1621e87b086a9b7e575ddaab6d3",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair4-candidate-c8-complete.json": "a05babbc267985dc45805f24171759a36740c2253618972d574fc9e7941cff58",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair5-baseline-c1-complete.json": "2c21579f5ddede5b3c1fd9d125fa655b88dc8de98b1875657c442a04cbec899b",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair5-baseline-c32-complete.json": "981ddcde985bd8c10792e4897277d7a9a46bf8b51e9cce2daaf6c149d57c4ee1",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair5-baseline-c8-complete.json": "0031e1ebdf75f963a75605774241b0d30d7ade89d25ec524da84720f0db4a853",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair5-candidate-c1-complete.json": "1a803457d73f172c1c092debfae4a145daba9ee743b05f0a10d62c266b32aee5",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair5-candidate-c32-complete.json": "9e7240d4efe629188f032d95c6ceb02b1735d6d8528846b63908c98a87958895",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.8-pair5-candidate-c8-complete.json": "33bed0838e18e1edf802e1629268d05dbb1ee490b515750e448be7ee3505b594",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair1-baseline-c1-complete.json": "e6dbeb7dbe3736ff92ff7a2dcfb9ddb7940442d4319637e7b29d3537c92b2567",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair1-baseline-c32-complete.json": "c8488ad7aed3b877548269bcb1d8da8e55504c38d63553beddcb21a952023e2e",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair1-baseline-c8-complete.json": "b46d937466ba71392661c9c58c9788077ea71fa7c128d0bbb52b88f83cc639e8",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair1-candidate-c1-complete.json": "506ae40bc577ded32b73ba1d2263ede1d3403360f6d44c14585ff54612113b4c",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair1-candidate-c32-complete.json": "63f82c47669fcf2aa61c4583d1be7ecab0b654fe06b1b242a4ac1fb1d0562729",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair1-candidate-c8-complete.json": "8ca09cec31955520ffd534b46b3327857df006d9ad8cfc5ce737b18b6619181f",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair2-baseline-c1-complete.json": "6b13d53a67e33092d1dade1c25b3e705fe3df1fbb0ccead115d3b398a67e50bf",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair2-baseline-c32-complete.json": "cf22e4a458031d9c5f7674373ce73085f8942371a5239897b40d6bdcc1acc5bc",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair2-baseline-c8-complete.json": "1f155287d62ab35ced1e8b93894687bf149ab02f4dec0b1642702923eb363854",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair2-candidate-c1-complete.json": "719b4cbaeacb3834b1dd58e8f13e6e765b16cba934d321281d6a3dd9f2297183",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair2-candidate-c32-complete.json": "b7ca3901e17fa7edc4178dbf7cc49b1a24f7774905f4025dc8abc0a1c46b5b77",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair2-candidate-c8-complete.json": "9b1b5bb05f4ff2d6fa825f45c0aa429eca2db7e4f6341e52c0ad78ca5512142d",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair3-baseline-c1-complete.json": "4f65b2f386525e0ac6403abfad3646948a2a8ca0b3c89c6393783d78bd62d341",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair3-baseline-c32-complete.json": "d7051d06b1101a390a6651e8d51577b228c350d386c5ad64d91a4cb00e32aa5c",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair3-baseline-c8-complete.json": "060bf6516b2a8ccf842e4d1b700557f4386940ab521eef7969ecfba5157eed98",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair3-candidate-c1-complete.json": "9058de2ff9eb184cd29b311b5909bc5abfa35e0df873268005e16d0ce92c658b",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair3-candidate-c32-complete.json": "d0c5deddacb8ae670c79be02caa05d6456f3c6c8faea5bec0f859b573485b9c4",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair3-candidate-c8-complete.json": "40df833afc64ec87573671b6308bc489c57ebb9b4f4adafe8390d5cb3261e477",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair4-baseline-c1-complete.json": "18894adc7d436b5c7979377e410d0bf26ec9f89ea2be54c8f70c51bc37ca11c6",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair4-baseline-c32-complete.json": "08ff73853fdd74be1a6553d05afa45efd82fd83eee34d9b41b5a1a93255c9a35",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair4-baseline-c8-complete.json": "58bd5bc574424f45966bace8fc9de0fb62e0e1f5cadf59a3b903248303d7219f",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair4-candidate-c1-complete.json": "129faacbb787177410fbca2d506117c0882df7ae65029f27e318d17787404a18",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair4-candidate-c32-complete.json": "eb70f6a53f72fa3316ce34179450b97cb20de18cb4455fd1134a03b4b9d8564f",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair4-candidate-c8-complete.json": "afbd9ced88f2433bede3d15cf046ef031f63c3302c0486ae0d20662f811a65b1",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair5-baseline-c1-complete.json": "06b12f2770c02ef6439e37fbbac97d7b471f0071924bf96903534f3adff1127d",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair5-baseline-c32-complete.json": "e328068e7f928e0ea32e404c2bf51e6deec42eef1faa81212c28de53eedccfdb",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair5-baseline-c8-complete.json": "cae5e90d5ccceb33e68eafb6a8f04a6163b489d345c16a14aa52adfc69bdac62",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair5-candidate-c1-complete.json": "dec2d916d5a9857ec3c172b19445c401471a8a3a5946e17a0b24095ea53204be",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair5-candidate-c32-complete.json": "4a9924a8f389030fdfed203e92cf42dcb81b0b789917c4e4a96237ea64b490d7",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-service-04-cell-receipts/v0.2.9-pair5-candidate-c8-complete.json": "997a6aa2ff815a859dee4d2578a0c3a8a0b38f8683521f8194fe48d254568594",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/integrity-final.json": "a32af7f69fb13c675c88353246c0efcf7a27769609e34ac0f5d1259261bef492",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/metadata.json": "8008f1d394dc42dcc5ef3acc0415b83bb3499c5efdbe37ccead112b2ce76058f",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-baseline/batch-c1.json": "153328e626468b0d2f0df110f364c1b4d43303a923015d4fd1aa21a5d98dbb98",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-baseline/batch-c32.json": "aecac06d8a64156432b54e52067293ca614845ee96dc24ca5db603fbc2adfe93",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-baseline/batch-c8.json": "77f5f62449cf74ca18370b724bd6487a8e8027a5d0981c3a3b4f1d5baa010629",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-candidate/batch-c1.json": "75cfd434f077ce4de900285e4cf40186557aff77d0a674eef4f00eaefff6e7d7",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-candidate/batch-c32.json": "b01701a4a8ce0e9fd557d3cf59bb1fabe4145d0773108f5868267c6a223d6206",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair1-candidate/batch-c8.json": "b20964c9d3ac7538b8d215cd229d5b91cde414ce4ba57ab49ed0e2e303d18936",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-baseline/batch-c1.json": "c4594a7aa12d0b8f53f28f1693d5be21b55afe83e6b60af08d72bc3408c5120f",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-baseline/batch-c32.json": "51788d850b3b35ee824168be953c10fc18d54fa21c681709533ab5cf3533159b",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-baseline/batch-c8.json": "92eb6f75563f9f0b7fd1cf48bf5afd93ea1c8efe012b864f31fb5d5ca3c23b01",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-candidate/batch-c1.json": "be8fa02a7473e0a022b64fef91df5831f687c2f405e7bdff069d476b15a34ac4",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-candidate/batch-c32.json": "23e2b709b055652929401c33399ef6d767b1055e46e7f52fb593f4f38787ec68",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair2-candidate/batch-c8.json": "d2ef508eda1fe6f9dfe39edd456c94f6cea06f1d68894427820c82dc0d9689ba",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-baseline/batch-c1.json": "eb70ddba263638dfd9c2eb9a6a0b3eb9637ddf095cf62a6cad5bbb685c6fef44",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-baseline/batch-c32.json": "5cb6ec66c2da2c04994fbd7641136bed8acbbed7a5c251c1777b46a13bca7c96",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-baseline/batch-c8.json": "8842ade5e366c6680bbefd239e6b59d2f469c4e6f10255c1b9f1cd112e82d3ee",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-candidate/batch-c1.json": "24b9d2f989bc18f3df62aa270c24781c5c7a1fcd2f53dbd15a0cb61c095da52c",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-candidate/batch-c32.json": "5bcdb2928c2401d2e6e8e07b15c2e176e6f3f70eadbcaf856a59184b236fd570",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair3-candidate/batch-c8.json": "d728d6f284d64a44066bcfc23f6360945c733bcd5f432cfe66cc59ab982bbf98",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-baseline/batch-c1.json": "21fa64cb6ccb7655b8d1510b4b8dd81c369566f161ac685b246d51c7c92003df",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-baseline/batch-c32.json": "726dd59a4ac069edfe157e378d9e42944f18cb953a80da78d016cc83e67594ab",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-baseline/batch-c8.json": "080be64be697c70bed51a76a6c35deba118ea7903d87fadec39d3e77e7523ee7",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-candidate/batch-c1.json": "f68bd82b238a99548055c4dadf822678118c63dd68f48fd5de9c5252c1341979",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-candidate/batch-c32.json": "1a9b40feb101dfc7a87f477ba011b9438d2e2efe906a958dc923d9a8109b9f4c",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair4-candidate/batch-c8.json": "3ef893ac605f41d0c33ae8a7e79112fc195ef9d7e4cf3d697763e0e06b2947db",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-baseline/batch-c1.json": "4f6f21edbf5262b541d81689ba773437a55e4f3c46a38c8872017e3b49e5cd16",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-baseline/batch-c32.json": "5da39837b9c3d34f4887193346b36bae9976784335c2495bf524eba1db7a3a1e",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-baseline/batch-c8.json": "74d85166785801fba96415650c55c53ba742d0fdbabdc2ec578ef4bcd9f1c728",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-candidate/batch-c1.json": "5b9b80f4893d1d939336f93cf55f515ba7354c7203b34fa780cfeffdd41be159",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-candidate/batch-c32.json": "4106284e15bcc3b7d5109a8e16040e48daf0dad15af10c02371128974a34dcd2",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/pair5-candidate/batch-c8.json": "33a4e5212ddbf532690318da85b006f5893ba1c4b403f8e0c47f7bfa8fd6579f",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v028-measure-04/summary.json": "e9e5eb7c16e21a41fea4e60fbaf9faef8bcd75858d2ec07a689e894c6e3e57e6",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/integrity-final.json": "fcb68db179e89b2b00771e10183a2df0e19f49fb24bdb99b45def3974b5ff42f",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/metadata.json": "9cfdf4f4fee30ad9716b09fe86ce60c1626442542eee33b4214f07c9b44ef334",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-baseline/batch-c1.json": "fe592c3217fd081eb3d258e7969bafd2bfc0335429d61690434019c6fd3d453b",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-baseline/batch-c32.json": "d29c25e6240530bc072abb714f013ad1a0964eb4a9db137bf0988c97094ebb99",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-baseline/batch-c8.json": "529a9edf21c7566caede21f1b3381523c430865c1aa279510a83181b022cec18",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-candidate/batch-c1.json": "fb99749d0c3e4115c00e864a4c7ebafef95285fe9d3a48883cd8e6e29906a14b",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-candidate/batch-c32.json": "b27dbe60a4e01fa36a8ed076272af97e8b1d93ea625b069f54f06a58f19a8bd7",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair1-candidate/batch-c8.json": "3539ad2ca32e326736243809f3800943d9432833d21b196ba3dc3d31391b76ff",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-baseline/batch-c1.json": "80eeb01b2b6edbca21fb2ba0803fba70881c186d0d9c67a67c62e1615c411698",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-baseline/batch-c32.json": "2c990b30265f38e39311f559673d65a91eb63c2af886623c252ab3ac71a34fc9",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-baseline/batch-c8.json": "d8080e252a1f69c44e3c4de7766b84d9522f87009b6b54ab5ca2c415c98bc30f",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-candidate/batch-c1.json": "10076b246e98f5fafac9c274a101d7a53455bc54f534708b72830ddbbf13c260",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-candidate/batch-c32.json": "7b7a352d46c63b705b984478b41a67fb327743031d01e33ef8e8db3a58ef6224",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair2-candidate/batch-c8.json": "e471727b365ec9aeb63997bfb13af83149695bfa52ac4caacad6b9854ba3e0cc",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-baseline/batch-c1.json": "02dc7a01d4a4b5d7316517070476b8f19694ed116fd4c030e00cd64ec4537518",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-baseline/batch-c32.json": "4c2479f7df719ba75d0d4a48578fe90bd5b4d5d24cae501ec9d125a34b3cb3af",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-baseline/batch-c8.json": "a703691eb408315c65969f742ff34987c1997df22c4f85d0dc1c626a0ad45af5",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-candidate/batch-c1.json": "fcc9d156b0b9bcd716bacbe91c194241ffe8ef4a8c3edc8a8b6bad5024ad0898",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-candidate/batch-c32.json": "31ffb83814923d40a4f1889c381bc3a34940491193862c0bfc584ea8d811027e",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair3-candidate/batch-c8.json": "0a84fbb722df36806bd1aa0f2dd203bafeb586d60a5fc86e9ae0fe52eea833e2",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-baseline/batch-c1.json": "dec3efd56d156e7a2fe22e30ee9824b21216e7edad78dc1dfe105f9812986d39",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-baseline/batch-c32.json": "bace2ad9c4e0fed7cfc7398bf96df9426f1ddcd1df2a5a0535f724f310cc36d1",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-baseline/batch-c8.json": "b00d24164cfbbc121572799a4819eab1a2f5846742afe0b0fdd452558e795f5f",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-candidate/batch-c1.json": "575035244fd2e2a499a2a6401a0fd23cc9ad2acbe1d9978ec1016ba8cb75ca82",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-candidate/batch-c32.json": "ab59fe049b93115b5b8b6d2443d405ff6e145ad41e2674913e7bf09261207ff5",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair4-candidate/batch-c8.json": "74ff789028bb87984a650d9b6d008af0c2c809ac81fa5bcb7108186a8026c932",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-baseline/batch-c1.json": "53477b5627c8d7a8389b7042292c64eae556037f0c6a67fd4989d37548a86036",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-baseline/batch-c32.json": "e6f01f99694e2144f74d5f606cc172bf16e4f0f6a085614fac8ea61f92881b6d",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-baseline/batch-c8.json": "10f54319673152dec864aee5dd62f6af119edfaa7e8e2c6b7b38cb04dc98e2d9",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-candidate/batch-c1.json": "77710989852819a851714e7c5829f3732f719b4f357ba651f2bb881b1a348156",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-candidate/batch-c32.json": "6dbbfb1254774cbfc01b9496ba9024b6eafe33c1f82ad2ab78ed3cb546357dcc",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/pair5-candidate/batch-c8.json": "22cc45771b853d11e2aba281516a57081d70431567fc75908a5feda8600f3dd8",
+    "$HOME/.t3/worktrees/reify/perf-zero-error-evidence-20261210/private/production-speed-20261210/release-v029-measure-04/summary.json": "f9aa1d54cdd4cd115cc309523478cb720bb147cec1d5887e205b57b32d324632"
+  },
+  "matrix_cells_audited": 60,
+  "matrix_samples_audited": 24000,
+  "method": "Independent Python stdlib reads of saved receipts. No product execution.",
+  "preflight_cells_audited": 3,
+  "preflight_samples_audited": 1200,
+  "problems": [],
+  "schema_version": 1,
+  "useful_semantics_limit": "Counts recomputed from retained per-request useful flags and digest presence. Successful timed response bodies are not retained, so their full oracle cannot be independently replayed."
+}

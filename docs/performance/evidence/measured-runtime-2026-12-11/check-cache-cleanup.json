@@ -1,0 +1,17 @@
+[
+  {
+    "path": "/tmp/reify-measured-runtime-20261211-checks",
+    "existed": true,
+    "absent": true
+  },
+  {
+    "path": "/tmp/reify-measured-runtime-20261211-gates",
+    "existed": true,
+    "absent": true
+  },
+  {
+    "path": "/tmp/reify-sanitizer-equivalence-20261211",
+    "existed": true,
+    "absent": true
+  }
+]

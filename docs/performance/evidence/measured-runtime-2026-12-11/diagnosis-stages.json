@@ -1,0 +1,80 @@
+[
+  {
+    "admission_wait_s": 10.602595659000007,
+    "client_cpu_s": 0.48,
+    "complete_call_sum_s": 14.502363131997754,
+    "concurrency": 1,
+    "dispatch_headers_s": 1.6510328830000003,
+    "errors": 0,
+    "gateway_cpu_s": 0.18,
+    "origin_requests": 300,
+    "run": "diagnosis-original-origin",
+    "telemetry_contract_ok": "counts checked manually",
+    "useful": 400
+  },
+  {
+    "admission_wait_s": 437.7879646950004,
+    "client_cpu_s": 0.53,
+    "complete_call_sum_s": 441.01826266899843,
+    "concurrency": 32,
+    "dispatch_headers_s": 1.6700664509999985,
+    "errors": 0,
+    "gateway_cpu_s": 0.20999999999999996,
+    "origin_requests": 300,
+    "run": "diagnosis-original-origin",
+    "telemetry_contract_ok": "counts checked manually",
+    "useful": 400
+  },
+  {
+    "admission_wait_s": 112.44408954400006,
+    "client_cpu_s": 0.5299999999999998,
+    "complete_call_sum_s": 115.63512934899425,
+    "concurrency": 8,
+    "dispatch_headers_s": 1.6791514659999986,
+    "errors": 0,
+    "gateway_cpu_s": 0.21000000000000002,
+    "origin_requests": 300,
+    "run": "diagnosis-original-origin",
+    "telemetry_contract_ok": "counts checked manually",
+    "useful": 400
+  },
+  {
+    "admission_wait_s": 12.153111484000007,
+    "client_cpu_s": 0.49,
+    "complete_call_sum_s": 14.503352205997999,
+    "concurrency": 1,
+    "dispatch_headers_s": 1.6553234140000004,
+    "errors": 0,
+    "gateway_cpu_s": 0.18,
+    "origin_requests": 300,
+    "run": "diagnosis-nodelay-origin",
+    "telemetry_contract_ok": true,
+    "useful": 400
+  },
+  {
+    "admission_wait_s": 435.03901973400025,
+    "client_cpu_s": 1.2799999999999998,
+    "complete_call_sum_s": 439.6172424230008,
+    "concurrency": 32,
+    "dispatch_headers_s": 2.068934935999999,
+    "errors": 0,
+    "gateway_cpu_s": 0.41999999999999993,
+    "origin_requests": 300,
+    "run": "diagnosis-nodelay-origin",
+    "telemetry_contract_ok": true,
+    "useful": 400
+  },
+  {
+    "admission_wait_s": 111.28405137600004,
+    "client_cpu_s": 1.25,
+    "complete_call_sum_s": 115.3721136599911,
+    "concurrency": 8,
+    "dispatch_headers_s": 2.0728811330000005,
+    "errors": 0,
+    "gateway_cpu_s": 0.44000000000000006,
+    "origin_requests": 300,
+    "run": "diagnosis-nodelay-origin",
+    "telemetry_contract_ok": true,
+    "useful": 400
+  }
+]

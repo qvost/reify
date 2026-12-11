@@ -1,0 +1,1837 @@
+{
+  "head": "8e0a53dec0157940c7139aeea4dd280410534a0d",
+  "files": [
+    {
+      "path": "Cargo.lock",
+      "sha256": "e4e144e71b1e3d54fb2cae36abad8d3e62f174af87995e646c9d5f35df4f8710",
+      "mode": 420,
+      "bytes": 100286
+    },
+    {
+      "path": "Cargo.toml",
+      "sha256": "109d19182f90c31f35e3a1d12b6e04df187be93f4f739a80601ec9f2ac7b8a5c",
+      "mode": 420,
+      "bytes": 1553
+    },
+    {
+      "path": "bindings/README.md",
+      "sha256": "fa2235b21f1e46d348983b42e9ce54780d57d8d5ca555c89947da7d929c6f267",
+      "mode": 420,
+      "bytes": 14243
+    },
+    {
+      "path": "bindings/common/Cargo.toml",
+      "sha256": "80e87a248abc3bcdf69a93e1925fd24239f2c072ba141b11101f1a005c1ad238",
+      "mode": 420,
+      "bytes": 737
+    },
+    {
+      "path": "bindings/common/src/extraction.rs",
+      "sha256": "a0d6e24d3fea93b0f7e4578d9a13553d2b9d03516a6a3c2ce72f576a24ee694b",
+      "mode": 420,
+      "bytes": 2144
+    },
+    {
+      "path": "bindings/common/src/lib.rs",
+      "sha256": "9b458f24ca15af59ab3055164e86cafe739e71c368e6ae46316eded2e0c6211a",
+      "mode": 420,
+      "bytes": 14369
+    },
+    {
+      "path": "bindings/common/src/probe.rs",
+      "sha256": "e5bd9354c071306a201ab82e43cddc4411044b99104df708325cfc7a5438539c",
+      "mode": 420,
+      "bytes": 15251
+    },
+    {
+      "path": "bindings/common/src/response_cache.rs",
+      "sha256": "fa3daf043a8b4933210ce2b735135510677e0c5a99efc7ba3f3cf61a99f506f2",
+      "mode": 420,
+      "bytes": 7258
+    },
+    {
+      "path": "bindings/common/src/transport.rs",
+      "sha256": "84dd9e5d9f048bdaeb6400b49ad18b589d9f4a67dcaee1ea520d7e8945530ba7",
+      "mode": 420,
+      "bytes": 9961
+    },
+    {
+      "path": "bindings/common/src/workflow.rs",
+      "sha256": "606ee11135254206490d99c4f0f080461011616863a6ceec5d45f9598857c60f",
+      "mode": 420,
+      "bytes": 13131
+    },
+    {
+      "path": "bindings/common/tests/admission.rs",
+      "sha256": "119899ba57eeb767ce9073859ae3bed1b3a57346e41e837adc0b8d41609f3918",
+      "mode": 420,
+      "bytes": 4083
+    },
+    {
+      "path": "bindings/common/tests/compiler.rs",
+      "sha256": "741eb9df82bb8c8f85c661c553287707681a05cbe95a65d419c00a8c9818efca",
+      "mode": 420,
+      "bytes": 12884
+    },
+    {
+      "path": "bindings/common/tests/extraction.rs",
+      "sha256": "180e09c8966037f376cdf383368a6251ad949b250614879a98c04844b577ba71",
+      "mode": 420,
+      "bytes": 1999
+    },
+    {
+      "path": "bindings/common/tests/prepared_session.rs",
+      "sha256": "84859822993422e9d539813b86543bbdb5d11e245c6c07c77ae42a4f6cdfa67c",
+      "mode": 420,
+      "bytes": 6301
+    },
+    {
+      "path": "bindings/common/tests/transport.rs",
+      "sha256": "11f72f6816ade58e8c47edef63846ef75d8f78fd8cedb760643dbf8872bb10d7",
+      "mode": 420,
+      "bytes": 7408
+    },
+    {
+      "path": "bindings/common/tests/workflow.rs",
+      "sha256": "4c64f929a651fa4ecc4ba86ed2f98e54e77e4b2f18e397c740841b0030b6c9d8",
+      "mode": 420,
+      "bytes": 5370
+    },
+    {
+      "path": "bindings/fixtures/captures.json",
+      "sha256": "f49f4ec0d92affe0fa36e2c1705a50ffef31c8872d3a95d4e4ba888ffaecfb32",
+      "mode": 420,
+      "bytes": 803
+    },
+    {
+      "path": "bindings/node/Cargo.toml",
+      "sha256": "c0369ecfe29d2fb08550ada890e650dec85e950018dcd0173ca0d12fbda2219a",
+      "mode": 420,
+      "bytes": 569
+    },
+    {
+      "path": "bindings/node/README.md",
+      "sha256": "41792722b52e50d832cfabe25bbe1d3107440aea91811a369e035f4af323c433",
+      "mode": 420,
+      "bytes": 4608
+    },
+    {
+      "path": "bindings/node/build.rs",
+      "sha256": "fcbd1ff3f627a7553fa1704dc6f558998daff8bc256015c37aace62cc49ce584",
+      "mode": 420,
+      "bytes": 39
+    },
+    {
+      "path": "bindings/node/index.cjs",
+      "sha256": "e26b410f38045d847e71fc6380c6ac920a71a171b96c2a7cff3dd7fd3f2399bd",
+      "mode": 420,
+      "bytes": 2430
+    },
+    {
+      "path": "bindings/node/index.d.ts",
+      "sha256": "1c89dc141dace92954da24c301a29969cb33f134617512edcc06bf7a5a03a354",
+      "mode": 420,
+      "bytes": 1589
+    },
+    {
+      "path": "bindings/node/native.d.ts",
+      "sha256": "2d9f7120979d208be7d9c53d8cd520eea8bce9f01cfa71477064d5a4a27c3e99",
+      "mode": 420,
+      "bytes": 4157
+    },
+    {
+      "path": "bindings/node/package-lock.json",
+      "sha256": "133dc5db3f76e6acef48ea40608278da1e4a7d97de16472f851e4945a75c1679",
+      "mode": 420,
+      "bytes": 64475
+    },
+    {
+      "path": "bindings/node/package.json",
+      "sha256": "707a77079e87eace9dd521fda427e7d27db35c95070ff0ad4c4d8314bfd77014",
+      "mode": 420,
+      "bytes": 813
+    },
+    {
+      "path": "bindings/node/src/lib.rs",
+      "sha256": "fbf544c500df7a7822f59e7b099fc4314001627fb946987295c367fecb90e50b",
+      "mode": 420,
+      "bytes": 16507
+    },
+    {
+      "path": "bindings/node/tests/native.test.cjs",
+      "sha256": "eb9eee2e762698ba91d5991f85e973083180f3978fde55e9f72ba5182991d2dc",
+      "mode": 420,
+      "bytes": 17888
+    },
+    {
+      "path": "bindings/node/tests/types.ts",
+      "sha256": "0e2fb959b9ad560b362893d10d9429923631250558ec05b28f71f88edfe9cfff",
+      "mode": 420,
+      "bytes": 2011
+    },
+    {
+      "path": "bindings/node/tsconfig.json",
+      "sha256": "7b826676cf53efb7afebf4f9e4b7a08a49fea56e4039771f3fe3b1980aba27af",
+      "mode": 420,
+      "bytes": 260
+    },
+    {
+      "path": "bindings/python/Cargo.toml",
+      "sha256": "91348963425761e24dcb44b5bdde2f9270c52f255dbe054744027e54e1eb0b2d",
+      "mode": 420,
+      "bytes": 472
+    },
+    {
+      "path": "bindings/python/README.md",
+      "sha256": "5e379fce45f682a292330f118b1a4064d2d78ef03e56e1b4040db0e8156ea030",
+      "mode": 420,
+      "bytes": 3844
+    },
+    {
+      "path": "bindings/python/pyproject.toml",
+      "sha256": "f33282dc918d48ce576ef02fcf3cffbe594b59447ea39c231da89e501386143f",
+      "mode": 420,
+      "bytes": 513
+    },
+    {
+      "path": "bindings/python/python/reify/__init__.py",
+      "sha256": "36e5396fd77ccf7342ea20beaa4cf92db848239938dcee229c04b2f4a72f38e5",
+      "mode": 420,
+      "bytes": 9450
+    },
+    {
+      "path": "bindings/python/python/reify/_native.pyi",
+      "sha256": "8a586edaeaeec61b77b129de2587a05decabd8aa7a05f3edeed1d1c0c8f475ac",
+      "mode": 420,
+      "bytes": 2893
+    },
+    {
+      "path": "bindings/python/python/reify/py.typed",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "mode": 420,
+      "bytes": 0
+    },
+    {
+      "path": "bindings/python/src/lib.rs",
+      "sha256": "e424b25810a9cf0adc4996c3de1ca73dbb4c046bb184e32df3bece6297154aa3",
+      "mode": 420,
+      "bytes": 13464
+    },
+    {
+      "path": "bindings/python/tests/test_native.py",
+      "sha256": "798e99fb5be971ac3468eeb8e9362f0689f365a2ffa94f5e667b7109c0806456",
+      "mode": 420,
+      "bytes": 18524
+    },
+    {
+      "path": "crates/reify-bridge/Cargo.toml",
+      "sha256": "002645907e870dcfa6eb7d27cb5bad624ff60f7a9d7211f62c57395b60f8905b",
+      "mode": 420,
+      "bytes": 777
+    },
+    {
+      "path": "crates/reify-bridge/README.md",
+      "sha256": "83eb5ac6bec2d749d4007f07329361c00fd21c8b3ad46c717af62bc100ecf5c1",
+      "mode": 420,
+      "bytes": 8874
+    },
+    {
+      "path": "crates/reify-bridge/src/client.rs",
+      "sha256": "59ae6e6e494569a2ed5f720f7381665bb66692c424d02e52d800df2787fb3429",
+      "mode": 420,
+      "bytes": 6597
+    },
+    {
+      "path": "crates/reify-bridge/src/lib.rs",
+      "sha256": "d82255853f5f3a7274d916e3a85db0097c81933d54207984d479dcc2a06ffb08",
+      "mode": 420,
+      "bytes": 546
+    },
+    {
+      "path": "crates/reify-bridge/src/server.rs",
+      "sha256": "d9a8be748df79be0d014d9249ac4a7902de44fd801d8c408d5cd690b77d7ed42",
+      "mode": 420,
+      "bytes": 15293
+    },
+    {
+      "path": "crates/reify-bridge/src/session.rs",
+      "sha256": "09926d869b0a445f6b476cf5c7ef0cf584d18dd1d5c534313a6aa0c2489fcf71",
+      "mode": 420,
+      "bytes": 8325
+    },
+    {
+      "path": "crates/reify-bridge/src/store.rs",
+      "sha256": "66dabe1bd4eb7cf6e4eedc5dd3618a44a35e7659145258c4828744159fe83dfc",
+      "mode": 420,
+      "bytes": 10997
+    },
+    {
+      "path": "crates/reify-bridge/tests/bridge.rs",
+      "sha256": "fa3c9373f16ac013ede6e0d8bb7d40ce2e70f02aaaa8a0db92f69e69b97cc452",
+      "mode": 420,
+      "bytes": 7964
+    },
+    {
+      "path": "crates/reify-bridge/tests/extension_bridge.rs",
+      "sha256": "f8446c7c3f4ca432f794d2f86facc085739e2359e73a4c0260c022d1a2772d06",
+      "mode": 420,
+      "bytes": 13162
+    },
+    {
+      "path": "crates/reify-bridge/tests/header_limits.rs",
+      "sha256": "586285de49dde6e4e3b889424a962cd294d2aa6f4ee7069a50a48f9914e68278",
+      "mode": 420,
+      "bytes": 6682
+    },
+    {
+      "path": "crates/reify-bridge/tests/session_scope.rs",
+      "sha256": "d6f7d735ca397cb03224402c6bf0f604b0735041fafdcb01c594ab2ab5b7b034",
+      "mode": 420,
+      "bytes": 14772
+    },
+    {
+      "path": "crates/reify-bridge/tests/tenant_isolation.rs",
+      "sha256": "35e40140f0c3ba9c0093787c08cc056e049d16d8b73434740098934b22b99376",
+      "mode": 420,
+      "bytes": 10837
+    },
+    {
+      "path": "crates/reify-cli/Cargo.toml",
+      "sha256": "267b83459bc7abe1f037655d1c73e9da7192ec7d676c1264120332cd94064de0",
+      "mode": 420,
+      "bytes": 1351
+    },
+    {
+      "path": "crates/reify-cli/README.md",
+      "sha256": "65d5c3ba4cb35675f4fe205cb012181be4ac06f73ec6f464ae1bc173551ea143",
+      "mode": 420,
+      "bytes": 17694
+    },
+    {
+      "path": "crates/reify-cli/examples/tokenize_context.rs",
+      "sha256": "1efe7af6f5c4bbf542c20d9c45d14a65780f651c151ba0975fcdff01a12b5fd2",
+      "mode": 420,
+      "bytes": 1976
+    },
+    {
+      "path": "crates/reify-cli/src/args.rs",
+      "sha256": "91f785ea9c1f92b5f78a55382940033f53b237bc58bc0cfe4c04bacc8f129bab",
+      "mode": 420,
+      "bytes": 20696
+    },
+    {
+      "path": "crates/reify-cli/src/commands/bench/browser.rs",
+      "sha256": "cac1ffedcab3067a1df73ac8047d5b1479b96b2b4b4cdf4bc8a06c15d5cfe68d",
+      "mode": 420,
+      "bytes": 10206
+    },
+    {
+      "path": "crates/reify-cli/src/commands/bench/corpus.rs",
+      "sha256": "15ca23251e81f4aab8e667a570d6c7b6e4ca428adb2a7b18472df4953e7d50f4",
+      "mode": 420,
+      "bytes": 50777
+    },
+    {
+      "path": "crates/reify-cli/src/commands/bench/fixture.html",
+      "sha256": "53666c3629a88d0823dbb1396c51014193b341b170b6dd283dc103d923ec9499",
+      "mode": 420,
+      "bytes": 2601
+    },
+    {
+      "path": "crates/reify-cli/src/commands/bench/fixture.rs",
+      "sha256": "73cddef4123a3f76eb1f64bb94ebaf99de15b8870797ba26ac82a66b061ef76a",
+      "mode": 420,
+      "bytes": 6933
+    },
+    {
+      "path": "crates/reify-cli/src/commands/bench/mod.rs",
+      "sha256": "133bb57e18518100456911c6607b1b6d3c36319c9c35e8d31226704df10dfcb2",
+      "mode": 420,
+      "bytes": 36161
+    },
+    {
+      "path": "crates/reify-cli/src/commands/bench/multi_app.rs",
+      "sha256": "1e426c6944511af2321c62f814cc8c1f8c632e3eaf61330d06f21dd89951b8d4",
+      "mode": 420,
+      "bytes": 57282
+    },
+    {
+      "path": "crates/reify-cli/src/commands/bench/report.rs",
+      "sha256": "a212fc85c3d16945e74ac65a8f3a489432326a4bfa5c130cae426baf27a180a4",
+      "mode": 420,
+      "bytes": 27686
+    },
+    {
+      "path": "crates/reify-cli/src/commands/bench/schema-cases.json",
+      "sha256": "e891a306f3662fab202220da7315d177c0dc1bb32124abd3db9c68b8f8e303d5",
+      "mode": 420,
+      "bytes": 1543
+    },
+    {
+      "path": "crates/reify-cli/src/commands/doctor.rs",
+      "sha256": "5d00fc80df782c28b874b5fd41865331c04a994533ac652a6b667b6136d06f3b",
+      "mode": 420,
+      "bytes": 12314
+    },
+    {
+      "path": "crates/reify-cli/src/commands/gateway.rs",
+      "sha256": "d16ee5dbd0d502ca73e62fa70b788f704ea36708491bc5b474cf4c2986c2d021",
+      "mode": 420,
+      "bytes": 11516
+    },
+    {
+      "path": "crates/reify-cli/src/commands/install.rs",
+      "sha256": "9a7ebf2a8965d9e1574f9b55499c6f1a59065835b2120d3dc885325f4a4386bd",
+      "mode": 420,
+      "bytes": 16258
+    },
+    {
+      "path": "crates/reify-cli/src/commands/mod.rs",
+      "sha256": "d44a5a7f14f3389cbee0fa75b9031455d6d2919dccc5883afd3e5e022464899f",
+      "mode": 420,
+      "bytes": 37664
+    },
+    {
+      "path": "crates/reify-cli/src/commands/probe.rs",
+      "sha256": "ee4530b6bdaf41de81b37c71f1878898ccf779b7d9437164e4c0d85e5636dc13",
+      "mode": 420,
+      "bytes": 1745
+    },
+    {
+      "path": "crates/reify-cli/src/commands/profiles.rs",
+      "sha256": "866538802e5708f202cf1c8467c6908cd513060b87aec8faf5d72a91d5604266",
+      "mode": 420,
+      "bytes": 18132
+    },
+    {
+      "path": "crates/reify-cli/src/commands/watch.rs",
+      "sha256": "2d6a68e8642448c3eb835b55ace4035a5931af4ffe404e25974f7cbb6e66e166",
+      "mode": 420,
+      "bytes": 32081
+    },
+    {
+      "path": "crates/reify-cli/src/lib.rs",
+      "sha256": "0c88d1a492eca7529c41b02bf616d183d5ce94b68440049aa09925347742d09a",
+      "mode": 420,
+      "bytes": 1215
+    },
+    {
+      "path": "crates/reify-cli/src/main.rs",
+      "sha256": "e3784af090fd97634429e1d723daa30c2ba7e51f7f3e39df787206d7be483fab",
+      "mode": 420,
+      "bytes": 5116
+    },
+    {
+      "path": "crates/reify-cli/src/ui.rs",
+      "sha256": "e5c09ac7f09bf061d9981b28d2bb0b3d3f63d866ee49a38b6074925e89f72d28",
+      "mode": 420,
+      "bytes": 10314
+    },
+    {
+      "path": "crates/reify-cli/tests/bench.rs",
+      "sha256": "b67f195cf7b94494b4fdf519e649aebbd373b91bd2865353f322de87cb6b2b71",
+      "mode": 420,
+      "bytes": 10961
+    },
+    {
+      "path": "crates/reify-cli/tests/bridge_session.rs",
+      "sha256": "2b363904168fa5e9a8f87364a7a91761980dee30824ddc2f5f295bc3640cb3c0",
+      "mode": 420,
+      "bytes": 1372
+    },
+    {
+      "path": "crates/reify-cli/tests/call.rs",
+      "sha256": "7065ec6dda1b50df6ef81658ccff8e97c57e2039e0fa36c11c31bf06b50fdff5",
+      "mode": 420,
+      "bytes": 18241
+    },
+    {
+      "path": "crates/reify-cli/tests/cli.rs",
+      "sha256": "af0f3137ad738a247386bace62be6909cd32b0cf1138f04b3e2ee385c591b584",
+      "mode": 420,
+      "bytes": 16382
+    },
+    {
+      "path": "crates/reify-cli/tests/community_profiles.rs",
+      "sha256": "c0cb1fa5974ee3ba759156505f7c254b7b0260b222b0dd374aa0a347fbd964d9",
+      "mode": 420,
+      "bytes": 23437
+    },
+    {
+      "path": "crates/reify-cli/tests/discovery_controls.rs",
+      "sha256": "df41a1fa964d355e94932d35c867abe84d5d9d9c72875575cefedc554c0c3ce1",
+      "mode": 420,
+      "bytes": 2651
+    },
+    {
+      "path": "crates/reify-cli/tests/doctor.rs",
+      "sha256": "a98142830f92ce15065d5194f5538832237dbf4a8dd9e0323d7ecc4cf24a00aa",
+      "mode": 420,
+      "bytes": 17716
+    },
+    {
+      "path": "crates/reify-cli/tests/eval_corpus.rs",
+      "sha256": "4ea07d224ab40db52d6aeb9a7f63e8db2fc50673777e4fbd4dab771518216f35",
+      "mode": 420,
+      "bytes": 2680
+    },
+    {
+      "path": "crates/reify-cli/tests/install.rs",
+      "sha256": "1c16e55aca41d99f2e6eb3263a31d5516d2fb8423a66a1e4fcff69ec43194532",
+      "mode": 420,
+      "bytes": 19006
+    },
+    {
+      "path": "crates/reify-cli/tests/remote_call_dispatch.rs",
+      "sha256": "26626c43c1a9e79d3c4ae8dc320b9d66c7399709a482d85b092b09602b998454",
+      "mode": 420,
+      "bytes": 11374
+    },
+    {
+      "path": "crates/reify-cli/tests/tenants.rs",
+      "sha256": "a303159e0274b76a13f5c5d4f8c3384ec4ec392a05f8da0edea0c882949e1f49",
+      "mode": 420,
+      "bytes": 14959
+    },
+    {
+      "path": "crates/reify-cli/tests/watch.rs",
+      "sha256": "37fe4db5f6e4c39f7c4563b75077a12ec821318fdcd88f0db026abbde6c5e433",
+      "mode": 420,
+      "bytes": 11656
+    },
+    {
+      "path": "crates/reify-cli/tests/watch_timeout.rs",
+      "sha256": "527b73076ec4ca251138c391a2757a714c234c64d3451157c868f213cdf4ec3f",
+      "mode": 420,
+      "bytes": 1613
+    },
+    {
+      "path": "crates/reify-core/Cargo.toml",
+      "sha256": "11676e74f266ab1b0e428d5b26b0d1cba0d9c5a82b53a203d6f6a2247bc9ed5b",
+      "mode": 420,
+      "bytes": 635
+    },
+    {
+      "path": "crates/reify-core/README.md",
+      "sha256": "30cd40b1589c4c0f915133a8affe11199b6f27dfc622f0e488640a06750b240f",
+      "mode": 420,
+      "bytes": 7321
+    },
+    {
+      "path": "crates/reify-core/examples/sign_profile.rs",
+      "sha256": "a8110ccd9e14d409dbc83ee34479254089014fd3bbdc570582d4a55e39a31e73",
+      "mode": 420,
+      "bytes": 2565
+    },
+    {
+      "path": "crates/reify-core/src/cache/http.rs",
+      "sha256": "12896971776b23d89fb87cf5b6af7656a5fc36079870f644f22e0c33503771c2",
+      "mode": 420,
+      "bytes": 9671
+    },
+    {
+      "path": "crates/reify-core/src/cache/mod.rs",
+      "sha256": "237c85fd8a66ff0a58475ef723e18eb281a5d305e15f33da6dce4fbc020b0ca8",
+      "mode": 420,
+      "bytes": 2843
+    },
+    {
+      "path": "crates/reify-core/src/domain/auth.rs",
+      "sha256": "44497854edf1b3bb991fa9614019177d63e6e97a3b49c754666e028b615eef1f",
+      "mode": 420,
+      "bytes": 4363
+    },
+    {
+      "path": "crates/reify-core/src/domain/body.rs",
+      "sha256": "33be830ec1c8d6c26dd0764bac1e180643dd3787dbe75cf2468c916bbf0717c4",
+      "mode": 420,
+      "bytes": 12002
+    },
+    {
+      "path": "crates/reify-core/src/domain/graphql_sse.rs",
+      "sha256": "99a49c5a68ca246cf9392c8afd14aa1316a4d547667727677dc54c79cd5c5390",
+      "mode": 420,
+      "bytes": 6027
+    },
+    {
+      "path": "crates/reify-core/src/domain/grpc_web.rs",
+      "sha256": "fc7b9bb0a66192bef9db7d4d33ec4a2148ed3707a5e7173e2ac78f691e4a5603",
+      "mode": 420,
+      "bytes": 18078
+    },
+    {
+      "path": "crates/reify-core/src/domain/mod.rs",
+      "sha256": "2570b495f727a37fdb878ae4e0f20469c8a0ee6a65edc9ee29326928e6383832",
+      "mode": 420,
+      "bytes": 20791
+    },
+    {
+      "path": "crates/reify-core/src/domain/workflow.rs",
+      "sha256": "877a515affd75b35340cbb141e597501f353186fab7deb584ed21b94a95ca699",
+      "mode": 420,
+      "bytes": 12644
+    },
+    {
+      "path": "crates/reify-core/src/error.rs",
+      "sha256": "f11220501a697188e4e2fb1c99b1b2b0b035bfc91cacaba8b5fda40d5e472b23",
+      "mode": 420,
+      "bytes": 1184
+    },
+    {
+      "path": "crates/reify-core/src/html.rs",
+      "sha256": "52657f2bd281e5d86618ce3bdeab3fdb473d95ff27c6be59d6112b690d91087a",
+      "mode": 420,
+      "bytes": 55386
+    },
+    {
+      "path": "crates/reify-core/src/http_headers.rs",
+      "sha256": "4c89b20c001c1f3ed9cb4da077dba58491e03a3ea3fec8ac9e52989a01aaafb9",
+      "mode": 420,
+      "bytes": 2047
+    },
+    {
+      "path": "crates/reify-core/src/lib.rs",
+      "sha256": "1a781ed5d3610397401341b906b0729c47f7ad02afbf234515f41659e3958b17",
+      "mode": 420,
+      "bytes": 638
+    },
+    {
+      "path": "crates/reify-core/src/mcp/envelope.rs",
+      "sha256": "4391f4a15056d6fbe05fa4886783c12f5465a1e3aace8500322adfcce2cc2ccc",
+      "mode": 420,
+      "bytes": 10648
+    },
+    {
+      "path": "crates/reify-core/src/mcp/exports.rs",
+      "sha256": "ffaed21c27abc038eaf0f449b1d234c8eb384e88715a13d81f6cff1697207fd9",
+      "mode": 420,
+      "bytes": 7380
+    },
+    {
+      "path": "crates/reify-core/src/mcp/headers.rs",
+      "sha256": "4a53aa790d48a1f4047eea913215b07cfe46fbd4856b9d99694757fc283878ff",
+      "mode": 420,
+      "bytes": 10131
+    },
+    {
+      "path": "crates/reify-core/src/mcp/mod.rs",
+      "sha256": "c6ab2d630f0b1249f365614a66f7e81de62b6b1e332ab6ec45451dae62d5a211",
+      "mode": 420,
+      "bytes": 776
+    },
+    {
+      "path": "crates/reify-core/src/mcp/tools.rs",
+      "sha256": "08c9d74f2f44f5672f8b607b928843b5cb57ac213a9b2358ab88488015b48a2f",
+      "mode": 420,
+      "bytes": 16819
+    },
+    {
+      "path": "crates/reify-core/src/profiles.rs",
+      "sha256": "5468ef1ba7372a7430a3428eb79bd615f1ab6511dbd46acbe496082d10b78544",
+      "mode": 420,
+      "bytes": 12658
+    },
+    {
+      "path": "crates/reify-core/src/profiles/README.md",
+      "sha256": "2f0928790648f28d29f4464dabc43173858201ed07a3f58cd16bfe56ee90d52f",
+      "mode": 420,
+      "bytes": 10120
+    },
+    {
+      "path": "crates/reify-core/src/profiles/catalog.rs",
+      "sha256": "58fa10be22b4086e68cf8d66ba8cd02aeb761bc3406b33dd52ef56b41c3e9860",
+      "mode": 420,
+      "bytes": 32607
+    },
+    {
+      "path": "crates/reify-core/src/profiles/local.rs",
+      "sha256": "e926aacb11f17199b04203465843d6d690d7138a8ce2a560b2ff0318119f29b5",
+      "mode": 420,
+      "bytes": 21900
+    },
+    {
+      "path": "crates/reify-core/src/profiles/registry.rs",
+      "sha256": "19cb42dc9609cdcb8746fe3cdadf6c6c57c72e89bc63425868f63f23c2dc2454",
+      "mode": 420,
+      "bytes": 15515
+    },
+    {
+      "path": "crates/reify-core/src/profiles/registry/json.rs",
+      "sha256": "584b501473f8c509ee9acd99482d0540e5863762861e19854b7727c5026ae27d",
+      "mode": 420,
+      "bytes": 2361
+    },
+    {
+      "path": "crates/reify-core/src/profiles/registry/plan.rs",
+      "sha256": "c1b407fcd433c9e07b3c8e4612ef9dd2f7f3ed300df92672e31b23f385007327",
+      "mode": 420,
+      "bytes": 11752
+    },
+    {
+      "path": "crates/reify-core/src/security.rs",
+      "sha256": "aff0e53de29a25b423e9a474bc4395f818cad7b70f7981c6669288d40663e616",
+      "mode": 420,
+      "bytes": 14042
+    },
+    {
+      "path": "crates/reify-core/src/tenant.rs",
+      "sha256": "c6d8fc17d5bd058ade419977dabf35475580bca4d88fb675b947961d6a0b7c93",
+      "mode": 420,
+      "bytes": 8851
+    },
+    {
+      "path": "crates/reify-core/tests/classification.rs",
+      "sha256": "c8fe66998b8bf7a92a251e8bc47190cddd67e151776fe860595fa89cc0878c6b",
+      "mode": 420,
+      "bytes": 2301
+    },
+    {
+      "path": "crates/reify-core/tests/client_protocol.rs",
+      "sha256": "58212758f9e3ad8b256d3e2146a33e05b27bf67a80ef4bb048df5a6f5e353b44",
+      "mode": 420,
+      "bytes": 5312
+    },
+    {
+      "path": "crates/reify-core/tests/core.rs",
+      "sha256": "8110303793b67933607ce0df736d1b790f13152a08d0ee5f4d023b94561a62cc",
+      "mode": 420,
+      "bytes": 24256
+    },
+    {
+      "path": "crates/reify-core/tests/credential_headers.rs",
+      "sha256": "9b8f97b1418f584a9030386594a294741efdf68b414bd200f7d54c118f10f7d8",
+      "mode": 420,
+      "bytes": 5467
+    },
+    {
+      "path": "crates/reify-core/tests/discovery_controls.rs",
+      "sha256": "b3d8b7ce0aa568b77a8fff3c30a452b4b2d636dee29ec3e7d6d269d3a652b382",
+      "mode": 420,
+      "bytes": 3537
+    },
+    {
+      "path": "crates/reify-core/tests/hardening.rs",
+      "sha256": "8f25f0602d2ca26896a0e04a6207e6357c53e9da8222278c13dcb6a8b5911a39",
+      "mode": 420,
+      "bytes": 9831
+    },
+    {
+      "path": "crates/reify-core/tests/html.rs",
+      "sha256": "f7a07126fcff85f3154759034fdc2e62f69423bca3bfd2448741203782fa826e",
+      "mode": 420,
+      "bytes": 12678
+    },
+    {
+      "path": "crates/reify-core/tests/http_cache.rs",
+      "sha256": "fc76335857efa5ab72ce5602fcc956b78f82b29216de3d41d2bf4e3e04516317",
+      "mode": 420,
+      "bytes": 2217
+    },
+    {
+      "path": "crates/reify-core/tests/local_profiles.rs",
+      "sha256": "b3fa48d687449cd3ad7c35a299a79b6b24c27508fed95d138c3aecc8b981e61c",
+      "mode": 420,
+      "bytes": 17377
+    },
+    {
+      "path": "crates/reify-core/tests/profile_normalization.rs",
+      "sha256": "ddc600e255a78d0986d62dc14ae2f1010053c77d2fffa184e12a7666d48a5d6a",
+      "mode": 420,
+      "bytes": 2943
+    },
+    {
+      "path": "crates/reify-core/tests/profile_registry.rs",
+      "sha256": "01eb1b49667f9ec7b09c9d9ad3866537cbfd7b1fbb407d34351e99dfe49d84a0",
+      "mode": 420,
+      "bytes": 19655
+    },
+    {
+      "path": "crates/reify-core/tests/profiles.rs",
+      "sha256": "9a9e6ee647c06c19909e0c998d9948d6993dbb838bbc56fd124ddb17aeb7b54a",
+      "mode": 420,
+      "bytes": 8064
+    },
+    {
+      "path": "crates/reify-core/tests/security.rs",
+      "sha256": "4837623eb7fd2dedd61861b5bb6db0574e838f82429db3926222ffb857f42c42",
+      "mode": 420,
+      "bytes": 4977
+    },
+    {
+      "path": "crates/reify-core/tests/tenants.rs",
+      "sha256": "4dd392b2517575a77be47753050d514629fce45252002664b3638d7db4ec1ed9",
+      "mode": 420,
+      "bytes": 7024
+    },
+    {
+      "path": "crates/reify-core/tests/websocket.rs",
+      "sha256": "8e48c68befdd37902c52981a6699c0ab3dcf7a163557a038fb267204016be098",
+      "mode": 420,
+      "bytes": 2985
+    },
+    {
+      "path": "crates/reify-core/tests/workflow.rs",
+      "sha256": "c9a359082519d671a285cd43064deea93dd2ad8c164597508134df3e99be662a",
+      "mode": 420,
+      "bytes": 5826
+    },
+    {
+      "path": "crates/reify-probe/Cargo.toml",
+      "sha256": "bcf0e37f7111401e00e6e2b1c39c1ad4ab134a9b9c5f36d76e433ef8b139265d",
+      "mode": 420,
+      "bytes": 1113
+    },
+    {
+      "path": "crates/reify-probe/README.md",
+      "sha256": "d6fbca1bccca71d388311c73daf29268909515aa9a537338f8e1192008a82340",
+      "mode": 420,
+      "bytes": 21907
+    },
+    {
+      "path": "crates/reify-probe/src/action.js",
+      "sha256": "a0da0ee5a4cdf3d8bb8e06354e660394cdeea2ec33a6a79e143451077dddc310",
+      "mode": 420,
+      "bytes": 20515
+    },
+    {
+      "path": "crates/reify-probe/src/action.rs",
+      "sha256": "da9166ceefde3c3c5d7db065ab2c4dbdfe714a98c1d4f411ca06ae162867c9c6",
+      "mode": 420,
+      "bytes": 14181
+    },
+    {
+      "path": "crates/reify-probe/src/auth.rs",
+      "sha256": "99240aed19967abf24d5fd65dbc01a66c32426cd4f90298da082baa31edeb596",
+      "mode": 420,
+      "bytes": 5414
+    },
+    {
+      "path": "crates/reify-probe/src/auth/cookie_tests.rs",
+      "sha256": "214174469c66c4001bf14337bceb3f851fb6fb0cc9cfb95f1d22b07ff377f85a",
+      "mode": 420,
+      "bytes": 9036
+    },
+    {
+      "path": "crates/reify-probe/src/cdp.rs",
+      "sha256": "822978d24ecb6259aab00238af36d5bb3edaba9ebbe5b490d0c94b31c5c85215",
+      "mode": 420,
+      "bytes": 17729
+    },
+    {
+      "path": "crates/reify-probe/src/cdp/backlog_tests.rs",
+      "sha256": "627f619d3b6c021d6854f791b839c59f31af81477579ed73ba9953cb7fee69f7",
+      "mode": 420,
+      "bytes": 10392
+    },
+    {
+      "path": "crates/reify-probe/src/cdp/discovery.rs",
+      "sha256": "24133cd427d247e8160eff23d919eacdca1e003d408f50a376ba488a52d03ef2",
+      "mode": 420,
+      "bytes": 2106
+    },
+    {
+      "path": "crates/reify-probe/src/cdp/discovery_tests.rs",
+      "sha256": "1fe4b9674a78a84d3efae8d43295bcf16e06507a5669229f3c50bd6529e18e24",
+      "mode": 420,
+      "bytes": 20367
+    },
+    {
+      "path": "crates/reify-probe/src/crawl.rs",
+      "sha256": "da83a458361b38acbd04485ccc1783933ba7d45d293bdedfa0a4d06883dfd40b",
+      "mode": 420,
+      "bytes": 22110
+    },
+    {
+      "path": "crates/reify-probe/src/discovery.rs",
+      "sha256": "c7b22b9f40d379d89d5be4d7ae0a73833daf7aca4c68f5e2114d6924224320e5",
+      "mode": 420,
+      "bytes": 39771
+    },
+    {
+      "path": "crates/reify-probe/src/engine.rs",
+      "sha256": "5e62b120f7d0db73c3ddf0dfc7e34caf3340b7b5b1e2e38e9470745f243e17e3",
+      "mode": 420,
+      "bytes": 116469
+    },
+    {
+      "path": "crates/reify-probe/src/engine/discovery_controls_tests.rs",
+      "sha256": "754a24c99b2a3dc59ab474a86e3a4ef009b61090887d457dff74e6cfc2a37b86",
+      "mode": 420,
+      "bytes": 11343
+    },
+    {
+      "path": "crates/reify-probe/src/engine/metadata_tests.rs",
+      "sha256": "8113e5f2049e47081552c037dff15e1452b6c6abbd791a08dce71e8c045938f3",
+      "mode": 420,
+      "bytes": 13940
+    },
+    {
+      "path": "crates/reify-probe/src/engine/search_tests.rs",
+      "sha256": "12b5a93c6dd7c4684db3ceae172b0dfe2a76afa826ef8b099d68cfa0acf4c721",
+      "mode": 420,
+      "bytes": 18633
+    },
+    {
+      "path": "crates/reify-probe/src/engine/tenant_tests.rs",
+      "sha256": "123b031ae4faa5afc8a77cab083c643bc58aa46cab6f8d3a4fe33fc4a9537801",
+      "mode": 420,
+      "bytes": 1768
+    },
+    {
+      "path": "crates/reify-probe/src/filter.rs",
+      "sha256": "d3ffd897dc436ba496e24ff2c45b24d9cb2e0083efaef8febba29c11a68b304f",
+      "mode": 420,
+      "bytes": 4600
+    },
+    {
+      "path": "crates/reify-probe/src/lib.rs",
+      "sha256": "f36c124fb6f9428017fbe544759e7b61528161a8c935f531f8dcdf018f3c21e7",
+      "mode": 420,
+      "bytes": 878
+    },
+    {
+      "path": "crates/reify-probe/src/metadata.rs",
+      "sha256": "c42eb9ec18685ab27c42c79ee5fcbf7f3827f690449efbdb540bbcaaec17c87a",
+      "mode": 420,
+      "bytes": 5327
+    },
+    {
+      "path": "crates/reify-probe/src/mutation.js",
+      "sha256": "10d52f64865f8aec5957b2330882b6aec304180c39e7e50c70f90047207b168a",
+      "mode": 420,
+      "bytes": 2728
+    },
+    {
+      "path": "crates/reify-probe/src/mutation.rs",
+      "sha256": "b2b8c8cab63e8d95549f3c8a7549f8b35339de36b6391ee1c964efe328521cc9",
+      "mode": 420,
+      "bytes": 6147
+    },
+    {
+      "path": "crates/reify-probe/src/process.rs",
+      "sha256": "aeebc763fd5a8acef964c9dc6c7a10c9ba0f4553d4b4b9ea78ac65e89ec1938e",
+      "mode": 420,
+      "bytes": 24462
+    },
+    {
+      "path": "crates/reify-probe/src/process/admission.rs",
+      "sha256": "208c5f7814636943b5950017561709614d867f5371ffef9ea2e145ab0efe421a",
+      "mode": 420,
+      "bytes": 3299
+    },
+    {
+      "path": "crates/reify-probe/src/process/admission/tests.rs",
+      "sha256": "9604a499ef9e66f1db62a0117cf1a930d0c32b845d5e6521a28809c4978b097a",
+      "mode": 420,
+      "bytes": 6605
+    },
+    {
+      "path": "crates/reify-probe/src/process/tests.rs",
+      "sha256": "93eab4d01ba91a6d4ae80162f1ae5f2d11d1460024b02994f81c74dd9c4b51fe",
+      "mode": 420,
+      "bytes": 13812
+    },
+    {
+      "path": "crates/reify-probe/src/process/tests/unix.rs",
+      "sha256": "7cc38cc1c9f1ef491e260792abf056ea99a50682c26728f7c1e00a1fb79c9219",
+      "mode": 420,
+      "bytes": 20900
+    },
+    {
+      "path": "crates/reify-probe/src/protocol.rs",
+      "sha256": "848873bb66cfcfed746d6d7050f4854fcd51276ee8e16993ac9fd0a7c6c3ee96",
+      "mode": 420,
+      "bytes": 4113
+    },
+    {
+      "path": "crates/reify-probe/src/ssr.rs",
+      "sha256": "2f12316785460a1589ba6a9f3379053a2c13d38524f33b2f1bff2f6b7badce10",
+      "mode": 420,
+      "bytes": 86908
+    },
+    {
+      "path": "crates/reify-probe/src/websocket.rs",
+      "sha256": "47f53eb92aa7ccbd797268fc7cd9f7440e3f1cc97a33eb6e020d5adf3a78ff06",
+      "mode": 420,
+      "bytes": 30585
+    },
+    {
+      "path": "crates/reify-probe/tests/action.rs",
+      "sha256": "949c6f74a3b0091ab61e268a9f190d3e2b16fbe1914af58eab7523dc2b5bc285",
+      "mode": 420,
+      "bytes": 72912
+    },
+    {
+      "path": "crates/reify-probe/tests/deep_crawl.rs",
+      "sha256": "e818e5b4f2ecdf3331a2538a8b1dd81b8cec4adb8e343a2fcaf54b2e7c60f08a",
+      "mode": 420,
+      "bytes": 9180
+    },
+    {
+      "path": "crates/reify-probe/tests/discovery_controls.rs",
+      "sha256": "384128967e79ae9600a059636faf298f4e52e398e1f079a5475482d3ece01069",
+      "mode": 420,
+      "bytes": 5502
+    },
+    {
+      "path": "crates/reify-probe/tests/fixtures/process/exited-shell",
+      "sha256": "306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb",
+      "mode": 493,
+      "bytes": 17
+    },
+    {
+      "path": "crates/reify-probe/tests/fixtures/process/invalid-shell",
+      "sha256": "162366c6dc9d54d2a6471c924f15490f9d73229c603c06e16633fc05663dc41f",
+      "mode": 493,
+      "bytes": 72
+    },
+    {
+      "path": "crates/reify-probe/tests/fixtures/process/policy-shell",
+      "sha256": "41dc3bff35871fdf0d16bfdc03aa91ae8c45e872bdd32b9d960f0476524fd576",
+      "mode": 493,
+      "bytes": 1656
+    },
+    {
+      "path": "crates/reify-probe/tests/fixtures/process/quiet-shell",
+      "sha256": "6dd69a981c62dd038d53d83f19e1a717fc4da2c82acef1175c85db84e4d2248b",
+      "mode": 493,
+      "bytes": 25
+    },
+    {
+      "path": "crates/reify-probe/tests/fixtures/process/ready-shell",
+      "sha256": "1d7b7605d0c952419e938651150a7bb3272cead9221821eb94790089485f8ae6",
+      "mode": 493,
+      "bytes": 101
+    },
+    {
+      "path": "crates/reify-probe/tests/navigation.rs",
+      "sha256": "1d29b343d983bdf2f161695feecc5d6b6a6577495d1c1c0fc591597f0fa8cff5",
+      "mode": 420,
+      "bytes": 10641
+    },
+    {
+      "path": "crates/reify-probe/tests/probe.rs",
+      "sha256": "d98210d61559f750f777f94ea659f8d83616233f47da7f00dfd6102a620f9fe6",
+      "mode": 420,
+      "bytes": 18638
+    },
+    {
+      "path": "crates/reify-probe/tests/process_admission.rs",
+      "sha256": "a52601cf27dc02600212845811477450fd08d40277fb36377a124073b62617dd",
+      "mode": 420,
+      "bytes": 1275
+    },
+    {
+      "path": "crates/reify-probe/tests/protocols.rs",
+      "sha256": "2046ee56d7d9d0c5ae6ecad9e18fe0b78eb15816234a8a7497cf21aa99db20b4",
+      "mode": 420,
+      "bytes": 5371
+    },
+    {
+      "path": "crates/reify-probe/tests/search_tests.rs",
+      "sha256": "1d5aaa426636be6db0912b7aedc8f4c1a000f2f8b3701554ee77a31119a22620",
+      "mode": 420,
+      "bytes": 3939
+    },
+    {
+      "path": "crates/reify-probe/tests/shadow_extraction.rs",
+      "sha256": "f44b1b7ff8ebeed296d5020c001eaae09c0476e04e0384711d2020914818672c",
+      "mode": 420,
+      "bytes": 5827
+    },
+    {
+      "path": "crates/reify-probe/tests/websocket.rs",
+      "sha256": "5251a661d1c4c5a497a26cdfd45bdf1fca320a4333adebb64e2710d771a27841",
+      "mode": 420,
+      "bytes": 5383
+    },
+    {
+      "path": "crates/reify-server/Cargo.toml",
+      "sha256": "b359deabbafac350ea5465928b9d9c42296f526b335e3b3a29cc878c38e03511",
+      "mode": 420,
+      "bytes": 1731
+    },
+    {
+      "path": "crates/reify-server/README.md",
+      "sha256": "144571336a9e511dd0b584ea84836b3117ea0a956041e398a604459ee92faf94",
+      "mode": 420,
+      "bytes": 29792
+    },
+    {
+      "path": "crates/reify-server/examples/hot_paths.rs",
+      "sha256": "7ba052f70e3fd39145cff18d286b2a8ce6a03e30925b782dfa0237e07a096e3f",
+      "mode": 420,
+      "bytes": 5019
+    },
+    {
+      "path": "crates/reify-server/examples/mount_churn.rs",
+      "sha256": "d2c30df6eb07314dbea202f3d96190b70fd27e0d706eff92f34ca95f1df78a3c",
+      "mode": 420,
+      "bytes": 3052
+    },
+    {
+      "path": "crates/reify-server/examples/profile_mount.rs",
+      "sha256": "cdcc731d7f1d6f7e51ebe7372b588dc05197ee3e738eacaadd8a8b62602c2c54",
+      "mode": 420,
+      "bytes": 1725
+    },
+    {
+      "path": "crates/reify-server/src/admission.rs",
+      "sha256": "9adc0a309fd46607bf979b5786637d691302f7bc91cb2aea2cd5aa6d3c01c857",
+      "mode": 420,
+      "bytes": 7838
+    },
+    {
+      "path": "crates/reify-server/src/exports.rs",
+      "sha256": "31afc88434049adfb7fe3792c0680e8ddf21664cce4b2341d445a4610447fb07",
+      "mode": 420,
+      "bytes": 20371
+    },
+    {
+      "path": "crates/reify-server/src/graphql.rs",
+      "sha256": "d3713144b726e50787b2a90c7c70f5789d72056c61eb839aa1d89cbe31233794",
+      "mode": 420,
+      "bytes": 1937
+    },
+    {
+      "path": "crates/reify-server/src/handler.rs",
+      "sha256": "323a5c5de8fa04974bb0863ac7904fab7e7831a7ddf0eb4674415b0447a7df56",
+      "mode": 420,
+      "bytes": 77632
+    },
+    {
+      "path": "crates/reify-server/src/healing.rs",
+      "sha256": "3d5fd4e11803488a3d5b4ce4e032ca327d980d86aafe63d63bec05394ba464bc",
+      "mode": 420,
+      "bytes": 12126
+    },
+    {
+      "path": "crates/reify-server/src/healing/authority.rs",
+      "sha256": "6ef2964ddc7221556fc4da01649e119d947b8225d23c42c11823b8296eb5f56a",
+      "mode": 420,
+      "bytes": 1898
+    },
+    {
+      "path": "crates/reify-server/src/healing/authority/tests.rs",
+      "sha256": "02a6235d3aa530418cfd1f02b983fcc5b067b2cc048cff54bb0be6619c34e33e",
+      "mode": 420,
+      "bytes": 7085
+    },
+    {
+      "path": "crates/reify-server/src/healing/tests.rs",
+      "sha256": "1e5c32d580b35b3f3e6bdd7a9bf81450c9426f78191e4683c57db465b65f0069",
+      "mode": 420,
+      "bytes": 21824
+    },
+    {
+      "path": "crates/reify-server/src/healing/tests/freshness.rs",
+      "sha256": "1b16d315be09436c4d701fb764f9abacf28d51117f428f251c2547eaa529d75b",
+      "mode": 420,
+      "bytes": 2314
+    },
+    {
+      "path": "crates/reify-server/src/healing/tests/observations.rs",
+      "sha256": "81dcf92c237c96a3c3768de4ba9f7063041eb0f52451c67dc5915985a12953ff",
+      "mode": 420,
+      "bytes": 14104
+    },
+    {
+      "path": "crates/reify-server/src/healing/tests/paths.rs",
+      "sha256": "8360a4b2bb4253744f462dce9cd1f02149a7b9c3b0c16395236ebd679b238107",
+      "mode": 420,
+      "bytes": 5292
+    },
+    {
+      "path": "crates/reify-server/src/healing/tests/poison.rs",
+      "sha256": "75a04f65e04139cc2d0e35ea2fd8e7e5bcd8a0692180e133691026d57480dff7",
+      "mode": 420,
+      "bytes": 2674
+    },
+    {
+      "path": "crates/reify-server/src/lib.rs",
+      "sha256": "b038250441e070187ec4418bd84aad00112cf744a5895354ffc55b3e1663f29c",
+      "mode": 420,
+      "bytes": 943
+    },
+    {
+      "path": "crates/reify-server/src/listener.rs",
+      "sha256": "1e15b0f3cad0c73a05e9dac1a80e63e1f63463a42e5dce90f4fcb3abe98494e9",
+      "mode": 420,
+      "bytes": 6367
+    },
+    {
+      "path": "crates/reify-server/src/metrics.rs",
+      "sha256": "436803d799206388a9386259312d5d8a2510b312562a518cccd6335abb5a095b",
+      "mode": 420,
+      "bytes": 1416
+    },
+    {
+      "path": "crates/reify-server/src/mount_token.rs",
+      "sha256": "098875d25ee1c8ccda828ee37b566872dbb3c2610d083868de0bf0d541cd4f1a",
+      "mode": 420,
+      "bytes": 6134
+    },
+    {
+      "path": "crates/reify-server/src/parameter_headers.rs",
+      "sha256": "93bf7dc29ae177e7291f3106bf789fa6cc95fc8bc09d23c7a142b13d3d8b4a14",
+      "mode": 420,
+      "bytes": 6494
+    },
+    {
+      "path": "crates/reify-server/src/proxy.rs",
+      "sha256": "2977484c8a20e831c8bc4a2b63bcedd23532845c4f2f12f4e29599fc27cfa076",
+      "mode": 420,
+      "bytes": 133798
+    },
+    {
+      "path": "crates/reify-server/src/proxy/cache_metadata_tests.rs",
+      "sha256": "d3a8ec7fb53092b93cd75cea89b137fd5be855fdd7ed65d0170b1019cdf252c6",
+      "mode": 420,
+      "bytes": 5472
+    },
+    {
+      "path": "crates/reify-server/src/proxy/websocket_tests.rs",
+      "sha256": "eae681a5736f39ab5f327f3f533f4e4106440beb25060858831ea671d86e75c8",
+      "mode": 420,
+      "bytes": 8716
+    },
+    {
+      "path": "crates/reify-server/src/proxy/workflow.rs",
+      "sha256": "7835eb0ddccf6f30d862cbdf439567c262551ae502e22daafcb6a734a9001413",
+      "mode": 420,
+      "bytes": 20036
+    },
+    {
+      "path": "crates/reify-server/src/request_body.rs",
+      "sha256": "9294b6c721d7177c3166f730b3a30d2516a86437071cf4091ff064be9ad6d36e",
+      "mode": 420,
+      "bytes": 1696
+    },
+    {
+      "path": "crates/reify-server/src/resilience.rs",
+      "sha256": "44dcc8503e1d626f59d51b7ea87d941bda7ac196492ba5ef1dc6c944ad273573",
+      "mode": 420,
+      "bytes": 60668
+    },
+    {
+      "path": "crates/reify-server/src/response_cache.rs",
+      "sha256": "b276e39b22f24fa73eedc252dea5c3833efeb4ae7ebbba092559ffe752b48d79",
+      "mode": 420,
+      "bytes": 9022
+    },
+    {
+      "path": "crates/reify-server/src/response_cache/expired_tests.rs",
+      "sha256": "a1f8182c24a9e26ad47f76bca948c38cd36d929b163522fc568c85f09ae5a127",
+      "mode": 420,
+      "bytes": 43168
+    },
+    {
+      "path": "crates/reify-server/src/response_cache/headers.rs",
+      "sha256": "77fc6bfc1bb5f7bff6cd4085ce8aba06ff0f30e9610980ef8cf73f01704af07c",
+      "mode": 420,
+      "bytes": 2028
+    },
+    {
+      "path": "crates/reify-server/src/response_cache/headers/tests.rs",
+      "sha256": "be35c39f2129022ac0de63f9f1d1fc46cf386f52fd80e173e4a7eafe636155f8",
+      "mode": 420,
+      "bytes": 8358
+    },
+    {
+      "path": "crates/reify-server/src/server.rs",
+      "sha256": "6fab5b5a3dab3c30800a9540d97536ba27a34d6e94fd10040bdbdcdbb9e4ec33",
+      "mode": 420,
+      "bytes": 50275
+    },
+    {
+      "path": "crates/reify-server/src/server/search_renderer.rs",
+      "sha256": "7116877517e05c20312ffc619363637e16922165b55c95e3a51ba5a99682ef2f",
+      "mode": 420,
+      "bytes": 2945
+    },
+    {
+      "path": "crates/reify-server/src/server/search_renderer/disposal_tests.rs",
+      "sha256": "75eedec0cb3797f8e12cb2edbf32010847e56e2f128e9309c3ebe45e01296e0c",
+      "mode": 420,
+      "bytes": 8168
+    },
+    {
+      "path": "crates/reify-server/src/server/search_renderer/tests.rs",
+      "sha256": "3b7fb790c5c92e1ad076700d2020b0daf9d5c8f3b5ed535820058344b0e5358d",
+      "mode": 420,
+      "bytes": 10522
+    },
+    {
+      "path": "crates/reify-server/src/store.rs",
+      "sha256": "a0e7a92f47846cc13ba757d27c30331cea8b53955a5e9ecf29a5671a9f9e6eb2",
+      "mode": 420,
+      "bytes": 33988
+    },
+    {
+      "path": "crates/reify-server/src/store/local_profiles.rs",
+      "sha256": "8145163597c3ca0f707ba11488ef3bb2efa4e91683e8730175790327aefc79e3",
+      "mode": 420,
+      "bytes": 11547
+    },
+    {
+      "path": "crates/reify-server/src/store/local_profiles/tests.rs",
+      "sha256": "6760e5b897a71411b3eddac1d6e11c4c62c4f55e41db47aa4c3c5cae851b080a",
+      "mode": 420,
+      "bytes": 23024
+    },
+    {
+      "path": "crates/reify-server/src/store/tests.rs",
+      "sha256": "bf472a45d1b571db59de70c7268a337133dcfe4e7a6fe48872e80e83e4e69095",
+      "mode": 420,
+      "bytes": 13842
+    },
+    {
+      "path": "crates/reify-server/src/store/tests/freshness.rs",
+      "sha256": "83f9238aa5bf069bf0e097d0c38cac2a881d6f0c97273255840e0b8bf629db99",
+      "mode": 420,
+      "bytes": 6617
+    },
+    {
+      "path": "crates/reify-server/src/store/tests/workflow.rs",
+      "sha256": "ca05dfdce03a39eaf28abe9a905cc0bffe88b5626bf7cadc23e7ea209b5927dc",
+      "mode": 420,
+      "bytes": 5392
+    },
+    {
+      "path": "crates/reify-server/src/websocket.rs",
+      "sha256": "096f78415d6a310fa9d5bb24f5ee9ed91e7b5ac4583c2cc7eecbc9519d4aed0a",
+      "mode": 420,
+      "bytes": 15886
+    },
+    {
+      "path": "crates/reify-server/src/wire.rs",
+      "sha256": "d51b4d8d6b12c0ee34504e4d50c09b078f9c6a1b332c40826c7937cce49ca495",
+      "mode": 420,
+      "bytes": 12062
+    },
+    {
+      "path": "crates/reify-server/tests/cache_metadata.rs",
+      "sha256": "4a510116b649640a4dfe793ed5aac84a4d64fae95747614b19f88b7de6acfe3e",
+      "mode": 420,
+      "bytes": 13425
+    },
+    {
+      "path": "crates/reify-server/tests/client_dispatch.rs",
+      "sha256": "3d831098f371cdf97cc1f2251bf316f52ac3a749fa5fc2550b223e7f9efa4ce3",
+      "mode": 420,
+      "bytes": 29894
+    },
+    {
+      "path": "crates/reify-server/tests/client_protocol.rs",
+      "sha256": "b51bab85bd2e11d262f3de214c548dc793003cd7fb9033628937a3a7359bc63c",
+      "mode": 420,
+      "bytes": 6400
+    },
+    {
+      "path": "crates/reify-server/tests/community_profiles.rs",
+      "sha256": "f9dbe5da7ca5758f2cffb82e239382b5f751b1f3150e6ec27660ad8e11fd3557",
+      "mode": 420,
+      "bytes": 9343
+    },
+    {
+      "path": "crates/reify-server/tests/compilation_admission.rs",
+      "sha256": "a8d218172dc2b6f3e6a452a07edac3f1008f70005a116c7422142af271282359",
+      "mode": 420,
+      "bytes": 22667
+    },
+    {
+      "path": "crates/reify-server/tests/discovery_controls.rs",
+      "sha256": "1935ae435b919f4bd3c47b96b0c3e0d3fb0b3c820e711b053f78e32277a4da30",
+      "mode": 420,
+      "bytes": 9502
+    },
+    {
+      "path": "crates/reify-server/tests/document_execution.rs",
+      "sha256": "2b4d974491dad33c54128b8db16f9aa295ae0470b9c2233f5e2773dca259816f",
+      "mode": 420,
+      "bytes": 65859
+    },
+    {
+      "path": "crates/reify-server/tests/document_intent.rs",
+      "sha256": "7436534ace411f5a6f97463136985a703811e40b28dff470ade6fd995daeac31",
+      "mode": 420,
+      "bytes": 8133
+    },
+    {
+      "path": "crates/reify-server/tests/exports.rs",
+      "sha256": "e6e8b3b46b837fe8ba72da23efa1c9711bf376012b97670580003a66489ee592",
+      "mode": 420,
+      "bytes": 26463
+    },
+    {
+      "path": "crates/reify-server/tests/field_projection.rs",
+      "sha256": "75f526c944d11c2d6ce9bab71000f29938bb91568aea7ca2573eac3ec7f30512",
+      "mode": 420,
+      "bytes": 24344
+    },
+    {
+      "path": "crates/reify-server/tests/local_cache.rs",
+      "sha256": "56db0f0e5f3c481db6cde83a9356b694b8d06570bec37f0ffffa63c9ded09ca7",
+      "mode": 420,
+      "bytes": 31307
+    },
+    {
+      "path": "crates/reify-server/tests/mount_identity.rs",
+      "sha256": "56f1318f76cdfbc4bd8eda631c114bc803ea01adedb66b48dbc30cc3a69322b2",
+      "mode": 420,
+      "bytes": 9212
+    },
+    {
+      "path": "crates/reify-server/tests/mutations.rs",
+      "sha256": "a7273b260fb2705fc7e9d603ceb86f5da8dd8547cef67d038f24bc15fd8110ff",
+      "mode": 420,
+      "bytes": 3352
+    },
+    {
+      "path": "crates/reify-server/tests/npm_profile.rs",
+      "sha256": "8e5da9e20f8b86eb67e94265a0a373c786edff6bc64e2888474894b496ac1d8b",
+      "mode": 420,
+      "bytes": 13167
+    },
+    {
+      "path": "crates/reify-server/tests/profiles.rs",
+      "sha256": "251891e928915d85f40906d52639f13d191b88f0cb9999c0fe236ecb6f234712",
+      "mode": 420,
+      "bytes": 4881
+    },
+    {
+      "path": "crates/reify-server/tests/protocols.rs",
+      "sha256": "2dfa7ccf9405f648bde1b5c9b7c1d9de3007eb708a13c34ff95a60d234381a27",
+      "mode": 420,
+      "bytes": 30509
+    },
+    {
+      "path": "crates/reify-server/tests/publication_freshness.rs",
+      "sha256": "de7db5f463dc73b7a64dfee5361c513b4ade973c8459cc1f03591f06ccdeb507",
+      "mode": 420,
+      "bytes": 9033
+    },
+    {
+      "path": "crates/reify-server/tests/request_body.rs",
+      "sha256": "bdad4a706c0b41fd82e9407e80bca2206b34c12ede1ea09751106e8ceec348e3",
+      "mode": 420,
+      "bytes": 11497
+    },
+    {
+      "path": "crates/reify-server/tests/resilience.rs",
+      "sha256": "7f7a407521ddc7f564f86dc271574792d50bada7ab0cc2b0f8883deb7d898258",
+      "mode": 420,
+      "bytes": 18521
+    },
+    {
+      "path": "crates/reify-server/tests/resource_tenant_bridge.rs",
+      "sha256": "0faff809aed1c2dca0777e182b8a4863f3ddb930b0f2b2ff493837893c09b0f7",
+      "mode": 420,
+      "bytes": 6556
+    },
+    {
+      "path": "crates/reify-server/tests/response_cache.rs",
+      "sha256": "78865c843c63a66156a3c1185be457cb923facb6db73bbacc741cb9939cb1879",
+      "mode": 420,
+      "bytes": 14809
+    },
+    {
+      "path": "crates/reify-server/tests/search_discovery.rs",
+      "sha256": "b2fb05b57f1a349408cb049823adccc86b55366cc6ad529045962561a61beb13",
+      "mode": 420,
+      "bytes": 5855
+    },
+    {
+      "path": "crates/reify-server/tests/server.rs",
+      "sha256": "bfe0e5a0098fc4e6bbe3059a93cea33bf68e35029639e454b3a60ec6a1007c1b",
+      "mode": 420,
+      "bytes": 34063
+    },
+    {
+      "path": "crates/reify-server/tests/store_capacity.rs",
+      "sha256": "12c312dfee9932af693ad2244720081040fe6643f0a167c65916f07193b36be8",
+      "mode": 420,
+      "bytes": 9073
+    },
+    {
+      "path": "crates/reify-server/tests/telemetry.rs",
+      "sha256": "340c7417b5c0a3f35bc0624ab2c44a239067d39affcb70781276339a8811789c",
+      "mode": 420,
+      "bytes": 13033
+    },
+    {
+      "path": "crates/reify-server/tests/tenant_isolation.rs",
+      "sha256": "d5161a824893ebbb8b363f82d4bd916c3b622c186fbbf6e126da7b33962ce13a",
+      "mode": 420,
+      "bytes": 20183
+    },
+    {
+      "path": "crates/reify-server/tests/upstream_diagnostics.rs",
+      "sha256": "2694a57c86ec3b43dcc0667565dd4d8784e1748a94f738c2eeaa1241be2fbc2c",
+      "mode": 420,
+      "bytes": 18383
+    },
+    {
+      "path": "crates/reify-server/tests/websocket.rs",
+      "sha256": "c0f8daa5d916d168e300e88d729b556f3c5b04d7dc9b591fb8f94c7331df9a12",
+      "mode": 420,
+      "bytes": 27256
+    },
+    {
+      "path": "crates/reify-server/tests/workflow.rs",
+      "sha256": "1bd6dd7fc71cb70c61c9e3dc164357ac11ab47982730f256e3d8e74574f36160",
+      "mode": 420,
+      "bytes": 30059
+    },
+    {
+      "path": "crates/reify-synth/Cargo.toml",
+      "sha256": "514e5063bd5d5379b8397baee34743bd50b9e00109f521c031c625139d93334f",
+      "mode": 420,
+      "bytes": 562
+    },
+    {
+      "path": "crates/reify-synth/README.md",
+      "sha256": "e445e147f074bb3cb3344eea10c67172ce13fa3e7c42f52bbc8bdeb05c992ba3",
+      "mode": 420,
+      "bytes": 16316
+    },
+    {
+      "path": "crates/reify-synth/examples/schema_hardening.rs",
+      "sha256": "9fd11ed976aa08acb896c36f6b5ae44c04324ec66e7e1ad620977805c76e6768",
+      "mode": 420,
+      "bytes": 4678
+    },
+    {
+      "path": "crates/reify-synth/src/cluster.rs",
+      "sha256": "8f3bb897a540c75e0691967f3a10d626d2342117d563fe5e1805fadf191304f4",
+      "mode": 420,
+      "bytes": 20227
+    },
+    {
+      "path": "crates/reify-synth/src/compiler.rs",
+      "sha256": "f61def5e411f4b77c5481fc1b815ebc4907c1c532b2eaa1f17c1d11e1b317c0c",
+      "mode": 420,
+      "bytes": 64633
+    },
+    {
+      "path": "crates/reify-synth/src/engine.rs",
+      "sha256": "28a7fc1791c3f57dcef39b4833fb367c3300448aef9e3c47271fa741f6b8969f",
+      "mode": 420,
+      "bytes": 13615
+    },
+    {
+      "path": "crates/reify-synth/src/graphql.rs",
+      "sha256": "2c907e25f1043a3689aa1b9eb122ef43e683a4b120f0dec1166dd421e698af86",
+      "mode": 420,
+      "bytes": 53010
+    },
+    {
+      "path": "crates/reify-synth/src/lib.rs",
+      "sha256": "389e4ec571f4c0e2bc498da2443445940b093325bb692964c1235186f3fedd1f",
+      "mode": 420,
+      "bytes": 583
+    },
+    {
+      "path": "crates/reify-synth/src/openapi.rs",
+      "sha256": "d8c8d3e222ef926fbda1aa373127b0d3bc9f287a225902fe0125fb8d8fa96cc3",
+      "mode": 420,
+      "bytes": 50909
+    },
+    {
+      "path": "crates/reify-synth/src/prune.rs",
+      "sha256": "64a710cea76b1ffdeb787717a06ff7c565a33378b3872a93c7f58532423191f1",
+      "mode": 420,
+      "bytes": 13949
+    },
+    {
+      "path": "crates/reify-synth/src/schema.rs",
+      "sha256": "d9febb40c544e58a955d5194808602923b707289734ebc186d08e203adb0978f",
+      "mode": 420,
+      "bytes": 7530
+    },
+    {
+      "path": "crates/reify-synth/src/words.rs",
+      "sha256": "ab6143571574cbd7d1d289aaef16017a178e7561d06f481a23822b112cfc7a74",
+      "mode": 420,
+      "bytes": 2813
+    },
+    {
+      "path": "crates/reify-synth/src/workflow.rs",
+      "sha256": "72d724dd45f5a0288ab65882fe4d155f46bf0df0cde1a4206e5e99c8f26e0571",
+      "mode": 420,
+      "bytes": 39286
+    },
+    {
+      "path": "crates/reify-synth/src/workflow/dependency_tests.rs",
+      "sha256": "67d99add4baa3dfc044b8c285441ed824b31a4551051a871a3202c79da9062c1",
+      "mode": 420,
+      "bytes": 10800
+    },
+    {
+      "path": "crates/reify-synth/tests/audit_regressions.rs",
+      "sha256": "5012f96a839896633966cdf07d7934e3a634a1931025fbbd5dc8ecccff21d1ea",
+      "mode": 420,
+      "bytes": 8789
+    },
+    {
+      "path": "crates/reify-synth/tests/credential_names.rs",
+      "sha256": "74b6b882c2ceac0bf9fcb4e13bfe99db3199f4b57fc44952e470eb6bd5f45a52",
+      "mode": 420,
+      "bytes": 2622
+    },
+    {
+      "path": "crates/reify-synth/tests/discovery_controls.rs",
+      "sha256": "f24977c354514d67dcd1ebea3aff06eccbd22e222db847737cb0277b6cf1434b",
+      "mode": 420,
+      "bytes": 6618
+    },
+    {
+      "path": "crates/reify-synth/tests/hardening.rs",
+      "sha256": "77f59c4b3a27d2265496253f5f2b2e14e7e35248a9ea8ef440255d43a9b03459",
+      "mode": 420,
+      "bytes": 5062
+    },
+    {
+      "path": "crates/reify-synth/tests/mutations.rs",
+      "sha256": "d8c325e95d9d51bfe6c47de535a47f01f25f9eb951d224555141ec1f1a44913d",
+      "mode": 420,
+      "bytes": 4616
+    },
+    {
+      "path": "crates/reify-synth/tests/openapi.rs",
+      "sha256": "cd72e46a45d13da940a0315345fa34981e512e32e53fe124b878c55d8f919c50",
+      "mode": 420,
+      "bytes": 50216
+    },
+    {
+      "path": "crates/reify-synth/tests/protocols.rs",
+      "sha256": "07695aa23d120cfb2ea056c8b7dd15cd8927ebaa147400c068f83b2d07b3f70d",
+      "mode": 420,
+      "bytes": 14099
+    },
+    {
+      "path": "crates/reify-synth/tests/realworld.rs",
+      "sha256": "0f64b419be830201956df3fb77d06adfc8fd03f2b8a05ae53884d4632c050acf",
+      "mode": 420,
+      "bytes": 31611
+    },
+    {
+      "path": "crates/reify-synth/tests/search_relevance.rs",
+      "sha256": "afcc443fceec86fd25e2e88b7abe0f3fc2a9bfba4e179e0846b0ba6c9ad7f970",
+      "mode": 420,
+      "bytes": 9378
+    },
+    {
+      "path": "crates/reify-synth/tests/selection_budget.rs",
+      "sha256": "0e532eea6dbd050723c83dc3e4058d2be43b36019a13c3522a7eaf8ea86ab7d3",
+      "mode": 420,
+      "bytes": 3352
+    },
+    {
+      "path": "crates/reify-synth/tests/static_document.rs",
+      "sha256": "c581209114fa981606a5d9bb1c003188c1b9576fce93f761d09144564c51c818",
+      "mode": 420,
+      "bytes": 8817
+    },
+    {
+      "path": "crates/reify-synth/tests/synth.rs",
+      "sha256": "7aeca6ebda7e8fda4eaab1bea0cd2c0bb3bde45a4b13ff2c54315dc76de44b18",
+      "mode": 420,
+      "bytes": 20336
+    },
+    {
+      "path": "crates/reify-synth/tests/wave_two_regressions.rs",
+      "sha256": "7707698c621f5e41707af7d7551f52e905c935c7d34ad535919bb542e6dc7d4c",
+      "mode": 420,
+      "bytes": 18885
+    },
+    {
+      "path": "crates/reify-synth/tests/websocket.rs",
+      "sha256": "9111921b87cd067f30ff1aa64f034375d3e239014e1ee9e4575b79d8d111b9f4",
+      "mode": 420,
+      "bytes": 6368
+    },
+    {
+      "path": "crates/reify-synth/tests/workflow.rs",
+      "sha256": "82fb8707657f0150093580f9dc4836035cdde547a72132c42640c144123bcb58",
+      "mode": 420,
+      "bytes": 15782
+    },
+    {
+      "path": "crates/reify-telemetry/Cargo.toml",
+      "sha256": "8ec39d8195e5ccbce880201de628c5fc6d89d2cf37a3c6cae525f3ffe1dbaed8",
+      "mode": 420,
+      "bytes": 754
+    },
+    {
+      "path": "crates/reify-telemetry/src/lib.rs",
+      "sha256": "6a291a4f5eab398a75b574b11d48408e777a48e340bad4b014c107c7406f6c34",
+      "mode": 420,
+      "bytes": 25248
+    },
+    {
+      "path": "crates/reify-transport/Cargo.toml",
+      "sha256": "16112a8a643b4ae67a7bf1de73c15f63dba2814489c7919257f17e42f799671f",
+      "mode": 420,
+      "bytes": 1155
+    },
+    {
+      "path": "crates/reify-transport/README.md",
+      "sha256": "40978ca7b34b855158d9f7892ad41bd3d7ab4439cca5d59e783b99661f415e5d",
+      "mode": 420,
+      "bytes": 1806
+    },
+    {
+      "path": "crates/reify-transport/examples/tcp_establishment.rs",
+      "sha256": "1d51e84ff9c5b2da4fe47284d587341c4393427f59545aeedd69173ff6ddcd83",
+      "mode": 420,
+      "bytes": 7316
+    },
+    {
+      "path": "crates/reify-transport/src/body.rs",
+      "sha256": "c9a3cc4556bbba1a8f7547ea6ba73019e18b20761ac3a7f09cdf58cdfd0eb9fb",
+      "mode": 420,
+      "bytes": 5314
+    },
+    {
+      "path": "crates/reify-transport/src/dns.rs",
+      "sha256": "3267963097a2501686b075e1b19e6d13679598cb97bb2cf3374d76177acdf0b8",
+      "mode": 420,
+      "bytes": 4328
+    },
+    {
+      "path": "crates/reify-transport/src/dns/tests.rs",
+      "sha256": "4c8d7c234870b7017934da2336dd5fef31e163e55ee2017cdf35c75ec9ba38f5",
+      "mode": 420,
+      "bytes": 25155
+    },
+    {
+      "path": "crates/reify-transport/src/dns/tests/ipv6.rs",
+      "sha256": "4eadf1638c558b049aa92c18e5027fe13da7c79da4cfeb321b9e702251da8445",
+      "mode": 420,
+      "bytes": 7065
+    },
+    {
+      "path": "crates/reify-transport/src/framing.rs",
+      "sha256": "a0ae70b0b25babab86715176d90fe1cf91595a4f70b3d6425845ffbb7d454c51",
+      "mode": 420,
+      "bytes": 6680
+    },
+    {
+      "path": "crates/reify-transport/src/lib.rs",
+      "sha256": "49072522eb8290ae20f1810f62c3fbca8595e3c0d4e931656e2efa747c90128b",
+      "mode": 420,
+      "bytes": 28243
+    },
+    {
+      "path": "crates/reify-transport/src/native.rs",
+      "sha256": "a286c7064ee6ccd9af7185294ef0640b094f9847b820f0e78c97d4a809f9719b",
+      "mode": 420,
+      "bytes": 10459
+    },
+    {
+      "path": "crates/reify-transport/src/native/dial.rs",
+      "sha256": "c6835993cc8d9e8f07a2d92bd66b08d6c6f6716cfb05d3a5a5e96a37d8aaabc6",
+      "mode": 420,
+      "bytes": 14165
+    },
+    {
+      "path": "crates/reify-transport/src/native/dial/tests.rs",
+      "sha256": "8c2926239c10aacb579aeb4a607a94045b6d65ac26620eca3d891f301d09499f",
+      "mode": 420,
+      "bytes": 38193
+    },
+    {
+      "path": "crates/reify-transport/src/quic.rs",
+      "sha256": "4cbf4582eaf7507fbc7b9a091c451193d9d9d2537215098cf0d5226f28d87bc1",
+      "mode": 420,
+      "bytes": 11194
+    },
+    {
+      "path": "crates/reify-transport/src/settings.rs",
+      "sha256": "0eb07bd13877f6fe253f55aa1a50161003e5b7ffdb58d78258e78690d89d21d3",
+      "mode": 420,
+      "bytes": 11512
+    },
+    {
+      "path": "crates/reify-transport/src/tcp.rs",
+      "sha256": "3bfd04291f84ed8d12bc0756018c0f714ff51c096089d6f8e709e1e5bb49852c",
+      "mode": 420,
+      "bytes": 2791
+    },
+    {
+      "path": "crates/reify-transport/src/tcp/tests.rs",
+      "sha256": "700da4d8b7df3abeee252c372a0312a369966ca6c6a94feecfebbc209068458c",
+      "mode": 420,
+      "bytes": 7374
+    },
+    {
+      "path": "crates/reify-transport/src/tcp/tests/sockets.rs",
+      "sha256": "000caae29f773a6ac3cedd0e997eea92efa3993a7fb0fbaaaf50fe6d370fdb9d",
+      "mode": 420,
+      "bytes": 17857
+    },
+    {
+      "path": "crates/reify-transport/src/tests.rs",
+      "sha256": "ed86ef8bc68de879dc59abc64cd5e2aad1c245a5a913f10888bf27323705dbd0",
+      "mode": 420,
+      "bytes": 49473
+    },
+    {
+      "path": "crates/reify-transport/src/tests/address_benchmark.rs",
+      "sha256": "4dca7448eb2c247124d2831c4222a04a548dc92261e0d75c0a8ca07c76865ed3",
+      "mode": 420,
+      "bytes": 4042
+    },
+    {
+      "path": "crates/reify-transport/src/tests/deadlines.rs",
+      "sha256": "2734cc272ba7c49fa68608eb9168cd4dd647ece2ed6b0ee1b210e15dc453e9c6",
+      "mode": 420,
+      "bytes": 7134
+    },
+    {
+      "path": "crates/reify-transport/src/tests/dns_benchmark.rs",
+      "sha256": "305263c907bfa66b8f0b908def55a9efc79f0efb1de1833ab592020a651451bc",
+      "mode": 420,
+      "bytes": 3111
+    },
+    {
+      "path": "crates/reify-transport/src/tests/failures.rs",
+      "sha256": "055a79526678450405d19edff8181a69df89acd1856a77921b7d6df196f5b410",
+      "mode": 420,
+      "bytes": 2779
+    },
+    {
+      "path": "crates/reify-transport/src/tests/header_limits.rs",
+      "sha256": "a91c3a51ec050e47021ad1fcd5b6f984be5547fccf7ab3d20fb90d4455f7f933",
+      "mode": 420,
+      "bytes": 5903
+    },
+    {
+      "path": "crates/reify-transport/src/tests/pool.rs",
+      "sha256": "bad5330e1416458fdc733c8b02df31d1557438def9143176ef8830932ae840df",
+      "mode": 420,
+      "bytes": 11062
+    },
+    {
+      "path": "test-support/environment.rs",
+      "sha256": "e0a9efb1a83b06c3f5b7b221916250167288220f5002b719f2df3c9bde39ee19",
+      "mode": 420,
+      "bytes": 735
+    },
+    {
+      "path": "test-support/profile_registry.rs",
+      "sha256": "9b2202c0e714de1a71f043f496cdcb906671858142b296e7edc2ad935b0e7d76",
+      "mode": 420,
+      "bytes": 2759
+    },
+    {
+      "path": "test-support/workflow.rs",
+      "sha256": "37f83b6a27c7b900f28a614f40e00b9bf8aa5a38760b4e07fdf71f9899866439",
+      "mode": 420,
+      "bytes": 1511
+    }
+  ],
+  "source": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/baseline/source",
+  "index_sha256": "9ce5edaa270d5bec5995c60f675e1856e6ed12058e3a3c3c2a72e0d68e8fbd2c"
+}

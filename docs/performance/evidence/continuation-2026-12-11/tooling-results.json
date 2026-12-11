@@ -1,0 +1,49 @@
+[
+  {
+    "command": [
+      "python3",
+      "scripts/test_panic_guards.py"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 2.234,
+    "log": "target/reify-evidence/improve-20261211/tooling-1.log"
+  },
+  {
+    "command": [
+      "python3",
+      "scripts/test_dist.py"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 1.267,
+    "log": "target/reify-evidence/improve-20261211/tooling-2.log"
+  },
+  {
+    "command": [
+      "python3",
+      "scripts/test_eval_sites.py"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 5.801,
+    "log": "target/reify-evidence/improve-20261211/tooling-3.log"
+  },
+  {
+    "command": [
+      "python3",
+      "scripts/test_verify_clients.py"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 7.973,
+    "log": "target/reify-evidence/improve-20261211/tooling-4.log"
+  },
+  {
+    "command": [
+      "node",
+      "--test",
+      "extension/tests/background.test.cjs",
+      "extension/tests/popup.test.cjs"
+    ],
+    "exit_code": 0,
+    "elapsed_seconds": 0.762,
+    "log": "target/reify-evidence/improve-20261211/tooling-5.log"
+  }
+]

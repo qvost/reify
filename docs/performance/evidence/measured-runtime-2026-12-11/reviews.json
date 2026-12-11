@@ -1,0 +1,22 @@
+{
+  "scope": "Current sanitizer/Markdown optimization and measurement additions only",
+  "measurement_review": {
+    "findings_resolved": [
+      "Move metrics boundary after untimed expiry seeds",
+      "Run OTLP collector in an independent process",
+      "Retain complete replies and completed batch data on later failure",
+      "Clean up collector on readiness failure",
+      "Enforce exact admission/dispatch counts and matched build settings"
+    ],
+    "fixture_diagnosis": "Separate HTTP header/body writes without TCP_NODELAY produced delayed-ACK stalls; original diagnosis retained and fixture corrected symmetrically"
+  },
+  "specification": {
+    "blocking_findings": 0,
+    "remaining_action": "Evaluate declared paired CPU and complete-call criteria after all five pairs"
+  },
+  "standards": {
+    "actionable_findings": 0
+  },
+  "reviews_were_read_only": true,
+  "commits_authorized": false
+}

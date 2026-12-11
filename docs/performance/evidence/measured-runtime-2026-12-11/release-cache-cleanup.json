@@ -1,0 +1,6 @@
+{
+  "path": "/tmp/reify-measured-runtime-20261211-target",
+  "removed": true,
+  "sealed_binaries_retained": true,
+  "reason": "Release builds and all timings finished; free owned build cache before workspace checks"
+}

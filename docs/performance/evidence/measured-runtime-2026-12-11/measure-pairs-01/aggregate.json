@@ -1,0 +1,663 @@
+{
+  "claim": "Synthetic loopback observations only. No production-wide or capacity claim.",
+  "concurrency": {
+    "1": {
+      "candidate_pooled_p50_gain_percent": 0.4686453224565018,
+      "fixture_decision": "no improvement or inconclusive; inspect paired variation, errors, controls and shared-host census",
+      "paired_gain_range_ms": 0.21686599939130247,
+      "paired_mixed_batch_p50": [
+        {
+          "baseline_p50_ms": 6.69050599935872,
+          "candidate_gain_ms": -0.039311000364250503,
+          "candidate_p50_ms": 6.729816999722971,
+          "pair": 1
+        },
+        {
+          "baseline_p50_ms": 6.701964999592747,
+          "candidate_gain_ms": -0.049776000196288805,
+          "candidate_p50_ms": 6.751740999789035,
+          "pair": 2
+        },
+        {
+          "baseline_p50_ms": 6.883655999445182,
+          "candidate_gain_ms": 0.16708999919501366,
+          "candidate_p50_ms": 6.716566000250168,
+          "pair": 3
+        },
+        {
+          "baseline_p50_ms": 6.869885999549297,
+          "candidate_gain_ms": -0.03657100023701787,
+          "candidate_p50_ms": 6.9064569997863146,
+          "pair": 4
+        },
+        {
+          "baseline_p50_ms": 6.674954999652982,
+          "candidate_gain_ms": -0.040874000660551246,
+          "candidate_p50_ms": 6.7158290003135335,
+          "pair": 5
+        }
+      ],
+      "per_stratum_regressions": {
+        "api_small_miss_json": {
+          "baseline_p50_ms": 57.16179699993518,
+          "candidate_p50_ms": 79.36796600006346,
+          "increase_ms": 22.206169000128284,
+          "increase_percent": 38.847919704402344
+        },
+        "document_large_nostore_sse": {
+          "baseline_p50_ms": 48.35942499994417,
+          "candidate_p50_ms": 74.1664649995073,
+          "increase_ms": 25.80703999956313,
+          "increase_percent": 53.365067925420796
+        }
+      },
+      "pooled_arms": {
+        "baseline": {
+          "client_cpu_ms_per_useful": 1.0999999999999988,
+          "client_max_observed_peak_rss_bytes": 105902080,
+          "client_median_steady_rss_bytes": 81952768,
+          "completed": 2000,
+          "elapsed_seconds": 74.86181918000057,
+          "errors": 0,
+          "gateway_cpu_ms_per_useful": 0.45,
+          "gateway_max_observed_peak_rss_bytes": 29573120,
+          "gateway_median_steady_rss_bytes": 27541504,
+          "latency": {
+            "n": 2000,
+            "p50_ms": 6.775912999728462,
+            "p95_ms": 98.27580500041222,
+            "p99_ms": 99.8784989997148,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "latency_population": "Useful replies only; conditional on success when any calls fail. Tail minima count useful observations.",
+          "not_offered": 0,
+          "observed_closed_loop_useful_rate": 26.715888311385072,
+          "offered": 2000,
+          "strata": {
+            "api_expired_json": {
+              "n": 200,
+              "p50_ms": 83.51850300005026,
+              "p95_ms": 98.3191839995925,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 84.86067100056971,
+              "p95_ms": 100.05611499946099,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_projected_nostore_json": {
+              "n": 300,
+              "p50_ms": 7.225999000183947,
+              "p95_ms": 97.85075000036159,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_hit_sse": {
+              "n": 300,
+              "p50_ms": 0.7287610005732859,
+              "p95_ms": 1.038484000673634,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_miss_json": {
+              "n": 300,
+              "p50_ms": 57.16179699993518,
+              "p95_ms": 98.67962800035457,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_hit_json": {
+              "n": 200,
+              "p50_ms": 1.100444000257994,
+              "p95_ms": 1.528966000478249,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 48.35942499994417,
+              "p95_ms": 98.97925899986149,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_small_nostore_json": {
+              "n": 300,
+              "p50_ms": 7.182500999988406,
+              "p95_ms": 98.15601900027104,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            }
+          },
+          "useful": 2000
+        },
+        "candidate": {
+          "client_cpu_ms_per_useful": 1.1000000000000032,
+          "client_max_observed_peak_rss_bytes": 86347776,
+          "client_median_steady_rss_bytes": 74465280,
+          "completed": 2000,
+          "elapsed_seconds": 74.88772845200037,
+          "errors": 0,
+          "gateway_cpu_ms_per_useful": 0.4,
+          "gateway_max_observed_peak_rss_bytes": 27840512,
+          "gateway_median_steady_rss_bytes": 26460160,
+          "latency": {
+            "n": 2000,
+            "p50_ms": 6.744158000401512,
+            "p95_ms": 98.4795540007326,
+            "p99_ms": 99.99703999983467,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "latency_population": "Useful replies only; conditional on success when any calls fail. Tail minima count useful observations.",
+          "not_offered": 0,
+          "observed_closed_loop_useful_rate": 26.706645285440977,
+          "offered": 2000,
+          "strata": {
+            "api_expired_json": {
+              "n": 200,
+              "p50_ms": 84.04995799992321,
+              "p95_ms": 98.28848000051948,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 83.5164000000077,
+              "p95_ms": 99.5294959993771,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_projected_nostore_json": {
+              "n": 300,
+              "p50_ms": 7.218620000458031,
+              "p95_ms": 98.94355199958227,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_hit_sse": {
+              "n": 300,
+              "p50_ms": 0.6776740001441794,
+              "p95_ms": 0.9877630000119098,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_miss_json": {
+              "n": 300,
+              "p50_ms": 79.36796600006346,
+              "p95_ms": 98.8130910000109,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_hit_json": {
+              "n": 200,
+              "p50_ms": 0.9795099995244527,
+              "p95_ms": 1.3906710000810563,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 74.1664649995073,
+              "p95_ms": 98.9028710000639,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_small_nostore_json": {
+              "n": 300,
+              "p50_ms": 7.208910999906948,
+              "p95_ms": 98.63871699963056,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            }
+          },
+          "useful": 2000
+        }
+      },
+      "quality_gate": "passed",
+      "resource_regressions": {
+        "client_cpu": false,
+        "gateway_cpu": false,
+        "gateway_rss": false
+      },
+      "scoped_improvement_eligible": false,
+      "tail_regressions": {
+        "p95_ms": false,
+        "p99_ms": false
+      },
+      "useful_throughput_regression_over_5_percent": false
+    },
+    "32": {
+      "candidate_pooled_p50_gain_percent": -0.05826801761499631,
+      "fixture_decision": "no improvement or inconclusive; inspect paired variation, errors, controls and shared-host census",
+      "paired_gain_range_ms": 1.355658999273146,
+      "paired_mixed_batch_p50": [
+        {
+          "baseline_p50_ms": 1497.0164970000042,
+          "candidate_gain_ms": -0.6627049997405265,
+          "candidate_p50_ms": 1497.6792019997447,
+          "pair": 1
+        },
+        {
+          "baseline_p50_ms": 1001.2469969997255,
+          "candidate_gain_ms": -0.2845920007530367,
+          "candidate_p50_ms": 1001.5315890004786,
+          "pair": 2
+        },
+        {
+          "baseline_p50_ms": 899.288044000059,
+          "candidate_gain_ms": -0.23854099981690524,
+          "candidate_p50_ms": 899.5265849998759,
+          "pair": 3
+        },
+        {
+          "baseline_p50_ms": 1400.6312339997748,
+          "candidate_gain_ms": 0.07680099952267483,
+          "candidate_p50_ms": 1400.5544330002522,
+          "pair": 4
+        },
+        {
+          "baseline_p50_ms": 1097.0632480002678,
+          "candidate_gain_ms": -1.2788579997504712,
+          "candidate_p50_ms": 1098.3421060000182,
+          "pair": 5
+        }
+      ],
+      "per_stratum_regressions": {},
+      "pooled_arms": {
+        "baseline": {
+          "client_cpu_ms_per_useful": 1.1749999999999972,
+          "client_max_observed_peak_rss_bytes": 107204608,
+          "client_median_steady_rss_bytes": 81022976,
+          "completed": 2000,
+          "elapsed_seconds": 74.65674834699985,
+          "errors": 0,
+          "gateway_cpu_ms_per_useful": 0.525,
+          "gateway_max_observed_peak_rss_bytes": 38502400,
+          "gateway_median_steady_rss_bytes": 36294656,
+          "latency": {
+            "n": 2000,
+            "p50_ms": 1197.480245999941,
+            "p95_ms": 2299.8909770003593,
+            "p99_ms": 2400.019861999681,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "latency_population": "Useful replies only; conditional on success when any calls fail. Tail minima count useful observations.",
+          "not_offered": 0,
+          "observed_closed_loop_useful_rate": 26.789272829083398,
+          "offered": 2000,
+          "strata": {
+            "api_expired_json": {
+              "n": 200,
+              "p50_ms": 1507.2348479998254,
+              "p95_ms": 2373.064441000679,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 1500.767798999732,
+              "p95_ms": 2373.9841309998155,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_projected_nostore_json": {
+              "n": 300,
+              "p50_ms": 1506.2518279992219,
+              "p95_ms": 2368.5071939999034,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_hit_sse": {
+              "n": 300,
+              "p50_ms": 0.8047920000535669,
+              "p95_ms": 4.074851000041235,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_miss_json": {
+              "n": 300,
+              "p50_ms": 1499.7573620003095,
+              "p95_ms": 2375.1559199999974,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_hit_json": {
+              "n": 200,
+              "p50_ms": 1.2985350003873464,
+              "p95_ms": 4.23639499967976,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 1492.6531500004785,
+              "p95_ms": 2301.0740480003733,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_small_nostore_json": {
+              "n": 300,
+              "p50_ms": 1499.2386410003746,
+              "p95_ms": 2299.606452000262,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            }
+          },
+          "useful": 2000
+        },
+        "candidate": {
+          "client_cpu_ms_per_useful": 1.200000000000001,
+          "client_max_observed_peak_rss_bytes": 86204416,
+          "client_median_steady_rss_bytes": 78553088,
+          "completed": 2000,
+          "elapsed_seconds": 74.65464435300055,
+          "errors": 0,
+          "gateway_cpu_ms_per_useful": 0.5,
+          "gateway_max_observed_peak_rss_bytes": 37535744,
+          "gateway_median_steady_rss_bytes": 35635200,
+          "latency": {
+            "n": 2000,
+            "p50_ms": 1198.1779940006163,
+            "p95_ms": 2299.931779999497,
+            "p99_ms": 2399.999315999594,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "latency_population": "Useful replies only; conditional on success when any calls fail. Tail minima count useful observations.",
+          "not_offered": 0,
+          "observed_closed_loop_useful_rate": 26.790027831933745,
+          "offered": 2000,
+          "strata": {
+            "api_expired_json": {
+              "n": 200,
+              "p50_ms": 1507.485441999961,
+              "p95_ms": 2374.9574690000372,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 1500.2405889999864,
+              "p95_ms": 2376.0398969998278,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_projected_nostore_json": {
+              "n": 300,
+              "p50_ms": 1508.2546699995873,
+              "p95_ms": 2369.170101999771,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_hit_sse": {
+              "n": 300,
+              "p50_ms": 0.8322069998030202,
+              "p95_ms": 7.103007999830879,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_miss_json": {
+              "n": 300,
+              "p50_ms": 1499.312657999326,
+              "p95_ms": 2376.6945600000327,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_hit_json": {
+              "n": 200,
+              "p50_ms": 1.175529000647657,
+              "p95_ms": 6.140031000541057,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 1491.0069309999017,
+              "p95_ms": 2301.3599050000266,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_small_nostore_json": {
+              "n": 300,
+              "p50_ms": 1498.749608000253,
+              "p95_ms": 2299.872466999659,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            }
+          },
+          "useful": 2000
+        }
+      },
+      "quality_gate": "passed",
+      "resource_regressions": {
+        "client_cpu": false,
+        "gateway_cpu": false,
+        "gateway_rss": false
+      },
+      "scoped_improvement_eligible": false,
+      "tail_regressions": {
+        "p95_ms": false,
+        "p99_ms": false
+      },
+      "useful_throughput_regression_over_5_percent": false
+    },
+    "8": {
+      "candidate_pooled_p50_gain_percent": 0.7746421290759019,
+      "fixture_decision": "no improvement or inconclusive; inspect paired variation, errors, controls and shared-host census",
+      "paired_gain_range_ms": 1.4201429985405412,
+      "paired_mixed_batch_p50": [
+        {
+          "baseline_p50_ms": 199.85536800049886,
+          "candidate_gain_ms": -0.17995199868892087,
+          "candidate_p50_ms": 200.03531999918778,
+          "pair": 1
+        },
+        {
+          "baseline_p50_ms": 6.908883000505739,
+          "candidate_gain_ms": -0.01866999900812516,
+          "candidate_p50_ms": 6.927552999513864,
+          "pair": 2
+        },
+        {
+          "baseline_p50_ms": 301.36772399964684,
+          "candidate_gain_ms": 1.2401909998516203,
+          "candidate_p50_ms": 300.1275329997952,
+          "pair": 3
+        },
+        {
+          "baseline_p50_ms": 6.911745000252267,
+          "candidate_gain_ms": 0.03697500051202951,
+          "candidate_p50_ms": 6.874769999740238,
+          "pair": 4
+        },
+        {
+          "baseline_p50_ms": 6.854309000118519,
+          "candidate_gain_ms": -0.07652800013602246,
+          "candidate_p50_ms": 6.930837000254542,
+          "pair": 5
+        }
+      ],
+      "per_stratum_regressions": {},
+      "pooled_arms": {
+        "baseline": {
+          "client_cpu_ms_per_useful": 1.1500000000000021,
+          "client_max_observed_peak_rss_bytes": 106295296,
+          "client_median_steady_rss_bytes": 80101376,
+          "completed": 2000,
+          "elapsed_seconds": 76.90379246200064,
+          "errors": 0,
+          "gateway_cpu_ms_per_useful": 0.4749999999999999,
+          "gateway_max_observed_peak_rss_bytes": 32718848,
+          "gateway_median_steady_rss_bytes": 30687232.0,
+          "latency": {
+            "n": 2000,
+            "p50_ms": 116.94432400054211,
+            "p95_ms": 795.101779000106,
+            "p99_ms": 799.0651929994783,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "latency_population": "Useful replies only; conditional on success when any calls fail. Tail minima count useful observations.",
+          "not_offered": 0,
+          "observed_closed_loop_useful_rate": 26.00651978234014,
+          "offered": 2000,
+          "strata": {
+            "api_expired_json": {
+              "n": 200,
+              "p50_ms": 526.3026760003413,
+              "p95_ms": 797.7450929993211,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 395.8921100002044,
+              "p95_ms": 798.3938249999483,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_projected_nostore_json": {
+              "n": 300,
+              "p50_ms": 400.00397600033466,
+              "p95_ms": 797.5271609993797,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_hit_sse": {
+              "n": 300,
+              "p50_ms": 0.744065000617411,
+              "p95_ms": 1.044603999616811,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_miss_json": {
+              "n": 300,
+              "p50_ms": 398.54209900022397,
+              "p95_ms": 797.299292000389,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_hit_json": {
+              "n": 200,
+              "p50_ms": 1.201719000164303,
+              "p95_ms": 1.6210840003623161,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 468.5887609994097,
+              "p95_ms": 797.567491999871,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_small_nostore_json": {
+              "n": 300,
+              "p50_ms": 300.34738999984256,
+              "p95_ms": 794.8226979997344,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            }
+          },
+          "useful": 2000
+        },
+        "candidate": {
+          "client_cpu_ms_per_useful": 1.1750000000000016,
+          "client_max_observed_peak_rss_bytes": 85356544,
+          "client_median_steady_rss_bytes": 77873152,
+          "completed": 2000,
+          "elapsed_seconds": 76.91274627400071,
+          "errors": 0,
+          "gateway_cpu_ms_per_useful": 0.45000000000000007,
+          "gateway_max_observed_peak_rss_bytes": 31571968,
+          "gateway_median_steady_rss_bytes": 30064640,
+          "latency": {
+            "n": 2000,
+            "p50_ms": 116.03842399927089,
+            "p95_ms": 794.9674169994978,
+            "p99_ms": 799.2800319998423,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "latency_population": "Useful replies only; conditional on success when any calls fail. Tail minima count useful observations.",
+          "not_offered": 0,
+          "observed_closed_loop_useful_rate": 26.003492228388577,
+          "offered": 2000,
+          "strata": {
+            "api_expired_json": {
+              "n": 200,
+              "p50_ms": 520.2701489997708,
+              "p95_ms": 797.9305150001892,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 396.8964309997318,
+              "p95_ms": 797.5030479992711,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_large_projected_nostore_json": {
+              "n": 300,
+              "p50_ms": 400.22715699979017,
+              "p95_ms": 797.6702420000947,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_hit_sse": {
+              "n": 300,
+              "p50_ms": 0.742485999580822,
+              "p95_ms": 1.04119199932029,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "api_small_miss_json": {
+              "n": 300,
+              "p50_ms": 397.99270999992586,
+              "p95_ms": 797.0912900000258,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_hit_json": {
+              "n": 200,
+              "p50_ms": 1.1887129994647694,
+              "p95_ms": 1.5397220004160772,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_large_nostore_sse": {
+              "n": 200,
+              "p50_ms": 474.2991129996881,
+              "p95_ms": 797.4001070006125,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            },
+            "document_small_nostore_json": {
+              "n": 300,
+              "p50_ms": 299.80483899998944,
+              "p95_ms": 794.6193390007465,
+              "p99_ms": null,
+              "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+            }
+          },
+          "useful": 2000
+        }
+      },
+      "quality_gate": "passed",
+      "resource_regressions": {
+        "client_cpu": false,
+        "gateway_cpu": false,
+        "gateway_rss": false
+      },
+      "scoped_improvement_eligible": false,
+      "tail_regressions": {
+        "p95_ms": false,
+        "p99_ms": false
+      },
+      "useful_throughput_regression_over_5_percent": false
+    }
+  },
+  "formula": "actual mixed useful completions / measured batch wall seconds",
+  "percentile_rule": "Pool raw request samples per arm, concurrency and stratum; never average percentiles or speedups.",
+  "status": "complete"
+}

@@ -1,0 +1,1 @@
+Exact sanitizer equivalence passed for every Unicode scalar and 5000 adversarial compositions

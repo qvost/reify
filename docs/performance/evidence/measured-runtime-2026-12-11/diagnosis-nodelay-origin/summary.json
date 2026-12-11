@@ -1,0 +1,1133 @@
+{
+  "batches": [
+    {
+      "all_attempt_latency": {
+        "n": 400,
+        "p50_ms": 6.254728999920189,
+        "p95_ms": 98.43332199989163,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "arm": "baseline",
+      "client_concurrency_limit": 1,
+      "client_rejections": 0,
+      "completed": 400,
+      "completed_latency": {
+        "n": 400,
+        "p50_ms": 6.254728999920189,
+        "p95_ms": 98.43332199989163,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "completed_rate": 27.376689112878434,
+      "concurrency": 1,
+      "connection_reuse": {
+        "client_concurrency_limit": 1,
+        "connections_opened": 2,
+        "per_worker_tenant_connections": [
+          {
+            "connections_opened": 1,
+            "rpc_requests": 200,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 200,
+            "tenant": "b"
+          }
+        ],
+        "rpc_requests": 400,
+        "rpc_requests_per_connection": 200.0
+      },
+      "contract_ok": true,
+      "count_errors": [],
+      "descriptive_weighted_stratum_median_ms": 23.03313589998197,
+      "dispatched": 400,
+      "elapsed_seconds": 14.610970609000105,
+      "errors": 0,
+      "failed_latency": {
+        "n": 0,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "host_census_boundary": "comm, cumulative CPU seconds, RSS, PID and parent PID only; no arguments or environment",
+      "host_loadavg_after": "2.80 3.24 3.20 2/759 1648500",
+      "host_loadavg_before": "2.85 3.27 3.21 2/763 1637865",
+      "host_noise_review_required": true,
+      "latency": {
+        "n": 400,
+        "p50_ms": 6.254728999920189,
+        "p95_ms": 98.43332199989163,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "latency_population": "Useful replies only; conditional on success when any calls fail. Tail minima count useful observations.",
+      "load_model": "closed loop; no sustainable arrival-rate test",
+      "not_offered": 0,
+      "offered": 400,
+      "offered_rate": 27.376689112878434,
+      "origin_counts": {
+        "/api/expired": 40,
+        "/api/large-nostore": 100,
+        "/api/small-miss": 60,
+        "/docs/large-nostore": 40,
+        "/docs/small-nostore": 60
+      },
+      "pair": 1,
+      "path": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/diagnosis-nodelay-origin/pair1-baseline/batch-c1.json",
+      "planned": 400,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_ms_per_useful_request": 1.225,
+          "cpu_seconds": 0.49,
+          "limitation": "50ms RSS samples may miss peaks, 10ms CPU tick quantization, shared host",
+          "observed_peak_rss_bytes": 45256704,
+          "samples": 290,
+          "steady_rss_bytes": 41259008.0
+        },
+        "gateway": {
+          "cpu_ms_per_useful_request": 0.45,
+          "cpu_seconds": 0.18,
+          "limitation": "50ms RSS samples may miss peaks, 10ms CPU tick quantization, shared host",
+          "observed_peak_rss_bytes": 27111424,
+          "samples": 290,
+          "steady_rss_bytes": 26324992.0
+        },
+        "origin": {
+          "cpu_ms_per_useful_request": 0.24999999999999997,
+          "cpu_seconds": 0.09999999999999999,
+          "limitation": "50ms RSS samples may miss peaks, 10ms CPU tick quantization, shared host",
+          "observed_peak_rss_bytes": 35520512,
+          "samples": 290,
+          "steady_rss_bytes": 35520512.0
+        }
+      },
+      "strata": {
+        "api_expired_json": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 6.555801999638788,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "api_large_nostore_sse": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 6.470570000146836,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "api_large_projected_nostore_json": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 6.510413999876619,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        },
+        "api_small_hit_sse": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 0.4473409999263822,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        },
+        "api_small_miss_json": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 53.2535390002522,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        },
+        "document_large_hit_json": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 0.8452309998574492,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "document_large_nostore_sse": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 46.0302030001003,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "document_small_nostore_json": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 53.40840799999569,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        }
+      },
+      "stratum_cache_statuses": {
+        "api_expired_json": {
+          "HIT": 40
+        },
+        "api_large_nostore_sse": {
+          "MISS": 40
+        },
+        "api_large_projected_nostore_json": {
+          "MISS": 60
+        },
+        "api_small_hit_sse": {
+          "HIT": 60
+        },
+        "api_small_miss_json": {
+          "MISS": 60
+        },
+        "document_large_hit_json": {
+          "HIT": 40
+        },
+        "document_large_nostore_sse": {
+          "MISS": 40
+        },
+        "document_small_nostore_json": {
+          "MISS": 60
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "uncompleted_latency": {
+        "n": 0,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "useful": 400,
+      "useful_rate": 27.376689112878434
+    },
+    {
+      "all_attempt_latency": {
+        "n": 400,
+        "p50_ms": 201.40364400003818,
+        "p95_ms": 704.5407790001263,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "arm": "baseline",
+      "client_concurrency_limit": 8,
+      "client_rejections": 0,
+      "completed": 400,
+      "completed_latency": {
+        "n": 400,
+        "p50_ms": 201.40364400003818,
+        "p95_ms": 704.5407790001263,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "completed_rate": 26.997499066965574,
+      "concurrency": 8,
+      "connection_reuse": {
+        "client_concurrency_limit": 8,
+        "connections_opened": 16,
+        "per_worker_tenant_connections": [
+          {
+            "connections_opened": 1,
+            "rpc_requests": 24,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 31,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 29,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 26,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 22,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 26,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 31,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 22,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 22,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 23,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 25,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 24,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 18,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 27,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 29,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 21,
+            "tenant": "b"
+          }
+        ],
+        "rpc_requests": 400,
+        "rpc_requests_per_connection": 25.0
+      },
+      "contract_ok": true,
+      "count_errors": [],
+      "descriptive_weighted_stratum_median_ms": 290.5174935499417,
+      "dispatched": 400,
+      "elapsed_seconds": 14.8161871960001,
+      "errors": 0,
+      "failed_latency": {
+        "n": 0,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "host_census_boundary": "comm, cumulative CPU seconds, RSS, PID and parent PID only; no arguments or environment",
+      "host_loadavg_after": "6.40 4.01 3.45 20/803 1654296",
+      "host_loadavg_before": "2.82 3.24 3.19 9/767 1650574",
+      "host_noise_review_required": true,
+      "latency": {
+        "n": 400,
+        "p50_ms": 201.40364400003818,
+        "p95_ms": 704.5407790001263,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "latency_population": "Useful replies only; conditional on success when any calls fail. Tail minima count useful observations.",
+      "load_model": "closed loop; no sustainable arrival-rate test",
+      "not_offered": 0,
+      "offered": 400,
+      "offered_rate": 26.997499066965574,
+      "origin_counts": {
+        "/api/expired": 40,
+        "/api/large-nostore": 100,
+        "/api/small-miss": 60,
+        "/docs/large-nostore": 40,
+        "/docs/small-nostore": 60
+      },
+      "pair": 1,
+      "path": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/diagnosis-nodelay-origin/pair1-baseline/batch-c8.json",
+      "planned": 400,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_ms_per_useful_request": 3.125,
+          "cpu_seconds": 1.25,
+          "limitation": "50ms RSS samples may miss peaks, 10ms CPU tick quantization, shared host",
+          "observed_peak_rss_bytes": 55193600,
+          "samples": 282,
+          "steady_rss_bytes": 52572160.0
+        },
+        "gateway": {
+          "cpu_ms_per_useful_request": 1.1,
+          "cpu_seconds": 0.44000000000000006,
+          "limitation": "50ms RSS samples may miss peaks, 10ms CPU tick quantization, shared host",
+          "observed_peak_rss_bytes": 29601792,
+          "samples": 282,
+          "steady_rss_bytes": 28946432.0
+        },
+        "origin": {
+          "cpu_ms_per_useful_request": 0.55,
+          "cpu_seconds": 0.22,
+          "limitation": "50ms RSS samples may miss peaks, 10ms CPU tick quantization, shared host",
+          "observed_peak_rss_bytes": 35913728,
+          "samples": 282,
+          "steady_rss_bytes": 35913728.0
+        }
+      },
+      "strata": {
+        "api_expired_json": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 427.6942629999212,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "api_large_nostore_sse": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 335.2587909998874,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "api_large_projected_nostore_json": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 331.4065199997458,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        },
+        "api_small_hit_sse": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 3.06577199989988,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        },
+        "api_small_miss_json": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 455.44575499980056,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        },
+        "document_large_hit_json": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 4.83541800031162,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "document_large_nostore_sse": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 496.9954560001497,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "document_small_nostore_json": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 303.67595799998526,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        }
+      },
+      "stratum_cache_statuses": {
+        "api_expired_json": {
+          "HIT": 40
+        },
+        "api_large_nostore_sse": {
+          "MISS": 40
+        },
+        "api_large_projected_nostore_json": {
+          "MISS": 60
+        },
+        "api_small_hit_sse": {
+          "HIT": 60
+        },
+        "api_small_miss_json": {
+          "MISS": 60
+        },
+        "document_large_hit_json": {
+          "HIT": 40
+        },
+        "document_large_nostore_sse": {
+          "MISS": 40
+        },
+        "document_small_nostore_json": {
+          "MISS": 60
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "uncompleted_latency": {
+        "n": 0,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "useful": 400,
+      "useful_rate": 26.997499066965574
+    },
+    {
+      "all_attempt_latency": {
+        "n": 400,
+        "p50_ms": 1486.5590560002602,
+        "p95_ms": 1799.408903999847,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "arm": "baseline",
+      "client_concurrency_limit": 32,
+      "client_rejections": 0,
+      "completed": 400,
+      "completed_latency": {
+        "n": 400,
+        "p50_ms": 1486.5590560002602,
+        "p95_ms": 1799.408903999847,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "completed_rate": 27.25840982518104,
+      "concurrency": 32,
+      "connection_reuse": {
+        "client_concurrency_limit": 32,
+        "connections_opened": 64,
+        "per_worker_tenant_connections": [
+          {
+            "connections_opened": 1,
+            "rpc_requests": 9,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 2,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 5,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 3,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 4,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 5,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 5,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 10,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 4,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 3,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 4,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 5,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 4,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 5,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 4,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 5,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 5,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 5,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 5,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 4,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 3,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 4,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 10,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 6,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 8,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 4,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 12,
+            "tenant": "b"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "a"
+          },
+          {
+            "connections_opened": 1,
+            "rpc_requests": 7,
+            "tenant": "b"
+          }
+        ],
+        "rpc_requests": 400,
+        "rpc_requests_per_connection": 6.25
+      },
+      "contract_ok": true,
+      "count_errors": [],
+      "descriptive_weighted_stratum_median_ms": 1161.1918034499922,
+      "dispatched": 400,
+      "elapsed_seconds": 14.674370316000022,
+      "errors": 0,
+      "failed_latency": {
+        "n": 0,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "host_census_boundary": "comm, cumulative CPU seconds, RSS, PID and parent PID only; no arguments or environment",
+      "host_loadavg_after": "8.87 4.67 3.67 19/794 1659633",
+      "host_loadavg_before": "6.40 4.01 3.45 9/789 1655208",
+      "host_noise_review_required": true,
+      "latency": {
+        "n": 400,
+        "p50_ms": 1486.5590560002602,
+        "p95_ms": 1799.408903999847,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "latency_population": "Useful replies only; conditional on success when any calls fail. Tail minima count useful observations.",
+      "load_model": "closed loop; no sustainable arrival-rate test",
+      "not_offered": 0,
+      "offered": 400,
+      "offered_rate": 27.25840982518104,
+      "origin_counts": {
+        "/api/expired": 40,
+        "/api/large-nostore": 100,
+        "/api/small-miss": 60,
+        "/docs/large-nostore": 40,
+        "/docs/small-nostore": 60
+      },
+      "pair": 1,
+      "path": "$WORKSPACE/target/reify-evidence/measured-runtime-20261211/diagnosis-nodelay-origin/pair1-baseline/batch-c32.json",
+      "planned": 400,
+      "refusals": 0,
+      "resources": {
+        "client": {
+          "cpu_ms_per_useful_request": 3.1999999999999993,
+          "cpu_seconds": 1.2799999999999998,
+          "limitation": "50ms RSS samples may miss peaks, 10ms CPU tick quantization, shared host",
+          "observed_peak_rss_bytes": 55246848,
+          "samples": 282,
+          "steady_rss_bytes": 54591488.0
+        },
+        "gateway": {
+          "cpu_ms_per_useful_request": 1.0499999999999998,
+          "cpu_seconds": 0.41999999999999993,
+          "limitation": "50ms RSS samples may miss peaks, 10ms CPU tick quantization, shared host",
+          "observed_peak_rss_bytes": 35237888,
+          "samples": 282,
+          "steady_rss_bytes": 34058240.0
+        },
+        "origin": {
+          "cpu_ms_per_useful_request": 0.5249999999999999,
+          "cpu_seconds": 0.20999999999999996,
+          "limitation": "50ms RSS samples may miss peaks, 10ms CPU tick quantization, shared host",
+          "observed_peak_rss_bytes": 36438016,
+          "samples": 282,
+          "steady_rss_bytes": 36438016.0
+        }
+      },
+      "strata": {
+        "api_expired_json": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 1520.4775930001233,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "api_large_nostore_sse": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 1538.9740760001587,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "api_large_projected_nostore_json": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 1594.7519579999607,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        },
+        "api_small_hit_sse": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 3.1194509997476416,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        },
+        "api_small_miss_json": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 1597.453797000071,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        },
+        "document_large_hit_json": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 3.7792489997627854,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "document_large_nostore_sse": {
+          "completed": 40,
+          "errors": 0,
+          "latency": {
+            "n": 40,
+            "p50_ms": 1495.9875530003046,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 40,
+          "useful": 40
+        },
+        "document_small_nostore_json": {
+          "completed": 60,
+          "errors": 0,
+          "latency": {
+            "n": 60,
+            "p50_ms": 1506.4745029999358,
+            "p95_ms": null,
+            "p99_ms": null,
+            "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+          },
+          "offered": 60,
+          "useful": 60
+        }
+      },
+      "stratum_cache_statuses": {
+        "api_expired_json": {
+          "HIT": 40
+        },
+        "api_large_nostore_sse": {
+          "MISS": 40
+        },
+        "api_large_projected_nostore_json": {
+          "MISS": 60
+        },
+        "api_small_hit_sse": {
+          "HIT": 60
+        },
+        "api_small_miss_json": {
+          "MISS": 60
+        },
+        "document_large_hit_json": {
+          "HIT": 40
+        },
+        "document_large_nostore_sse": {
+          "MISS": 40
+        },
+        "document_small_nostore_json": {
+          "MISS": 60
+        }
+      },
+      "tool_errors": 0,
+      "transport_errors": 0,
+      "uncompleted_latency": {
+        "n": 0,
+        "p50_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "tails": "withheld below 200/1000 observations; pooled samples share process and host state"
+      },
+      "useful": 400,
+      "useful_rate": 27.25840982518104
+    }
+  ],
+  "failure": null,
+  "status": "complete"
+}

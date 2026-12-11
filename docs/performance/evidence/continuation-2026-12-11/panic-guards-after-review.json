@@ -1,0 +1,9 @@
+{
+  "command": [
+    "python3",
+    "scripts/test_panic_guards.py"
+  ],
+  "exit_code": 0,
+  "output": "Verified 11 library guards: 66 rejected panic probes and 11 accepted controls",
+  "scope": "Existing guard suite rerun after removing the debug assertion. The suite does not detect debug_assert!; independent source review identified it."
+}

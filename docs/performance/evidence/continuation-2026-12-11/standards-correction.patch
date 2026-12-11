@@ -1,0 +1,5 @@
+diff --git a/crates/reify-server/src/handler.rs b/crates/reify-server/src/handler.rs
+--- a/crates/reify-server/src/handler.rs
++++ b/crates/reify-server/src/handler.rs
+@@ -224,1 +224,0 @@
+-            debug_assert!(bytes.len() - complete <= 3);
