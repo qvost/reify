@@ -2,6 +2,7 @@ use axum::{Router, extract::State, http::StatusCode, routing::any};
 use reify_core::{
     cache::http::CacheStatus,
     domain::{AuthContext, CompiledTool, Target, ToolKind, is_mutating_method},
+    mcp::ContentBlock,
 };
 use reify_server::proxy::UpstreamProxy;
 use serde_json::json;
@@ -71,6 +72,138 @@ fn tool(url: &str, method: &str) -> CompiledTool {
     tool.is_mutation = is_mutating_method(method);
     tool
 }
+#[tokio::test]
+async fn healthy_contention_completes_distinct_reads_at_one_eight_and_thirty_two_callers() {
+    use futures_util::StreamExt;
+
+    for concurrency in [1, 8, 32] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let origin = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                Router::new().fallback(any(move |uri: axum::http::Uri| {
+                    seen.lock().unwrap().push(uri.path().to_owned());
+                    async move {
+                        (
+                            [("cache-control", "no-store")],
+                            axum::Json(json!({"id":uri.path(),"payload":"complete healthy admission fixture"})),
+                        )
+                    }
+                })),
+            )
+            .await
+            .unwrap();
+        });
+        // Each scope has its own resilience owner, as separate tenant proxies do.
+        let proxies = [UpstreamProxy::new().unwrap(), UpstreamProxy::new().unwrap()];
+        let read = tool(&url, "GET");
+        let offered = futures_util::stream::iter(0..64).map(|id| {
+            let proxy = proxies[id % 2].clone();
+            let mut read = read.clone();
+            read.execution.upstream_url_template = format!("{url}scope-{}/read-{id}", id % 2);
+            async move {
+                (
+                    id,
+                    proxy
+                        .execute(&read, &json!({}), &AuthContext::default())
+                        .await,
+                )
+            }
+        });
+        let results = tokio::time::timeout(
+            Duration::from_secs(10),
+            offered.buffer_unordered(concurrency).collect::<Vec<_>>(),
+        )
+        .await;
+        origin.abort();
+        assert!(origin.await.unwrap_err().is_cancelled());
+        let results = results.unwrap();
+        assert_eq!(results.len(), 64);
+        for (id, response) in results {
+            let response =
+                response.unwrap_or_else(|error| panic!("c{concurrency} read{id}: {error}"));
+            assert_eq!(response.status, 200);
+            assert!(!response.result.is_error);
+            assert_eq!(response.cache_status, CacheStatus::Miss);
+            let expected = json!({"id":format!("/scope-{}/read-{id}", id % 2),"payload":"complete healthy admission fixture"});
+            let actual = match &response.result.content[0] {
+                ContentBlock::Json { json } => json.clone(),
+                ContentBlock::Text { text } => serde_json::from_str(text).unwrap(),
+                ContentBlock::Resource { .. } => panic!("unexpected resource content"),
+            };
+            assert_eq!(actual, expected);
+        }
+        let mut observed = calls.lock().unwrap().clone();
+        let mut expected: Vec<_> = (0..64)
+            .map(|id| format!("/scope-{}/read-{id}", id % 2))
+            .collect();
+        observed.sort();
+        expected.sort();
+        assert_eq!(
+            observed, expected,
+            "c{concurrency} complete origin multiset"
+        );
+        println!(
+            "healthy_contention concurrency={concurrency} offered=64 useful=64 origin_calls=64 errors=0 scopes=2"
+        );
+    }
+}
+
+#[tokio::test]
+async fn admission_turn_is_released_before_upstream_headers_and_body_complete() {
+    use futures_util::StreamExt;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let arrivals = Arc::new(tokio::sync::Barrier::new(8));
+    let origin = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new().fallback(any(move || {
+                let arrivals = Arc::clone(&arrivals);
+                async move {
+                    arrivals.wait().await;
+                    (
+                        [("cache-control", "no-store")],
+                        "all eight requests reached upstream",
+                    )
+                }
+            })),
+        )
+        .await
+        .unwrap();
+    });
+    let proxy = UpstreamProxy::new().unwrap();
+    let read = tool(&url, "GET");
+    let calls = futures_util::stream::iter(0..8).map(|_| {
+        let proxy = proxy.clone();
+        let read = read.clone();
+        async move {
+            proxy
+                .execute(&read, &json!({}), &AuthContext::default())
+                .await
+        }
+    });
+    let results = tokio::time::timeout(
+        Duration::from_secs(2),
+        calls.buffer_unordered(8).collect::<Vec<_>>(),
+    )
+    .await;
+    origin.abort();
+    assert!(origin.await.unwrap_err().is_cancelled());
+    let results =
+        results.expect("all eight burst requests must run before any upstream response head");
+    assert_eq!(results.len(), 8);
+    for response in results {
+        let response = response.unwrap();
+        assert_eq!(response.status, 200);
+        assert!(!response.result.is_error);
+    }
+}
+
 #[tokio::test]
 async fn oversized_credentials_fail_before_upstream_dispatch_and_do_not_poison_reuse() {
     let (url, state, task) = fixture(&[StatusCode::OK], None).await;

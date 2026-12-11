@@ -35,6 +35,7 @@ struct Inner {
 struct Origin {
     state: Mutex<State>,
     waiters: Semaphore,
+    admission: tokio::sync::Mutex<()>,
 }
 struct State {
     tokens: f64,
@@ -236,6 +237,7 @@ impl Resilience {
         let origin = Arc::new(Origin {
             state: Mutex::new(State::new(Instant::now())),
             waiters: Semaphore::new(64),
+            admission: tokio::sync::Mutex::new(()),
         });
         shard.insert(key, Arc::clone(&origin));
         Ok(origin)
@@ -246,6 +248,11 @@ impl Resilience {
             .try_acquire()
             .map_err(|_| failure("upstream admission queue is full"))?;
         let queue_deadline = deadline.min(Instant::now() + QUEUE_BUDGET);
+        // Hold the FIFO turn only until a token is granted. Network execution
+        // remains concurrent, and canceling a queued or sleeping call passes its turn.
+        let _turn = tokio::time::timeout_at(queue_deadline, origin.admission.lock())
+            .await
+            .map_err(|_| failure("upstream admission deadline exceeded"))?;
         loop {
             let now = Instant::now();
             if now >= queue_deadline {
@@ -791,6 +798,193 @@ mod tests {
         .success();
         assert!(!origin.state.lock().unwrap().circuit_is_open());
     }
+    #[tokio::test(start_paused = true)]
+    async fn queued_healthy_call_cannot_be_starved_by_new_arrivals() {
+        let resilience = Resilience::new();
+        let origin = resilience
+            .origin(&"https://example.test/".parse().unwrap())
+            .unwrap();
+        for _ in 0..10 {
+            Resilience::admit(&origin, Instant::now() + REQUEST_BUDGET)
+                .await
+                .unwrap()
+                .finish(Outcome::Healthy);
+        }
+        let started = Instant::now();
+        let oldest = Resilience::admit(&origin, started + REQUEST_BUDGET);
+        tokio::pin!(oldest);
+        assert!(futures_util::poll!(oldest.as_mut()).is_pending());
+        let mut overtakes = 0;
+        for _ in 0..30 {
+            tokio::time::advance(Duration::from_millis(100)).await;
+            // A newly runnable call can be polled before an older timer wake.
+            let newcomer = Resilience::admit(&origin, Instant::now() + REQUEST_BUDGET);
+            tokio::pin!(newcomer);
+            if let std::task::Poll::Ready(result) = futures_util::poll!(newcomer.as_mut()) {
+                result.unwrap().finish(Outcome::Healthy);
+                overtakes += 1;
+            }
+            if let std::task::Poll::Ready(result) = futures_util::poll!(oldest.as_mut()) {
+                println!(
+                    "admission_starvation wait_ms={} overtakes={overtakes} useful={} errors={}",
+                    started.elapsed().as_millis(),
+                    usize::from(result.is_ok()),
+                    usize::from(result.is_err()),
+                );
+                assert!(
+                    result.is_ok(),
+                    "healthy queued call failed: {:?}",
+                    result.err()
+                );
+                assert_eq!(
+                    overtakes, 0,
+                    "new arrivals must not consume an older call's token"
+                );
+                return;
+            }
+        }
+        panic!("oldest healthy call did not complete within the unchanged queue budget");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fifo_cancellation_at_head_and_middle_returns_capacity_without_spending_tokens() {
+        let resilience = Resilience::new();
+        let origin = resilience
+            .origin(&"https://example.test/".parse().unwrap())
+            .unwrap();
+        origin.state.lock().unwrap().tokens = 0.0;
+        let deadline = Instant::now() + REQUEST_BUDGET;
+        let mut head = Box::pin(Resilience::admit(&origin, deadline));
+        let mut middle = Box::pin(Resilience::admit(&origin, deadline));
+        let mut tail = Box::pin(Resilience::admit(&origin, deadline));
+        for pending in [&mut head, &mut middle, &mut tail] {
+            assert!(futures_util::poll!(pending.as_mut()).is_pending());
+        }
+        assert_eq!(origin.waiters.available_permits(), 61);
+        drop(middle);
+        assert_eq!(origin.waiters.available_permits(), 62);
+        drop(head);
+        assert_eq!(origin.waiters.available_permits(), 63);
+        assert!(futures_util::poll!(tail.as_mut()).is_pending());
+        assert_eq!(origin.state.lock().unwrap().tokens, 0.0);
+        tokio::time::advance(Duration::from_millis(100)).await;
+        tail.await.unwrap().finish(Outcome::Healthy);
+        assert_eq!(origin.waiters.available_permits(), 64);
+        assert!(origin.admission.try_lock().is_ok());
+        assert!(origin.state.lock().unwrap().tokens < 1.0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fifo_lock_wait_obeys_shorter_deadlines_and_the_original_queue_budget() {
+        let resilience = Resilience::new();
+        let origin = resilience
+            .origin(&"https://example.test/".parse().unwrap())
+            .unwrap();
+        origin.state.lock().unwrap().tokens = 0.0;
+        let started = Instant::now();
+        let mut head = Box::pin(Resilience::admit(&origin, started + REQUEST_BUDGET));
+        let mut short = Box::pin(Resilience::admit(
+            &origin,
+            started + Duration::from_millis(50),
+        ));
+        assert!(futures_util::poll!(head.as_mut()).is_pending());
+        assert!(futures_util::poll!(short.as_mut()).is_pending());
+        tokio::time::advance(Duration::from_millis(50)).await;
+        assert!(
+            matches!(short.await, Err(ReifyError::ExecutionError(message))
+            if message == "upstream admission deadline exceeded")
+        );
+        assert_eq!(Instant::now() - started, Duration::from_millis(50));
+        assert_eq!(origin.waiters.available_permits(), 63);
+        tokio::time::advance(Duration::from_millis(50)).await;
+        head.await.unwrap().finish(Outcome::Healthy);
+
+        // A depleted bucket at its existing adaptive floor admits one every2s.
+        // The second call cannot receive a fresh3s budget after acquiring its turn.
+        {
+            let mut state = origin.state.lock().unwrap();
+            state.tokens = 0.0;
+            state.rate = MIN_RATE;
+            state.updated = Instant::now();
+        }
+        let started = Instant::now();
+        let mut first = Box::pin(Resilience::admit(&origin, started + REQUEST_BUDGET));
+        let mut second = Box::pin(Resilience::admit(&origin, started + REQUEST_BUDGET));
+        assert!(futures_util::poll!(first.as_mut()).is_pending());
+        assert!(futures_util::poll!(second.as_mut()).is_pending());
+        tokio::time::advance(Duration::from_secs(2)).await;
+        drop(first.await.unwrap());
+        assert!(
+            matches!(second.await, Err(ReifyError::ExecutionError(message))
+            if message == "upstream admission deadline exceeded")
+        );
+        assert!(started.elapsed() <= QUEUE_BUDGET);
+        assert_eq!(origin.waiters.available_permits(), 64);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fifo_waiters_have_a_strict_capacity_bound_and_do_not_block_other_scopes() {
+        let resilience = Resilience::new();
+        let url = "https://example.test/".parse().unwrap();
+        let origin = resilience.origin(&url).unwrap();
+        origin.state.lock().unwrap().tokens = 0.0;
+        let deadline = Instant::now() + REQUEST_BUDGET;
+        let mut pending = Vec::new();
+        for _ in 0..64 {
+            let mut future = Box::pin(Resilience::admit(&origin, deadline));
+            assert!(futures_util::poll!(future.as_mut()).is_pending());
+            pending.push(future);
+        }
+        assert_eq!(origin.waiters.available_permits(), 0);
+        assert!(matches!(Resilience::admit(&origin, deadline).await,
+            Err(ReifyError::ExecutionError(message)) if message == "upstream admission queue is full"));
+        let before = Instant::now();
+        let other = resilience
+            .origin(&"https://other.test/".parse().unwrap())
+            .unwrap();
+        let other_tenant = Resilience::new().origin(&url).unwrap();
+        for independent in [&other, &other_tenant] {
+            drop(Resilience::admit(independent, deadline).await.unwrap());
+        }
+        assert_eq!(Instant::now(), before);
+        drop(pending.remove(31));
+        assert_eq!(origin.waiters.available_permits(), 1);
+        let mut replacement = Box::pin(Resilience::admit(&origin, deadline));
+        assert!(futures_util::poll!(replacement.as_mut()).is_pending());
+        assert_eq!(origin.waiters.available_permits(), 0);
+        drop(pending);
+        drop(replacement);
+        assert_eq!(origin.waiters.available_permits(), 64);
+        assert!(origin.admission.try_lock().is_ok());
+        assert_eq!(origin.state.lock().unwrap().tokens, 0.0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_circuit_opened_while_queued_rejects_all_turns_without_stranding_them() {
+        let resilience = Resilience::new();
+        let origin = resilience
+            .origin(&"https://example.test/".parse().unwrap())
+            .unwrap();
+        origin.state.lock().unwrap().tokens = 0.0;
+        let deadline = Instant::now() + REQUEST_BUDGET;
+        let mut pending = Vec::new();
+        for _ in 0..8 {
+            let mut future = Box::pin(Resilience::admit(&origin, deadline));
+            assert!(futures_util::poll!(future.as_mut()).is_pending());
+            pending.push(future);
+        }
+        origin.state.lock().unwrap().circuit = Circuit::Open(Instant::now() + CIRCUIT_COOLDOWN);
+        tokio::time::advance(Duration::from_millis(100)).await;
+        for future in pending {
+            assert!(
+                matches!(future.await, Err(ReifyError::ExecutionError(message))
+                if message == "upstream circuit is open")
+            );
+        }
+        assert_eq!(origin.waiters.available_permits(), 64);
+        assert!(origin.admission.try_lock().is_ok());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn queue_capacity_deadlines_and_cancellation_are_bounded() {
         let resilience = Resilience::new();
