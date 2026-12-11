@@ -39,15 +39,16 @@ reify install
 reify serve --port 8080
 ```
 
-`install` discovers Cursor, Claude Code, Windsurf, and OpenCode from existing
+`install` discovers Cursor, Claude Code, Claude Desktop, Windsurf, and OpenCode from existing
 configuration files, agent directories, or executables on PATH. It configures
-detected agents globally by default. Select `--agent cursor|claude|windsurf|opencode`
+detected agents globally by default. Select `--agent cursor|claude|claude-desktop|windsurf|opencode`
 to create a configuration even when discovery finds no installation.
 
 | Agent | Global configuration | Workspace configuration (`--local`) |
 | --- | --- | --- |
 | Cursor | `~/.cursor/mcp.json`, or an existing XDG `Cursor` configuration directory | `.cursor/mcp.json` |
 | Claude Code | `~/.claude.json`, or existing `~/.claude/config.json` | `.mcp.json` |
+| Claude Desktop | Existing platform configuration, or `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%/Claude/claude_desktop_config.json` on Windows, `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json` on Linux | User scope only |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` | User scope only |
 | OpenCode v2 | `$XDG_CONFIG_HOME/opencode/opencode.json` (defaults to `~/.config/opencode/opencode.json`) | `opencode.json` |
 
@@ -158,8 +159,10 @@ The summary displays measured profile-match or capture/synthesis times, retained
 tool names/descriptions and input types, the endpoint, cache key, and mount token.
 No static-noise counts or sub-two-second guarantees are fabricated. Static-document
 probes include a `site_type` and semantic read, link, and contact tools. Cold capture
-latency depends on Chromium startup and the target page. The server's 45-second
-whole-mount deadline also bounds the configurable probe budget in mount/call modes.
+latency depends on Chromium startup and the target page. The initial trusted mount
+in URL mode and local `call` uses `--timeout`, including synthesis and publication.
+It can exceed the HTTP bootstrap's separate 45-second cap. Remote calls use
+`--timeout` for each HTTP exchange, so bootstrap and execution have separate budgets.
 
 The printed Claude Code `.mcp.json`, Cursor `.cursor/mcp.json`, and OpenCode v2
 `opencode.json` configurations carry `Reify-Mount` in request headers so clients
@@ -204,7 +207,7 @@ or Claude Desktop runtime compatibility.
 
 ```sh
 reify serve
-reify serve --warm-browser
+reify serve --warm-browser=false
 reify serve --host 127.0.0.1 --port 8081
 reify --color never probe https://example.com > capture.json
 reify call https://example.com search_flights '{"q":"KTM"}'
@@ -213,8 +216,9 @@ reify call https://example.com search_flights '{"q":"KTM"}' --goal 'search fligh
 ```
 
 `serve` binds the requested hostname/IP and port, prints the actual endpoint
-(including ephemeral port 0), and exposes both stable built-ins. `--warm-browser`
-keeps one Chromium process available between probes, recycling it after 100
+(including ephemeral port 0), and exposes both stable built-ins. Browser pooling
+is enabled by default. `--warm-browser=false` disables it. The pool keeps one
+Chromium process available between probes, recycling it after 100
 browser-backed probes or 60 seconds idle. Each probe still receives a fresh
 incognito context. The pool runs browser-backed probes one at a time. `probe`
 runs the real headless capture and writes one pretty JSON document containing frames,
@@ -234,6 +238,32 @@ browser capture. Supply `--gateway` (or `REIFY_GATEWAY`) to reuse an existing
 server's cache. Supply the same `--goal` as a prior task-scoped compilation to
 resolve that cache key. Remote calls use proper MCP routing/version metadata,
 bootstrap a mount through `reify`, then carry its opaque token on invocation.
+
+## Watch and diagnose
+
+```sh
+reify watch https://example.com --goal 'read page' --once
+reify watch https://example.com --interval 60
+reify doctor --json
+reify --chromium /path/to/chrome --port 8081 doctor
+```
+
+`watch` compiles a baseline, refreshes it, and checks target and endpoint health.
+The interval defaults to 60 seconds and accepts 5 to 86,400 seconds. `--once`
+performs the first refresh and health check, then exits. Refresh failures, schema
+mismatches and failed health checks exit 1. Verified healthy or healed generations
+exit 0. Continuous watch keeps running after failed checks. `--webhook URL` posts
+a schema-drift alert after verified healing; webhook failures are reported without
+ending continuous watch. The capture budget follows `--timeout`; health and
+webhook HTTP requests have separate two-second budgets.
+
+`doctor` checks Chromium availability/version, optional profile storage, trust and
+tenant configuration, the selected gateway port, and configured bridge health.
+It starts only a bounded browser `--version` probe and does not change storage or
+start a gateway. Missing Chromium or invalid required configuration exits 1.
+Warnings, including an occupied gateway port or absent optional storage, exit 0.
+`--json` prints the report for automation. A successful version probe does not
+verify Chromium sandbox startup or a usable live discovery target.
 
 ## Development bridge
 
@@ -299,6 +329,9 @@ binary exit. The bridge has separate in-process HTTP tests requiring no TCP sock
 cargo test -p reify-cli -p reify-bridge
 cargo test --workspace
 ```
+
+For nine exact local Chromium scenarios and opt-in CI instructions, see
+[browser correctness checks](../../docs/verification/browser-contracts.md).
 
 The complete suite also requires permission to bind loopback sockets and fetch
 new Cargo dependencies. See [workspace verification notes](../../VALIDATION.md)
