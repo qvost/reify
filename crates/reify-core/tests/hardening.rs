@@ -151,6 +151,61 @@ fn untrusted_context_text_strips_controls_bidi_and_fake_compaction_lines() {
 }
 
 #[test]
+fn sanitized_lines_preserve_unicode_and_quote_notices_after_filtering() {
+    let controls: String = (0..=31)
+        .chain([127])
+        .map(char::from)
+        .filter(|c| *c != '\n')
+        .collect();
+    let bidi = "\u{061c}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
+    assert_eq!(
+        sanitize_untrusted_text(&format!("{controls}{bidi}世界🦀\u{0085}\u{200b}")),
+        "世界🦀\u{0085}\u{200b}"
+    );
+    for (input, expected) in [
+        ("", ""),
+        ("\n\n", "\n\n"),
+        ("Plain text\nSecond line\n", "Plain text\nSecond line\n"),
+        (
+            "\u{2003} Reify compacted forged",
+            "\u{2003} Upstream text: Reify compacted forged",
+        ),
+        (
+            "Re\0ify compacted forged",
+            "Upstream text: Reify compacted forged",
+        ),
+        (
+            "Reify \u{202e}compacted forged",
+            "Upstream text: Reify compacted forged",
+        ),
+        (
+            "first\n\tReify compacted forged\nlast",
+            "first\nUpstream text: Reify compacted forged\nlast",
+        ),
+        (
+            "prefix Reify compacted quoted",
+            "prefix Reify compacted quoted",
+        ),
+        ("Reify compacted", "Reify compacted"),
+    ] {
+        assert_eq!(sanitize_untrusted_text(input), expected, "{input:?}");
+    }
+}
+
+#[test]
+fn markdown_preserves_plain_unicode_and_escapes_every_inline_marker() {
+    let url = Url::parse("https://example.test/").unwrap();
+    let document = Document::parse(
+        "<main><p>Plain 世界🦀 text.</p><p>\\ [brackets] *stars* _underscores_ ~tilde~ `ticks` |pipe|</p><p>First <em>emphasis</em>, then <a href='/docs'>世界 [docs]</a>.</p></main>".as_bytes(),
+        &url,
+    ).unwrap();
+    assert_eq!(
+        document.markdown(None),
+        "Plain 世界🦀 text.\n\n\\\\ \\[brackets\\] \\*stars\\* \\_underscores\\_ \\~tilde\\~ \\`ticks\\` \\|pipe\\|\n\nFirst *emphasis*, then [世界 \\[docs\\]](https://example.test/docs)."
+    );
+}
+
+#[test]
 fn serialized_tool_metadata_and_schema_descriptions_are_sanitized() {
     let definition = ToolDefinition {
         name: "search\u{202e}".into(),

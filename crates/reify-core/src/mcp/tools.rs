@@ -43,21 +43,25 @@ pub fn sanitize_untrusted_text(text: &str) -> String {
         if index > 0 {
             sanitized.push('\n');
         }
-        let mut clean: String = line
-            .chars()
-            .filter(|character| {
-                !character.is_ascii_control()
-                    && !matches!(
-                        *character as u32,
-                        0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069
-                    )
-            })
-            .collect();
-        let start = clean.len() - clean.trim_start().len();
-        if clean[start..].starts_with("Reify compacted ") {
-            clean.insert_str(start, "Upstream text: ");
+        let line_start = sanitized.len();
+        let mut retained_start = 0;
+        for (offset, character) in line.char_indices() {
+            if character.is_ascii_control()
+                || matches!(
+                    character as u32,
+                    0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069
+                )
+            {
+                sanitized.push_str(&line[retained_start..offset]);
+                retained_start = offset + character.len_utf8();
+            }
         }
-        sanitized.push_str(&clean);
+        sanitized.push_str(&line[retained_start..]);
+        let clean = &sanitized[line_start..];
+        let start = line_start + clean.len() - clean.trim_start().len();
+        if sanitized[start..].starts_with("Reify compacted ") {
+            sanitized.insert_str(start, "Upstream text: ");
+        }
     }
     sanitized
 }

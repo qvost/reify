@@ -5,7 +5,7 @@ use percent_encoding::percent_decode_str;
 use regex::Regex;
 use scraper::{ElementRef, Html, Node, Selector};
 use serde::Serialize;
-use std::{collections::HashSet, fmt::Write, sync::LazyLock};
+use std::{borrow::Cow, collections::HashSet, fmt::Write, sync::LazyLock};
 use url::Url;
 
 const MARKDOWN_LIMIT: usize = 48_000;
@@ -754,7 +754,10 @@ fn unanchored_banner(el: ElementRef<'_>) -> bool {
         })
 }
 
-fn escape_inline(text: &str) -> String {
+fn escape_inline(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\\', '[', ']', '*', '_', '~', '`', '|']) {
+        return Cow::Borrowed(text);
+    }
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
         if matches!(character, '\\' | '[' | ']' | '*' | '_' | '~' | '`' | '|') {
@@ -762,7 +765,7 @@ fn escape_inline(text: &str) -> String {
         }
         escaped.push(character);
     }
-    escaped
+    Cow::Owned(escaped)
 }
 
 fn heading_level(name: &str) -> Option<usize> {
@@ -962,7 +965,7 @@ impl Markdown {
                     }
                     let rendered_label = inline_label(el, base, self.cell_depth);
                     let rendered_label = if rendered_label.is_empty() {
-                        escape_inline(&label)
+                        escape_inline(&label).into_owned()
                     } else {
                         rendered_label
                     };
