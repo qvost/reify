@@ -2,6 +2,7 @@
 use crate::failure;
 use http::{HeaderMap, Method, StatusCode};
 use reify_core::ReifyError;
+use reify_telemetry::{AdmissionOutcome, ReifyTelemetry};
 use std::{
     collections::{HashMap, hash_map::RandomState},
     hash::BuildHasher,
@@ -31,11 +32,13 @@ struct Inner {
     shards: [Mutex<HashMap<String, Arc<Origin>>>; SHARDS],
     hash_builder: RandomState,
     random: AtomicU64,
+    telemetry: Option<ReifyTelemetry>,
 }
 struct Origin {
     state: Mutex<State>,
     waiters: Semaphore,
     admission: tokio::sync::Mutex<()>,
+    telemetry: Option<ReifyTelemetry>,
 }
 struct State {
     tokens: f64,
@@ -68,6 +71,29 @@ struct Attempt {
     probe: bool,
     settled: bool,
 }
+
+/// Finishing admission records once; dropping a pending admission records cancellation.
+struct AdmissionMeasurement<'a>(Option<(&'a ReifyTelemetry, Instant)>);
+impl<'a> AdmissionMeasurement<'a> {
+    fn new(telemetry: Option<&'a ReifyTelemetry>) -> Self {
+        Self(telemetry.map(|telemetry| (telemetry, Instant::now())))
+    }
+    fn record(&mut self, outcome: AdmissionOutcome) {
+        if let Some((telemetry, started)) = self.0.take() {
+            telemetry.record_admission(outcome, started.elapsed());
+        }
+    }
+    fn failure(&mut self, outcome: AdmissionOutcome, message: &'static str) -> ReifyError {
+        self.record(outcome);
+        failure(message)
+    }
+}
+impl Drop for AdmissionMeasurement<'_> {
+    fn drop(&mut self) {
+        self.record(AdmissionOutcome::Cancelled);
+    }
+}
+
 /// A successful head is not a successful request until its bounded body completes.
 pub(crate) struct Completion {
     attempt: Option<Attempt>,
@@ -208,19 +234,34 @@ impl Drop for Attempt {
     }
 }
 impl Resilience {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(telemetry: Option<ReifyTelemetry>) -> Self {
         Self(Arc::new(Inner {
             shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
             hash_builder: RandomState::new(),
             random: AtomicU64::new(uuid::Uuid::new_v4().as_u128() as u64),
+            telemetry: telemetry.filter(ReifyTelemetry::is_enabled),
         }))
     }
     fn origin(&self, url: &url::Url) -> Result<Arc<Origin>, ReifyError> {
+        let measurement = self
+            .0
+            .telemetry
+            .as_ref()
+            .map(|telemetry| (telemetry, Instant::now()));
+        let reject = |outcome, message| {
+            if let Some((telemetry, started)) = measurement {
+                telemetry.record_admission(outcome, started.elapsed());
+            }
+            failure(message)
+        };
         let key = url.origin().ascii_serialization();
         let index = self.0.hash_builder.hash_one(&key) as usize % SHARDS;
-        let mut shard = self.0.shards[index]
-            .lock()
-            .map_err(|_| failure("upstream admission state unavailable"))?;
+        let mut shard = self.0.shards[index].lock().map_err(|_| {
+            reject(
+                AdmissionOutcome::StateUnavailable,
+                "upstream admission state unavailable",
+            )
+        })?;
         if let Some(origin) = shard.get(&key) {
             return Ok(Arc::clone(origin));
         }
@@ -231,40 +272,61 @@ impl Resilience {
                     || !origin.state.lock().is_ok_and(|state| state.idle(now))
             });
             if shard.len() >= ORIGINS_PER_SHARD {
-                return Err(failure("upstream origin admission capacity exceeded"));
+                return Err(reject(
+                    AdmissionOutcome::OriginCapacity,
+                    "upstream origin admission capacity exceeded",
+                ));
             }
         }
         let origin = Arc::new(Origin {
             state: Mutex::new(State::new(Instant::now())),
             waiters: Semaphore::new(64),
             admission: tokio::sync::Mutex::new(()),
+            telemetry: self.0.telemetry.clone(),
         });
         shard.insert(key, Arc::clone(&origin));
         Ok(origin)
     }
     async fn admit(origin: &Arc<Origin>, deadline: Instant) -> Result<Attempt, ReifyError> {
-        let _waiting = origin
-            .waiters
-            .try_acquire()
-            .map_err(|_| failure("upstream admission queue is full"))?;
+        let mut measurement = AdmissionMeasurement::new(origin.telemetry.as_ref());
+        let _waiting = origin.waiters.try_acquire().map_err(|_| {
+            measurement.failure(
+                AdmissionOutcome::QueueFull,
+                "upstream admission queue is full",
+            )
+        })?;
         let queue_deadline = deadline.min(Instant::now() + QUEUE_BUDGET);
         // Hold the FIFO turn only until a token is granted. Network execution
         // remains concurrent, and canceling a queued or sleeping call passes its turn.
         let _turn = tokio::time::timeout_at(queue_deadline, origin.admission.lock())
             .await
-            .map_err(|_| failure("upstream admission deadline exceeded"))?;
+            .map_err(|_| {
+                measurement.failure(
+                    AdmissionOutcome::DeadlineExceeded,
+                    "upstream admission deadline exceeded",
+                )
+            })?;
         loop {
             let now = Instant::now();
             if now >= queue_deadline {
-                return Err(failure("upstream admission deadline exceeded"));
+                return Err(measurement.failure(
+                    AdmissionOutcome::DeadlineExceeded,
+                    "upstream admission deadline exceeded",
+                ));
             }
             let decision = origin
                 .state
                 .lock()
-                .map_err(|_| failure("upstream admission state unavailable"))?
+                .map_err(|_| {
+                    measurement.failure(
+                        AdmissionOutcome::StateUnavailable,
+                        "upstream admission state unavailable",
+                    )
+                })?
                 .admit(now);
             match decision {
                 Admission::Granted { epoch, probe } => {
+                    measurement.record(AdmissionOutcome::Admitted);
                     return Ok(Attempt {
                         origin: Arc::clone(origin),
                         epoch,
@@ -272,11 +334,17 @@ impl Resilience {
                         settled: false,
                     });
                 }
-                Admission::Rejected => return Err(failure("upstream circuit is open")),
+                Admission::Rejected => {
+                    return Err(measurement
+                        .failure(AdmissionOutcome::CircuitOpen, "upstream circuit is open"));
+                }
                 Admission::Wait(delay) => {
                     let Some(wake) = now.checked_add(delay).filter(|wake| *wake < queue_deadline)
                     else {
-                        return Err(failure("upstream admission deadline exceeded"));
+                        return Err(measurement.failure(
+                            AdmissionOutcome::DeadlineExceeded,
+                            "upstream admission deadline exceeded",
+                        ));
                     };
                     tokio::time::sleep_until(wake).await;
                 }
@@ -547,6 +615,183 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disabled_admission_telemetry_constructs_without_a_runtime() {
+        let resilience = Resilience::new(Some(ReifyTelemetry::default()));
+        assert!(resilience.0.telemetry.is_none());
+        let origin = resilience
+            .origin(&"https://example.test/".parse().unwrap())
+            .unwrap();
+        assert!(origin.telemetry.is_none());
+        assert!(
+            AdmissionMeasurement::new(origin.telemetry.as_ref())
+                .0
+                .is_none()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn admission_telemetry_counts_waits_cancellation_and_local_rejections_once() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let exporter = tokio::spawn(async move {
+            let app = axum::Router::new().route(
+                "/v1/{signal}",
+                axum::routing::post(|| async { StatusCode::OK }),
+            );
+            axum::serve(listener, app).await.unwrap();
+        });
+        let telemetry = ReifyTelemetry::new(&endpoint).unwrap();
+        let resilience = Resilience::new(Some(telemetry.clone()));
+        let origin = resilience
+            .origin(&"https://example.test/".parse().unwrap())
+            .unwrap();
+        origin.state.lock().unwrap().tokens = 0.0;
+        let deadline = Instant::now() + REQUEST_BUDGET;
+        let mut head = Box::pin(Resilience::admit(&origin, deadline));
+        let mut middle = Box::pin(Resilience::admit(&origin, deadline));
+        let mut tail = Box::pin(Resilience::admit(&origin, deadline));
+        for future in [&mut head, &mut middle, &mut tail] {
+            assert!(futures_util::poll!(future.as_mut()).is_pending());
+        }
+        assert!(
+            !telemetry
+                .prometheus_text()
+                .unwrap()
+                .contains("reify_upstream_admission_total")
+        );
+        tokio::time::advance(Duration::from_millis(20)).await;
+        drop(middle);
+        tokio::time::advance(Duration::from_millis(20)).await;
+        drop(head);
+        assert_eq!(origin.waiters.available_permits(), 63);
+        assert!(futures_util::poll!(tail.as_mut()).is_pending());
+        assert_eq!(origin.state.lock().unwrap().tokens, 0.4);
+        tokio::time::advance(Duration::from_millis(60)).await;
+        tail.await.unwrap().finish(Outcome::Healthy);
+        assert_eq!(origin.waiters.available_permits(), 64);
+        assert!(origin.admission.try_lock().is_ok());
+        assert_eq!(origin.state.lock().unwrap().tokens, 0.0);
+
+        let permits = origin.waiters.try_acquire_many(64).unwrap();
+        assert!(matches!(Resilience::admit(&origin, deadline).await,
+            Err(ReifyError::ExecutionError(message)) if message == "upstream admission queue is full"));
+        drop(permits);
+        // Token availability beyond the deadline rejects immediately.
+        assert!(
+            matches!(Resilience::admit(&origin, Instant::now() + Duration::from_millis(50)).await,
+            Err(ReifyError::ExecutionError(message)) if message == "upstream admission deadline exceeded")
+        );
+        let turn = origin.admission.lock().await;
+        let mut short = Box::pin(Resilience::admit(
+            &origin,
+            Instant::now() + Duration::from_millis(50),
+        ));
+        assert!(futures_util::poll!(short.as_mut()).is_pending());
+        tokio::time::advance(Duration::from_millis(50)).await;
+        assert!(matches!(short.await,
+            Err(ReifyError::ExecutionError(message)) if message == "upstream admission deadline exceeded"));
+        drop(turn);
+        origin.state.lock().unwrap().circuit = Circuit::Open(Instant::now() + CIRCUIT_COOLDOWN);
+        assert!(matches!(Resilience::admit(&origin, deadline).await,
+            Err(ReifyError::ExecutionError(message)) if message == "upstream circuit is open"));
+
+        let copy = Arc::clone(&origin);
+        assert!(
+            std::thread::spawn(move || {
+                let _state = copy.state.lock().unwrap();
+                panic!("poison the admission state for this fixture");
+            })
+            .join()
+            .is_err()
+        );
+        assert!(matches!(Resilience::admit(&origin, deadline).await,
+            Err(ReifyError::ExecutionError(message)) if message == "upstream admission state unavailable"));
+        assert_eq!(origin.waiters.available_permits(), 64);
+        assert!(origin.admission.try_lock().is_ok());
+
+        let capacity_url: url::Url = "https://capacity.test/".parse().unwrap();
+        let index = resilience
+            .0
+            .hash_builder
+            .hash_one(capacity_url.origin().ascii_serialization()) as usize
+            % SHARDS;
+        {
+            let mut shard = resilience.0.shards[index].lock().unwrap();
+            // Active origin owners cannot be evicted to satisfy a new lookup.
+            for n in shard.len()..ORIGINS_PER_SHARD {
+                shard.insert(format!("https://active-{n}.test"), Arc::clone(&origin));
+            }
+        }
+        assert!(matches!(resilience.origin(&capacity_url),
+            Err(ReifyError::ExecutionError(message)) if message == "upstream origin admission capacity exceeded"));
+        let copy = resilience.clone();
+        assert!(
+            std::thread::spawn(move || {
+                let _shard = copy.0.shards[index].lock().unwrap();
+                panic!("poison the origin registry for this fixture");
+            })
+            .join()
+            .is_err()
+        );
+        assert!(matches!(resilience.origin(&capacity_url),
+            Err(ReifyError::ExecutionError(message)) if message == "upstream admission state unavailable"));
+        // A future that was never polled never attempted admission.
+        drop(Resilience::admit(&origin, deadline));
+
+        let body = telemetry.prometheus_text().unwrap();
+        for (outcome, count, seconds) in [
+            ("admitted", 1, 0.1),
+            ("cancelled", 2, 0.06),
+            ("queue_full", 1, 0.0),
+            ("deadline_exceeded", 2, 0.05),
+            ("circuit_open", 1, 0.0),
+            ("state_unavailable", 2, 0.0),
+            ("origin_capacity", 1, 0.0),
+        ] {
+            for (metric, expected) in [
+                ("reify_upstream_admission_total", f64::from(count)),
+                (
+                    "reify_upstream_admission_wait_seconds_count",
+                    f64::from(count),
+                ),
+                ("reify_upstream_admission_wait_seconds_sum", seconds),
+            ] {
+                let mut samples = body.lines().filter(|line| {
+                    line.starts_with(&format!("{metric}{{"))
+                        && line.contains(&format!("outcome=\"{outcome}\""))
+                });
+                let actual: f64 = samples
+                    .next()
+                    .unwrap()
+                    .rsplit_once(' ')
+                    .unwrap()
+                    .1
+                    .parse()
+                    .unwrap();
+                assert!(
+                    (actual - expected).abs() < 1e-12,
+                    "{metric} {outcome}: {actual} != {expected}"
+                );
+                assert!(samples.next().is_none());
+            }
+        }
+        assert_eq!(
+            body.lines()
+                .filter(|line| line.starts_with("reify_upstream_admission_total{"))
+                .count(),
+            7
+        );
+        assert!(!body.contains("example.test") && !body.contains("capacity.test"));
+        tokio::time::resume();
+        tokio::task::spawn_blocking(move || telemetry.shutdown())
+            .await
+            .unwrap()
+            .unwrap();
+        exporter.abort();
+        assert!(exporter.await.unwrap_err().is_cancelled());
+    }
+
+    #[test]
     fn overflowing_retry_after_recovers_and_does_not_prevent_idle_eviction() {
         let now = Instant::now();
         let mut state = State::new(now);
@@ -634,7 +879,7 @@ mod tests {
 
     #[test]
     fn retry_backoff_obeys_the_shared_queue_deadline_and_open_circuit() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let origin = resilience
             .origin(&"https://example.test/".parse().unwrap())
             .unwrap();
@@ -772,7 +1017,7 @@ mod tests {
     }
     #[tokio::test(start_paused = true)]
     async fn cancelled_recovery_probes_reopen_and_remain_recoverable() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let origin = resilience
             .origin(&"https://example.test/".parse().unwrap())
             .unwrap();
@@ -800,7 +1045,7 @@ mod tests {
     }
     #[tokio::test(start_paused = true)]
     async fn queued_healthy_call_cannot_be_starved_by_new_arrivals() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let origin = resilience
             .origin(&"https://example.test/".parse().unwrap())
             .unwrap();
@@ -848,7 +1093,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn fifo_cancellation_at_head_and_middle_returns_capacity_without_spending_tokens() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let origin = resilience
             .origin(&"https://example.test/".parse().unwrap())
             .unwrap();
@@ -876,7 +1121,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn fifo_lock_wait_obeys_shorter_deadlines_and_the_original_queue_budget() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let origin = resilience
             .origin(&"https://example.test/".parse().unwrap())
             .unwrap();
@@ -924,7 +1169,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn fifo_waiters_have_a_strict_capacity_bound_and_do_not_block_other_scopes() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let url = "https://example.test/".parse().unwrap();
         let origin = resilience.origin(&url).unwrap();
         origin.state.lock().unwrap().tokens = 0.0;
@@ -942,7 +1187,7 @@ mod tests {
         let other = resilience
             .origin(&"https://other.test/".parse().unwrap())
             .unwrap();
-        let other_tenant = Resilience::new().origin(&url).unwrap();
+        let other_tenant = Resilience::new(None).origin(&url).unwrap();
         for independent in [&other, &other_tenant] {
             drop(Resilience::admit(independent, deadline).await.unwrap());
         }
@@ -961,7 +1206,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_circuit_opened_while_queued_rejects_all_turns_without_stranding_them() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let origin = resilience
             .origin(&"https://example.test/".parse().unwrap())
             .unwrap();
@@ -987,7 +1232,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn queue_capacity_deadlines_and_cancellation_are_bounded() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let origin = resilience
             .origin(&"https://example.test/".parse().unwrap())
             .unwrap();
@@ -1056,7 +1301,7 @@ mod tests {
     }
     #[test]
     fn equal_jitter_stays_in_each_exponential_window_and_varies() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let mut values = std::collections::HashSet::new();
         for retry in 0..2 {
             let low = Duration::from_millis(50 << retry);
@@ -1124,7 +1369,7 @@ mod tests {
             );
         }
         assert_eq!(calls.load(Ordering::SeqCst), 32);
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let origin = resilience.origin(&url.parse().unwrap()).unwrap();
         for _ in 0..FAILURE_THRESHOLD {
             let result = resilience
@@ -1217,7 +1462,7 @@ mod tests {
             .timeout(Duration::from_secs(2))
             .build()
             .unwrap();
-        let (mut response, completion) = Resilience::new()
+        let (mut response, completion) = Resilience::new(None)
             .execute(&client, request, reify_transport::EarlyDataPolicy::Disabled)
             .await
             .unwrap();
@@ -1246,7 +1491,7 @@ mod tests {
     }
     #[tokio::test(start_paused = true)]
     async fn origin_registry_has_strict_capacity_scope_and_idle_reclamation() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let url: url::Url = "https://example.test/path".parse().unwrap();
         let origin = resilience.origin(&url).unwrap();
         assert!(Arc::ptr_eq(
@@ -1302,7 +1547,7 @@ mod tests {
     #[test]
     #[ignore = "release-only origin admission benchmark"]
     fn benchmark_origin_admission() {
-        let resilience = Resilience::new();
+        let resilience = Resilience::new(None);
         let url: url::Url = "https://example.test/".parse().unwrap();
         drop(resilience.origin(&url).unwrap());
         let clock = Instant::now();

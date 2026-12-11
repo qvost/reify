@@ -488,7 +488,7 @@ impl UpstreamProxy {
         Ok(Self {
             client,
             cache: OriginCache::new(),
-            resilience: crate::resilience::Resilience::new(),
+            resilience: crate::resilience::Resilience::new(telemetry.clone()),
             websocket_slots: crate::websocket::shared_slots(),
             workflow_slots: workflow::shared_slots(),
             bridge: reify_bridge::BridgeClient::from_env_for_tenant(&tenant)?,

@@ -55,6 +55,25 @@ pub enum ResponseCacheOutcome {
     Bypass,
 }
 
+/// Result of one local upstream admission attempt, before transport execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmissionOutcome {
+    /// A token was granted and the FIFO turn ended.
+    Admitted,
+    /// Admission could not complete within its existing deadline.
+    DeadlineExceeded,
+    /// All waiter permits were occupied.
+    QueueFull,
+    /// The circuit was open or a recovery probe was already in progress.
+    CircuitOpen,
+    /// The caller dropped admission while waiting for a turn or token.
+    Cancelled,
+    /// The local origin registry had no available capacity.
+    OriginCapacity,
+    /// An admission state mutex was poisoned.
+    StateUnavailable,
+}
+
 /// Compilation stage whose elapsed time is measured.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompileStage {
@@ -130,6 +149,8 @@ struct Instruments {
     revalidation: opentelemetry::metrics::Counter<u64>,
     protocol: opentelemetry::metrics::Counter<u64>,
     dispatch: opentelemetry::metrics::Histogram<f64>,
+    admission: opentelemetry::metrics::Counter<u64>,
+    admission_wait: opentelemetry::metrics::Histogram<f64>,
 }
 
 impl ReifyTelemetry {
@@ -213,6 +234,18 @@ impl ReifyTelemetry {
                 .f64_histogram("reify.dispatch.duration")
                 .with_unit("s")
                 .with_description("Upstream HTTP dispatch duration through response headers")
+                .build(),
+            admission: meter
+                .u64_counter("reify.upstream.admission")
+                .with_description("Local upstream admission attempt outcomes")
+                .build(),
+            admission_wait: meter
+                .f64_histogram("reify.upstream.admission.wait")
+                .with_unit("s")
+                .with_boundaries(vec![0.0, 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 3.0])
+                .with_description(
+                    "Local admission elapsed wait before upstream transport execution",
+                )
                 .build(),
         };
 
@@ -322,6 +355,19 @@ impl ReifyTelemetry {
         }
     }
 
+    /// Record one completed local admission attempt and its elapsed wait.
+    /// Retries have separate attempts. Transport and response work are excluded.
+    pub fn record_admission(&self, outcome: AdmissionOutcome, elapsed: Duration) {
+        if let Some(inner) = &self.0 {
+            let attributes = [KeyValue::new("outcome", outcome.as_str())];
+            inner.instruments.admission.add(1, &attributes);
+            inner
+                .instruments
+                .admission_wait
+                .record(elapsed.as_secs_f64(), &attributes);
+        }
+    }
+
     /// Encode the shared OpenTelemetry instruments as Prometheus text format.
     pub fn prometheus_text(&self) -> Result<String, reify_core::ReifyError> {
         let inner = self
@@ -425,6 +471,20 @@ impl HttpProtocol {
     }
 }
 
+impl AdmissionOutcome {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Admitted => "admitted",
+            Self::DeadlineExceeded => "deadline_exceeded",
+            Self::QueueFull => "queue_full",
+            Self::CircuitOpen => "circuit_open",
+            Self::Cancelled => "cancelled",
+            Self::OriginCapacity => "origin_capacity",
+            Self::StateUnavailable => "state_unavailable",
+        }
+    }
+}
+
 fn failure(message: impl Into<String>) -> reify_core::ReifyError {
     reify_core::ReifyError::ExecutionError(message.into())
 }
@@ -461,6 +521,8 @@ mod tests {
     fn disabled_handle_does_not_construct_metrics_or_tracing_state() {
         let telemetry = ReifyTelemetry::default();
         assert!(!telemetry.is_enabled());
+        telemetry.record_admission(AdmissionOutcome::Admitted, Duration::from_secs(1));
+        telemetry.record_admission(AdmissionOutcome::Cancelled, Duration::from_secs(2));
         assert!(telemetry.span(SpanOperation::Dispatch).is_none());
         assert!(telemetry.prometheus_text().is_err());
         assert!(telemetry.force_flush().is_ok());
@@ -506,6 +568,17 @@ mod tests {
         telemetry.record_compile(CompileStage::Synthesis, Duration::from_millis(3), true);
         telemetry.record_response_cache(ResponseCacheOutcome::Stale);
         telemetry.record_dispatch(HttpProtocol::H3, Duration::from_millis(4), true);
+        for outcome in [
+            AdmissionOutcome::Admitted,
+            AdmissionOutcome::DeadlineExceeded,
+            AdmissionOutcome::QueueFull,
+            AdmissionOutcome::CircuitOpen,
+            AdmissionOutcome::Cancelled,
+            AdmissionOutcome::OriginCapacity,
+            AdmissionOutcome::StateUnavailable,
+        ] {
+            telemetry.record_admission(outcome, Duration::from_millis(125));
+        }
         let body = telemetry.prometheus_text().unwrap();
         assert!(body.contains("reify_mount_cache"));
         assert!(body.contains("reify_mount_cold_duration"));
@@ -514,6 +587,62 @@ mod tests {
         assert!(body.contains("reify_transport_protocol"));
         assert!(body.contains("reify_dispatch_duration"));
         assert!(body.contains("protocol=\"h3\""));
+        for outcome in [
+            "admitted",
+            "deadline_exceeded",
+            "queue_full",
+            "circuit_open",
+            "cancelled",
+            "origin_capacity",
+            "state_unavailable",
+        ] {
+            for (metric, value) in [
+                ("reify_upstream_admission_total", "1"),
+                ("reify_upstream_admission_wait_seconds_count", "1"),
+                ("reify_upstream_admission_wait_seconds_sum", "0.125"),
+            ] {
+                assert!(
+                    body.lines().any(|line| {
+                        line.starts_with(&format!("{metric}{{"))
+                            && line.contains(&format!("outcome=\"{outcome}\""))
+                            && line.ends_with(&format!(" {value}"))
+                    }),
+                    "missing {metric} {outcome}: {body}"
+                );
+            }
+        }
+        for line in body
+            .lines()
+            .filter(|line| line.starts_with("reify_upstream_admission_"))
+        {
+            let labels = line.split_once('{').unwrap().1.split_once('}').unwrap().0;
+            for label in labels.split(',') {
+                let (name, value) = label.split_once('=').unwrap();
+                match name {
+                    "outcome" => assert!(
+                        [
+                            "\"admitted\"",
+                            "\"deadline_exceeded\"",
+                            "\"queue_full\"",
+                            "\"circuit_open\"",
+                            "\"cancelled\"",
+                            "\"origin_capacity\"",
+                            "\"state_unavailable\"",
+                        ]
+                        .contains(&value)
+                    ),
+                    "otel_scope_name" => assert_eq!(value, "\"reify\""),
+                    "le" => assert!(
+                        [
+                            "\"0\"", "\"0.01\"", "\"0.05\"", "\"0.1\"", "\"0.25\"", "\"0.5\"",
+                            "\"1\"", "\"2\"", "\"3\"", "\"+Inf\"",
+                        ]
+                        .contains(&value)
+                    ),
+                    _ => panic!("unexpected admission label: {label}"),
+                }
+            }
+        }
         let layer = telemetry
             .tracing_layer::<tracing_subscriber::Registry>()
             .unwrap();
@@ -526,6 +655,14 @@ mod tests {
         assert!(telemetry.shutdown().is_ok());
         server.abort();
         let collected = collected.lock().unwrap();
+        for name in ["reify.upstream.admission", "reify.upstream.admission.wait"] {
+            assert!(collected.iter().any(|(signal, body)| {
+                signal == "metrics"
+                    && body
+                        .windows(name.len())
+                        .any(|bytes| bytes == name.as_bytes())
+            }));
+        }
         assert!(
             collected
                 .iter()
