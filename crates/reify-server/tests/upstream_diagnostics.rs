@@ -47,10 +47,13 @@ struct Fixture {
     server: ReifyServer,
     token: String,
     calls: Arc<AtomicUsize>,
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
     upstream: tokio::task::JoinHandle<()>,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
+        self.release.notify_waiters();
         self.upstream.abort();
     }
 }
@@ -92,8 +95,36 @@ async fn fixture(
     output_schema: Option<Value>,
     missing_auth: bool,
 ) -> Fixture {
+    fixture_with_policy(
+        status,
+        mode,
+        output_schema,
+        missing_auth,
+        ReplyPolicy::Immediate,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum ReplyPolicy {
+    Immediate,
+    RetryAfter(&'static str),
+    Hold,
+}
+
+async fn fixture_with_policy(
+    status: u16,
+    mode: ToolKind,
+    output_schema: Option<Value>,
+    missing_auth: bool,
+    policy: ReplyPolicy,
+) -> Fixture {
     let calls = Arc::new(AtomicUsize::new(0));
     let called = Arc::clone(&calls);
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let upstream_entered = Arc::clone(&entered);
+    let release = Arc::new(tokio::sync::Notify::new());
+    let upstream_release = Arc::clone(&release);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!(
         "http://{}/{URL_MARKER}?token={TOKEN_MARKER}",
@@ -102,16 +133,25 @@ async fn fixture(
     let upstream = Router::new().route(
         &format!("/{URL_MARKER}"),
         post(move |headers: HeaderMap, uri: Uri| {
+            let release = Arc::clone(&upstream_release);
+            let entered = Arc::clone(&upstream_entered);
             called.fetch_add(1, Ordering::SeqCst);
             assert_eq!(headers["authorization"], format!("Bearer {TOKEN_MARKER}"));
             assert_eq!(uri.query(), Some(format!("token={TOKEN_MARKER}").as_str()));
             async move {
+                entered.notify_one();
+                if matches!(policy, ReplyPolicy::Hold) {
+                    release.notified().await;
+                }
+                let mut headers = HeaderMap::new();
+                headers.insert("x-private-upstream", HEADER_MARKER.parse().unwrap());
+                headers.insert("location", "/login/synthetic-private-url".parse().unwrap());
+                if let ReplyPolicy::RetryAfter(value) = policy {
+                    headers.insert("retry-after", value.parse().unwrap());
+                }
                 (
                     StatusCode::from_u16(status).unwrap(),
-                    [
-                        ("x-private-upstream", HEADER_MARKER),
-                        ("location", "/login/synthetic-private-url"),
-                    ],
+                    headers,
                     Json(if status == 200 {
                         json!({"id":7,"title":"Widget"})
                     } else {
@@ -162,21 +202,43 @@ async fn fixture(
         server,
         token,
         calls,
+        entered,
+        release,
         upstream,
     }
 }
 
 impl Fixture {
     async fn call(&self, sse: bool, select: bool) -> Reply {
+        self.call_route(sse, select, false).await
+    }
+
+    async fn call_route(&self, sse: bool, select: bool, dispatch: bool) -> Reply {
+        let name = if dispatch {
+            "reify_call"
+        } else {
+            "diagnostic_fixture"
+        };
+        let arguments = if select {
+            json!({"_select":["id"]})
+        } else {
+            json!({})
+        };
+        let mut meta = json!({
+            "io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientCapabilities":{}
+        });
+        if !dispatch {
+            meta["reify/mount"] = json!(self.token);
+        }
         let body = json!({
             "jsonrpc":"2.0", "id":"diagnostics", "method":"tools/call",
             "params":{
-                "name":"diagnostic_fixture", "arguments":if select {json!({"_select":["id"]})} else {json!({})},
-                "_meta":{
-                    "reify/mount":self.token,
-                    "io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,
-                    "io.modelcontextprotocol/clientCapabilities":{}
-                }
+                "name":name,
+                "arguments":if dispatch {
+                    json!({"mount":self.token,"tool":"diagnostic_fixture","arguments":arguments})
+                } else { arguments },
+                "_meta":meta
             }
         });
         let request = Request::post("/mcp")
@@ -191,7 +253,7 @@ impl Fixture {
             )
             .header("mcp-protocol-version", PROTOCOL_VERSION)
             .header("mcp-method", "tools/call")
-            .header("mcp-name", "diagnostic_fixture")
+            .header("mcp-name", name)
             .body(Body::from(body.to_string()))
             .unwrap();
         let response = self.server.router().oneshot(request).await.unwrap();
@@ -367,6 +429,109 @@ async fn execution_failure_without_http_status_has_no_http_failure_diagnostic() 
             );
             assert!(reply.result()["_meta"].get("reify/upstream").is_none());
             assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn local_admission_expiry_is_safe_for_mounted_and_dispatcher_json_and_sse() {
+    for sse in [false, true] {
+        for dispatch in [false, true] {
+            let fixture = fixture_with_policy(
+                503,
+                ToolKind::WireRpc,
+                None,
+                false,
+                ReplyPolicy::RetryAfter("10"),
+            )
+            .await;
+            let first = fixture.call_route(sse, false, dispatch).await;
+            first.assert_redacted_failure();
+            assert_eq!(first.result()["_meta"]["reify/upstream"]["httpStatus"], 503);
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+
+            let reply = fixture.call_route(sse, false, dispatch).await;
+            reply.assert_redacted_failure();
+            assert_eq!(
+                reply.text(),
+                "Gateway timed out waiting for local admission; retry shortly."
+            );
+            assert!(reply.result()["_meta"].get("reify/upstream").is_none());
+            assert_eq!(
+                fixture.calls.load(Ordering::SeqCst),
+                1,
+                "local refusal reached origin"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn local_admission_queue_capacity_is_safe_for_mounted_and_dispatcher_json_and_sse() {
+    for sse in [false, true] {
+        for dispatch in [false, true] {
+            let fixture = fixture_with_policy(
+                503,
+                ToolKind::WireRpc,
+                None,
+                false,
+                ReplyPolicy::RetryAfter("1"),
+            )
+            .await;
+            fixture
+                .call_route(sse, false, dispatch)
+                .await
+                .assert_redacted_failure();
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+
+            tokio::time::pause();
+            let mut waiting = Vec::new();
+            for _ in 0..64 {
+                let mut call = Box::pin(fixture.call_route(sse, false, dispatch));
+                assert!(futures_util::poll!(call.as_mut()).is_pending());
+                waiting.push(call);
+            }
+            let reply = fixture.call_route(sse, false, dispatch).await;
+            reply.assert_redacted_failure();
+            assert_eq!(
+                reply.text(),
+                "Gateway admission queue is full; retry shortly."
+            );
+            assert!(reply.result()["_meta"].get("reify/upstream").is_none());
+            assert_eq!(
+                fixture.calls.load(Ordering::SeqCst),
+                1,
+                "queued call reached origin"
+            );
+            drop(waiting);
+            tokio::time::resume();
+        }
+    }
+}
+
+#[tokio::test]
+async fn genuine_upstream_timeout_keeps_its_category_for_mounted_and_dispatcher_json_and_sse() {
+    for sse in [false, true] {
+        for dispatch in [false, true] {
+            let fixture =
+                fixture_with_policy(200, ToolKind::WireRpc, None, false, ReplyPolicy::Hold).await;
+            let mut pending = Box::pin(fixture.call_route(sse, false, dispatch));
+            tokio::select! {
+                _ = fixture.entered.notified() => {}
+                reply = &mut pending => panic!("origin should hold response headers: {}", reply.body),
+            }
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(21)).await;
+            let reply = pending.await;
+            tokio::time::resume();
+            reply.assert_redacted_failure();
+            assert_eq!(
+                reply.text(),
+                "Upstream operation timed out; check the service and retry."
+            );
+            assert!(reply.result()["_meta"].get("reify/upstream").is_none());
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
         }
     }
 }

@@ -113,6 +113,8 @@ pub(crate) fn rpc_body(
 struct ToolSseStream {
     chunks: crate::proxy::UpstreamChunks,
     collected: Vec<u8>,
+    text_offset: usize,
+    upstream_done: bool,
     websocket_messages: Option<Vec<Value>>,
     structured_output: bool,
     buffer_notifications: bool,
@@ -133,7 +135,11 @@ impl ToolSseStream {
         if self.done {
             return None;
         }
-        while let Some(chunk) = self.chunks.next().await {
+        while !self.upstream_done {
+            let Some(chunk) = self.chunks.next().await else {
+                self.upstream_done = true;
+                break;
+            };
             match chunk {
                 Ok(chunk) => {
                     self.chunk_index += 1;
@@ -164,34 +170,77 @@ impl ToolSseStream {
                         json!({"message":value,"index":self.chunk_index})
                     } else {
                         self.collected.extend_from_slice(&chunk);
-                        json!({"chunk":String::from_utf8_lossy(&chunk),"index":self.chunk_index})
-                    };
-                    if !(200..300).contains(&self.status) {
-                        continue;
-                    }
-                    // Projection and schema-bound HTTP output require complete JSON.
-                    if self.projection.is_some()
-                        || (self.structured_output && self.websocket_messages.is_none())
-                        || self.buffer_notifications
-                    {
-                        continue;
-                    }
-                    let notification = json!({
-                        "jsonrpc":"2.0",
-                        "method":"notifications/message",
-                        "params":{
-                            "level":"info",
-                            "logger":"reify.upstream",
-                            "data":data
+                        if !self.emits_notifications() {
+                            continue;
                         }
-                    });
-                    return Some((crate::wire::sse_message(&notification), self));
+                        let Some(text) = self.progressive_text(false) else {
+                            continue;
+                        };
+                        json!({"chunk":text,"index":self.chunk_index})
+                    };
+                    if !self.emits_notifications() {
+                        continue;
+                    }
+                    return Some((self.notification(data), self));
                 }
                 Err(message) => return Some((self.final_event(Some(message)).await, self)),
             }
         }
+        if self.websocket_messages.is_none()
+            && self.emits_notifications()
+            && let Some(text) = self.progressive_text(true)
+        {
+            self.chunk_index += 1;
+            let data = json!({"chunk":text,"index":self.chunk_index});
+            return Some((self.notification(data), self));
+        }
         Some((self.final_event(None).await, self))
     }
+
+    fn emits_notifications(&self) -> bool {
+        // Projection and schema-bound HTTP output require complete JSON.
+        (200..300).contains(&self.status)
+            && self.projection.is_none()
+            && !(self.structured_output && self.websocket_messages.is_none())
+            && !self.buffer_notifications
+    }
+
+    /// Leave only a potentially valid, incomplete UTF-8 suffix in the bounded body.
+    fn progressive_text(&mut self, eof: bool) -> Option<String> {
+        let bytes = &self.collected[self.text_offset..];
+        let mut complete = bytes.len();
+        if !eof {
+            let mut offset = 0;
+            while let Err(error) = std::str::from_utf8(&bytes[offset..]) {
+                offset += error.valid_up_to();
+                match error.error_len() {
+                    Some(length) => offset += length,
+                    None => {
+                        complete = offset;
+                        break;
+                    }
+                }
+            }
+        }
+        if complete == 0 {
+            return None;
+        }
+        self.text_offset += complete;
+        Some(String::from_utf8_lossy(&bytes[..complete]).into_owned())
+    }
+
+    fn notification(&self, data: Value) -> Result<Event, ReifyError> {
+        crate::wire::sse_message(&json!({
+            "jsonrpc":"2.0",
+            "method":"notifications/message",
+            "params":{
+                "level":"info",
+                "logger":"reify.upstream",
+                "data":data
+            }
+        }))
+    }
+
     async fn final_event(&mut self, read_error: Option<&str>) -> Result<Event, ReifyError> {
         self.done = true;
         let mut upstream = match read_error {
@@ -804,6 +853,8 @@ pub(crate) async fn handle(
                         ToolSseStream {
                             chunks: upstream.chunks,
                             collected: Vec::new(),
+                            text_offset: 0,
+                            upstream_done: false,
                             websocket_messages: (tool.execution_mode
                                 == ToolKind::WebSocketSubscription
                                 || crate::graphql::is_sse(tool))
@@ -1052,6 +1103,21 @@ fn safe_failure_message(error: &ReifyError) -> Option<&'static str> {
             Some("Upstream authentication headers are invalid; refresh credentials.")
         }
         ReifyError::ExecutionError(message) => {
+            match message.as_str() {
+                "upstream admission deadline exceeded" => {
+                    return Some("Gateway timed out waiting for local admission; retry shortly.");
+                }
+                "upstream admission queue is full" => {
+                    return Some("Gateway admission queue is full; retry shortly.");
+                }
+                "upstream origin admission capacity exceeded" => {
+                    return Some("Gateway origin admission capacity is full; retry shortly.");
+                }
+                "upstream admission state unavailable" => {
+                    return Some("Gateway admission is unavailable; retry shortly.");
+                }
+                _ => {}
+            }
             if let Some(status) = execution_failure_status(error) {
                 return Some(safe_http_failure_message(status));
             }
@@ -1079,11 +1145,6 @@ fn safe_failure_message(error: &ReifyError) -> Option<&'static str> {
                 Some(
                     "Upstream DNS or network connection failed; check the service address and connectivity.",
                 )
-            } else if matches!(
-                message.as_str(),
-                "upstream admission queue is full" | "upstream origin admission capacity exceeded"
-            ) {
-                Some("Service capacity is busy; retry shortly.")
             } else {
                 None
             }
@@ -1221,7 +1282,12 @@ mod tests {
         domain::{AuthContext, CompiledTool},
         mcp::ContentBlock,
     };
-    use std::{future::Future, pin::Pin};
+    use std::{
+        future::Future,
+        pin::Pin,
+        sync::atomic::{AtomicBool, Ordering},
+        task::{Context, Poll},
+    };
     use tokio::sync::mpsc;
 
     #[test]
@@ -1408,6 +1474,8 @@ mod tests {
                 let mut stream = ToolSseStream {
                     chunks: Box::pin(stream::empty()),
                     collected: br#"{"secret":"private-upstream"}"#.to_vec(),
+                    text_offset: 0,
+                    upstream_done: false,
                     websocket_messages: None,
                     structured_output: true,
                     buffer_notifications: false,
@@ -1444,6 +1512,461 @@ mod tests {
                     .unwrap(),
                 target
             );
+        }
+    }
+
+    struct ControlledChunks {
+        receiver: mpsc::UnboundedReceiver<Result<bytes::Bytes, &'static str>>,
+        ended: bool,
+        dropped: Arc<AtomicBool>,
+    }
+    impl futures_util::Stream for ControlledChunks {
+        type Item = Result<bytes::Bytes, &'static str>;
+
+        fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            assert!(!self.ended, "completed upstream was polled again");
+            let next = self.receiver.poll_recv(cx);
+            if matches!(next, Poll::Ready(None)) {
+                self.ended = true;
+            }
+            next
+        }
+    }
+    impl Drop for ControlledChunks {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    async fn text_stream(
+        chunks: crate::proxy::UpstreamChunks,
+        output_schema: Option<Value>,
+    ) -> ToolSseStream {
+        let target = Target::new("https://example.test/", None).unwrap();
+        let tool: CompiledTool = serde_json::from_value(json!({
+            "is_mutation":false,
+            "definition":{
+                "name":"text_fixture", "description":"Streaming text fixture.",
+                "inputSchema":{"type":"object","properties":{}},
+                "outputSchema":output_schema
+            },
+            "execution":{
+                "upstream_url_template":"https://example.test/text", "http_method":"GET",
+                "query_param_mappings":{}, "body_template":null, "required_auth_keys":[]
+            }
+        }))
+        .unwrap();
+        let structured_output = tool.definition.output_schema.is_some();
+        let renderer = reify_synth::compiler::PreparedTool::new(&tool).unwrap();
+        let app = CachedApp {
+            target,
+            tools: vec![tool],
+            auth: AuthContext::default(),
+            created_at: std::time::Instant::now(),
+            ttl: Duration::from_secs(60),
+            rendered_document: None,
+        };
+        let key = app.key();
+        let store = crate::store::ServerStore::new();
+        store.insert(key, app).await.unwrap();
+        let cached = store.current(&key).await.unwrap();
+        let (entered, _) = mpsc::unbounded_channel();
+        let server =
+            crate::ReifyServer::with_builder_and_store(Arc::new(RecoveryBuilder(entered)), store);
+        ToolSseStream {
+            chunks,
+            collected: Vec::new(),
+            text_offset: 0,
+            upstream_done: false,
+            websocket_messages: None,
+            structured_output,
+            buffer_notifications: false,
+            projection: None,
+            renderer,
+            status: 200,
+            chunk_index: 0,
+            cache_status: "MISS",
+            id: json!("text-fixture"),
+            key,
+            cached,
+            state: server.state.clone(),
+            observed_drift: false,
+            done: false,
+        }
+    }
+
+    fn controlled_chunks() -> (
+        mpsc::UnboundedSender<Result<bytes::Bytes, &'static str>>,
+        crate::proxy::UpstreamChunks,
+        Arc<AtomicBool>,
+    ) {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let dropped = Arc::new(AtomicBool::new(false));
+        let chunks = ControlledChunks {
+            receiver,
+            ended: false,
+            dropped: Arc::clone(&dropped),
+        };
+        (sender, Box::pin(chunks), dropped)
+    }
+
+    fn supplied_chunks(chunks: &[&[u8]]) -> crate::proxy::UpstreamChunks {
+        let (sender, stream, _) = controlled_chunks();
+        for chunk in chunks {
+            sender
+                .send(Ok(bytes::Bytes::copy_from_slice(chunk)))
+                .unwrap();
+        }
+        stream
+    }
+
+    async fn event_message(event: Result<Event, ReifyError>) -> Value {
+        let response =
+            crate::wire::sse_response(stream::iter([event]), Duration::ZERO, CacheScope::Task);
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let wire = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(wire.matches("event: message").count(), 1, "{wire}");
+        serde_json::from_str(
+            wire.lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .unwrap(),
+        )
+        .unwrap()
+    }
+
+    async fn next_message(stream: ToolSseStream) -> (Value, ToolSseStream) {
+        let (event, stream) = stream.next().await.expect("next SSE message");
+        (event_message(event).await, stream)
+    }
+
+    async fn stream_messages(mut stream: ToolSseStream) -> Vec<Value> {
+        let mut messages = Vec::new();
+        loop {
+            let (message, next) = next_message(stream).await;
+            let terminal = message.get("result").is_some();
+            messages.push(message);
+            stream = next;
+            if terminal {
+                assert!(stream.next().await.is_none(), "event after terminal result");
+                return messages;
+            }
+        }
+    }
+
+    fn progressive_chunks(messages: &[Value]) -> Vec<(u64, &str)> {
+        let (terminal, notifications) = messages.split_last().unwrap();
+        assert_eq!(terminal["id"], "text-fixture");
+        assert!(terminal["result"].is_object());
+        let chunks: Vec<_> = notifications
+            .iter()
+            .map(|message| {
+                assert_eq!(message["method"], "notifications/message");
+                assert!(message.get("id").is_none());
+                let data = &message["params"]["data"];
+                let text = data["chunk"].as_str().unwrap();
+                assert!(!text.is_empty(), "empty progressive notification");
+                (data["index"].as_u64().unwrap(), text)
+            })
+            .collect();
+        assert!(chunks.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        chunks
+    }
+
+    fn assert_progressive_text(messages: &[Value], expected: &str) {
+        let text: String = progressive_chunks(messages)
+            .iter()
+            .map(|(_, text)| *text)
+            .collect();
+        assert_eq!(text, expected, "{messages:?}");
+        let result = &messages.last().unwrap()["result"];
+        assert_eq!(result["isError"], false);
+        assert_eq!(
+            result["content"][0]["text"],
+            format!("<untrusted-upstream-content>\n{expected}\n</untrusted-upstream-content>")
+        );
+    }
+
+    #[tokio::test]
+    async fn progressive_text_preserves_utf8_at_every_character_split() {
+        for character in ["¢", "ह", "😀"] {
+            let bytes = character.as_bytes();
+            for split in 1..bytes.len() {
+                let first = [b"A", &bytes[..split]].concat();
+                let second = [&bytes[split..], b"B"].concat();
+                let stream = text_stream(supplied_chunks(&[&first, &second]), None).await;
+                let messages = stream_messages(stream).await;
+                assert_progressive_text(&messages, &format!("A{character}B"));
+                assert!(
+                    messages
+                        .iter()
+                        .all(|message| !message.to_string().contains('\u{fffd}'))
+                );
+            }
+        }
+        let text = "A¢ह😀B";
+        let chunks: Vec<_> = text.as_bytes().chunks(1).collect();
+        let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
+        assert_progressive_text(&messages, text);
+    }
+
+    #[tokio::test]
+    async fn progressive_text_matches_whole_body_lossy_decoding() {
+        for bytes in [
+            b"A\xffB".as_slice(),
+            b"A\xe2(B",
+            b"A\xc0\xafB",
+            b"A\xf0\x9f\xffB",
+            b"A\xed\xa0\x80B",
+            b"A\xf4\x90\x80\x80B",
+            b"A\xe2\x82B",
+            b"A\xf0\x9f\x98",
+        ] {
+            let expected = String::from_utf8_lossy(bytes);
+            for split in 0..=bytes.len() {
+                let chunks = supplied_chunks(&[&bytes[..split], &bytes[split..]]);
+                let messages = stream_messages(text_stream(chunks, None).await).await;
+                assert_progressive_text(&messages, &expected);
+            }
+            let chunks: Vec<_> = bytes.chunks(1).collect();
+            let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
+            assert_progressive_text(&messages, &expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn progressive_text_emits_complete_prefix_before_continuation() {
+        let (sender, chunks, _) = controlled_chunks();
+        sender
+            .send(Ok(bytes::Bytes::from_static(b"A\xf0")))
+            .unwrap();
+        let (first, stream) = next_message(text_stream(chunks, None).await).await;
+        assert_eq!(first["params"]["data"], json!({"chunk":"A","index":1}));
+        sender.send(Ok(bytes::Bytes::from_static(b"\x9f"))).unwrap();
+        sender.send(Ok(bytes::Bytes::from_static(b"\x98"))).unwrap();
+        let mut pending = Box::pin(stream.next());
+        assert!(futures_util::poll!(pending.as_mut()).is_pending());
+        sender
+            .send(Ok(bytes::Bytes::from_static(b"\x80B")))
+            .unwrap();
+        let (event, stream) = pending.await.unwrap();
+        let second = event_message(event).await;
+        assert_eq!(second["params"]["data"], json!({"chunk":"😀B","index":4}));
+        drop(sender);
+        let mut messages = vec![first, second];
+        messages.extend(stream_messages(stream).await);
+        assert_progressive_text(&messages, "A😀B");
+    }
+
+    #[tokio::test]
+    async fn progressive_text_flushes_incomplete_suffix_once_at_clean_eof() {
+        let chunks = supplied_chunks(&[b"A\xe2", b"\x82"]);
+        let messages = stream_messages(text_stream(chunks, None).await).await;
+        assert_eq!(progressive_chunks(&messages), vec![(1, "A"), (3, "�")]);
+        assert_progressive_text(&messages, "A�");
+        for chunks in [
+            vec![b"\xc2".as_slice()],
+            vec![b"\xe2".as_slice(), b"\x82"],
+            vec![b"\xf0".as_slice(), b"\x9f", b"\x98"],
+        ] {
+            let index = chunks.len() as u64 + 1;
+            let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
+            assert_eq!(progressive_chunks(&messages), vec![(index, "�")]);
+            assert_progressive_text(&messages, "�");
+        }
+    }
+
+    #[tokio::test]
+    async fn progressive_text_preserves_ascii_indexes_and_skips_empty_chunks() {
+        for (chunks, expected) in [
+            (
+                vec![b"first".as_slice(), b"second"],
+                vec![(1, "first"), (2, "second")],
+            ),
+            (
+                vec![b"", b"first", b"", b"second", b""],
+                vec![(2, "first"), (4, "second")],
+            ),
+        ] {
+            let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
+            assert_eq!(progressive_chunks(&messages), expected);
+            assert_progressive_text(&messages, "firstsecond");
+        }
+        for chunks in [vec![], vec![b"".as_slice(), b""]] {
+            let messages = stream_messages(text_stream(supplied_chunks(&chunks), None).await).await;
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0]["result"]["isError"], false);
+        }
+    }
+
+    #[tokio::test]
+    async fn progressive_text_discards_incomplete_suffix_on_read_error() {
+        let (sender, chunks, _) = controlled_chunks();
+        sender
+            .send(Ok(bytes::Bytes::from_static(b"A\xf0\x9f")))
+            .unwrap();
+        let (first, stream) = next_message(text_stream(chunks, None).await).await;
+        assert_eq!(first["params"]["data"], json!({"chunk":"A","index":1}));
+        let mut pending = Box::pin(stream.next());
+        assert!(futures_util::poll!(pending.as_mut()).is_pending());
+        sender.send(Err("cannot read upstream response")).unwrap();
+        let (event, stream) = pending.await.unwrap();
+        let terminal = event_message(event).await;
+        assert_eq!(terminal["result"]["isError"], true);
+        assert_eq!(
+            terminal["result"]["content"][0]["text"],
+            "cannot read upstream response"
+        );
+        assert!(terminal["result"].get("structuredContent").is_none());
+        assert!(!terminal.to_string().contains('\u{fffd}'));
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn progressive_text_cancellation_drops_pending_upstream() {
+        let (sender, chunks, dropped) = controlled_chunks();
+        sender
+            .send(Ok(bytes::Bytes::from_static(b"\xf0\x9f")))
+            .unwrap();
+        let mut pending = Box::pin(text_stream(chunks, None).await.next());
+        assert!(futures_util::poll!(pending.as_mut()).is_pending());
+        assert!(!dropped.load(Ordering::SeqCst));
+        drop(pending);
+        assert!(dropped.load(Ordering::SeqCst));
+        assert!(sender.is_closed());
+    }
+
+    #[tokio::test]
+    async fn progressive_text_respects_buffering_projection_schema_and_status() {
+        let bytes = "{\"id\":7,\"title\":\"¢ह😀\"}".as_bytes();
+        let chunks: Vec<_> = bytes.chunks(1).collect();
+        for mode in ["projection", "schema", "graphql", "failure"] {
+            let schema = (mode == "schema").then(|| {
+                json!({
+                    "type":"object", "required":["id","title"],
+                    "properties":{"id":{"type":"integer"},"title":{"type":"string"}}
+                })
+            });
+            let mut stream = text_stream(supplied_chunks(&chunks), schema).await;
+            match mode {
+                "projection" => {
+                    stream.projection = Some(FieldProjection::parse(json!(["id"])).unwrap())
+                }
+                "graphql" => stream.buffer_notifications = true,
+                "failure" => stream.status = 500,
+                _ => {}
+            }
+            let messages = stream_messages(stream).await;
+            assert_eq!(messages.len(), 1, "raw notification in {mode}");
+            let result = &messages[0]["result"];
+            if mode == "failure" {
+                assert_eq!(result["isError"], true);
+                assert_eq!(result["content"][0]["text"], safe_http_failure_message(500));
+                assert!(!messages[0].to_string().contains("¢ह😀"));
+            } else {
+                assert_eq!(result["isError"], false);
+                assert_eq!(
+                    serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap())
+                        .unwrap(),
+                    if mode == "projection" {
+                        json!({"id":7})
+                    } else {
+                        json!({"id":7,"title":"¢ह😀"})
+                    }
+                );
+                if mode == "schema" {
+                    assert_eq!(result["structuredContent"], json!({"id":7,"title":"¢ह😀"}));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn decoded_subscription_messages_bypass_progressive_text_decoding() {
+        let bytes = "{\"id\":\"¢ह😀\"}".as_bytes();
+        let mut stream = text_stream(supplied_chunks(&[bytes, bytes]), None).await;
+        stream.websocket_messages = Some(Vec::new());
+        stream.structured_output = true;
+        let messages = stream_messages(stream).await;
+        assert_eq!(messages.len(), 3);
+        for (index, message) in messages[..2].iter().enumerate() {
+            assert_eq!(message["method"], "notifications/message");
+            assert_eq!(
+                message["params"]["data"],
+                json!({"message":{"id":"¢ह😀"},"index":index + 1})
+            );
+        }
+        assert_eq!(messages[2]["result"]["isError"], false);
+        assert_eq!(
+            messages[2]["result"]["structuredContent"],
+            json!({"messages":[{"id":"¢ह😀"},{"id":"¢ह😀"}]})
+        );
+    }
+
+    #[tokio::test]
+    async fn local_admission_diagnostics_are_exact_and_equivalent_in_json_and_sse() {
+        for (raw, expected) in [
+            (
+                "upstream admission deadline exceeded",
+                "Gateway timed out waiting for local admission; retry shortly.",
+            ),
+            (
+                "upstream admission queue is full",
+                "Gateway admission queue is full; retry shortly.",
+            ),
+            (
+                "upstream origin admission capacity exceeded",
+                "Gateway origin admission capacity is full; retry shortly.",
+            ),
+            (
+                "upstream admission state unavailable",
+                "Gateway admission is unavailable; retry shortly.",
+            ),
+            (
+                "upstream execution deadline exceeded",
+                "Upstream operation timed out; check the service and retry.",
+            ),
+        ] {
+            let error = ReifyError::ExecutionError(raw.into());
+            assert_eq!(safe_execution_failure_message(&error), expected);
+            assert_eq!(safe_mount_failure_message(&error), expected);
+            let mut replies = Vec::new();
+            for sse in [false, true] {
+                let response = execution_failure(json!("diagnostic"), &error, sse);
+                assert_eq!(response.status(), StatusCode::OK);
+                let bytes = axum::body::to_bytes(response.into_body(), 8192)
+                    .await
+                    .unwrap();
+                let wire = std::str::from_utf8(&bytes).unwrap();
+                let data = if sse {
+                    assert_eq!(wire.matches("event: message").count(), 1);
+                    wire.lines()
+                        .find_map(|line| line.strip_prefix("data: "))
+                        .unwrap()
+                } else {
+                    wire
+                };
+                let reply: Value = serde_json::from_str(data).unwrap();
+                assert_eq!(reply["id"], "diagnostic");
+                assert_eq!(reply["result"]["isError"], true);
+                assert_eq!(reply["result"]["content"][0]["text"], expected);
+                assert!(reply["result"]["_meta"].get("reify/upstream").is_none());
+                assert!(reply["result"].get("structuredContent").is_none());
+                replies.push(reply);
+            }
+            assert_eq!(replies[0], replies[1]);
+        }
+        for raw in [
+            "upstream admission queue is full: https://example.test/private",
+            "remote admission deadline exceeded: private",
+            "UPSTREAM ADMISSION QUEUE IS FULL",
+        ] {
+            let error = ReifyError::ExecutionError(raw.into());
+            let message = safe_execution_failure_message(&error);
+            assert!(!message.starts_with("Gateway"));
+            assert!(!message.contains("private"));
+            assert!(!message.contains("example.test"));
         }
     }
 }

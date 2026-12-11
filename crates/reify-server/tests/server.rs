@@ -458,6 +458,176 @@ async fn test_tool_execution_sse_streaming() {
     assert_eq!(state.hits.load(Ordering::SeqCst), 1);
     job.abort();
 }
+
+#[tokio::test]
+async fn test_tool_execution_sse_unicode_is_progressive_before_eof() {
+    use futures_util::StreamExt;
+
+    fn messages(bytes: &[u8]) -> Vec<Value> {
+        std::str::from_utf8(bytes)
+            .unwrap()
+            .split("\n\n")
+            .filter_map(|event| event.lines().find_map(|line| line.strip_prefix("data: ")))
+            .map(|data| serde_json::from_str(data).unwrap())
+            .collect()
+    }
+
+    let release = Arc::new(tokio::sync::Notify::new());
+    let upstream_release = Arc::clone(&release);
+    let upstream = Router::new().route(
+        "/text",
+        post(move || {
+            let release = Arc::clone(&upstream_release);
+            async move {
+                Body::from_stream(futures_util::stream::unfold(
+                    (0, release),
+                    |(index, release)| async move {
+                        let bytes = match index {
+                            0 => bytes::Bytes::from_static(b"A\xc2\xa2\xe0\xa4\xb9\xf0\x9f"),
+                            1 => {
+                                release.notified().await;
+                                bytes::Bytes::from_static(b"\x98\x80B")
+                            }
+                            _ => return None,
+                        };
+                        Some((
+                            Ok::<_, std::convert::Infallible>(bytes),
+                            (index + 1, release),
+                        ))
+                    },
+                ))
+            }
+        }),
+    );
+    let Some(listener) = environment::loopback_listener().await else {
+        return;
+    };
+    let url = format!("http://{}/text", listener.local_addr().unwrap());
+    let job = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let tool: reify_core::domain::CompiledTool = serde_json::from_value(json!({
+        "is_mutation":true,
+        "definition":{
+            "name":"unicode_text", "description":"Unicode text fixture.",
+            "inputSchema":{"type":"object","properties":{},"additionalProperties":false}
+        },
+        "execution":{
+            "upstream_url_template":url, "http_method":"POST",
+            "query_param_mappings":{}, "body_template":null, "required_auth_keys":[]
+        }
+    }))
+    .unwrap();
+    let server = ReifyServer::with_builder(FixtureBuilder::new());
+    let target = Target::new(&url, None).unwrap();
+    server
+        .store()
+        .insert(
+            CacheKey::from_target(&target),
+            CachedApp {
+                target: target.clone(),
+                tools: vec![tool],
+                auth: AuthContext::default(),
+                created_at: Instant::now(),
+                ttl: Duration::from_secs(60),
+                rendered_document: None,
+            },
+        )
+        .await
+        .unwrap();
+    let token = server.mount(target).await.unwrap().token;
+    let response = server
+        .router()
+        .oneshot(request_with_accept(
+            &rpc(
+                "tools/call",
+                json!({
+                    "name":"unicode_text", "arguments":{}, "_meta":{"reify/mount":token}
+                }),
+            ),
+            "text/event-stream",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut chunks = response.into_body().into_data_stream();
+    let mut wire = Vec::new();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            wire.extend_from_slice(&chunks.next().await.unwrap().unwrap());
+            if wire.ends_with(b"\n\n") {
+                let received = messages(&wire);
+                assert!(
+                    received
+                        .iter()
+                        .all(|message| message["method"] == "notifications/message")
+                );
+                let text: String = received
+                    .iter()
+                    .map(|message| message["params"]["data"]["chunk"].as_str().unwrap())
+                    .collect();
+                assert!(
+                    "A¢ह".starts_with(&text),
+                    "unexpected progressive text: {text}"
+                );
+                if text == "A¢ह" {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let first = messages(&wire);
+    assert!(
+        first
+            .iter()
+            .all(|message| message["method"] == "notifications/message")
+    );
+    assert_eq!(
+        first
+            .iter()
+            .map(|message| message["params"]["data"]["chunk"].as_str().unwrap())
+            .collect::<String>(),
+        "A¢ह"
+    );
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(chunk) = chunks.next().await {
+            wire.extend_from_slice(&chunk.unwrap());
+        }
+    })
+    .await
+    .unwrap();
+    let messages = messages(&wire);
+    let (terminal, notifications) = messages.split_last().unwrap();
+    let mut previous = 0;
+    let progressive: String = notifications
+        .iter()
+        .map(|message| {
+            assert_eq!(message["method"], "notifications/message");
+            let data = &message["params"]["data"];
+            let index = data["index"].as_u64().unwrap();
+            assert!(index > previous);
+            previous = index;
+            data["chunk"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(progressive, "A¢ह😀B");
+    assert_eq!(terminal["id"], 1);
+    assert_eq!(terminal["result"]["isError"], false);
+    assert_eq!(
+        terminal["result"]["content"][0]["text"],
+        "<untrusted-upstream-content>\nA¢ह😀B\n</untrusted-upstream-content>"
+    );
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|message| message.get("result").is_some())
+            .count(),
+        1
+    );
+    job.abort();
+}
+
 #[tokio::test]
 async fn test_content_negotiation_json_backward_compatibility() {
     let Some((url, state, job)) = upstream_server().await else {
