@@ -1642,6 +1642,9 @@ mod renderer_configuration {
                 "rejected rendering must not fetch resources: {requests:?}"
             );
         }
+        // ReifyServer owns the builder and its retained browser pool. Drop it
+        // before waiting for the process registry, as production shutdown does.
+        drop(server);
         tokio::task::spawn_blocking(|| {
             reify_probe::process::wait_for_cleanup(Duration::from_secs(3))
         })

@@ -5,7 +5,18 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      browser_contracts:
+        description: Run nine opt-in local Chromium correctness scenarios on Linux
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      browser_contracts:
+        description: Run nine opt-in local Chromium correctness scenarios on Linux
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -160,6 +171,18 @@ jobs:
           printf 'REIFY_CHROMIUM_PATH=%s\n' "$chromium" >> "$GITHUB_ENV"
       - name: Test the workspace
         run: cargo test --locked --workspace
+      - name: Test opt-in Chromium contracts
+        if: runner.os == 'Linux' && inputs.browser_contracts
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: bash scripts/verify-browser-contracts.sh "$RUNNER_TEMP/reify-browser-contracts"
+      - name: Retain Chromium contract evidence
+        if: always() && runner.os == 'Linux' && inputs.browser_contracts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-contracts-linux
+          path: ${{ runner.temp }}/reify-browser-contracts
+          if-no-files-found: warn
       - name: Deny all Clippy warnings
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Verify production panic guards
