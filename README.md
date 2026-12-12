@@ -166,6 +166,23 @@ storage by default; device persistence requires opting in.
 
 ## Reproduce the benchmark
 
+The latest [runtime measurement, December 11, 2026](docs/performance/measured-runtime-2026-12-11.md)
+compares a frozen current baseline with a document-formatting optimization. Both
+builds identify as v0.2.9. Five alternating pairs completed 32,000 useful calls
+with zero errors: 12,000 mixed calls and 20,000 cached large-document calls,
+covering JSON and SSE.
+
+| Cached large-document metric | Current baseline | Formatting optimization | Reduction |
+| --- | ---: | ---: | ---: |
+| Median gateway CPU per call | 0.345 ms | 0.285 ms | 17.4% |
+| Pooled complete-call p50 | 0.625 ms | 0.550 ms | 12.0% |
+
+These gains apply to the measured synthetic cached-document workload. No general
+mixed-throughput or production speedup was demonstrated. The report retains two
+mixed-stratum guard signals and a separate 2,000-call paced investigation,
+excluded from the scored total. See the [paired analysis](docs/performance/evidence/measured-runtime-2026-12-11/result-analysis.json)
+and [evidence archive](docs/performance/evidence/README.md).
+
 `reify bench` compares production MCP requests with actual Chromium form
 submission against a versioned local fixture. It writes raw samples, work
 checks, JSON evidence, and Markdown tables from the same run:
@@ -305,6 +322,12 @@ python3 scripts/test_panic_guards.py
 python3 scripts/test_dist.py
 python3 scripts/test_eval_sites.py
 ```
+
+The [December 11 verification receipt](docs/performance/evidence/measured-runtime-2026-12-11/final-verification.json)
+records 1,319 workspace tests passed, zero failures, and 34 ignored opt-in tests.
+Workspace all-target Clippy with warnings denied and formatting passed. The
+ignored public-network and general browser suites were not executed by that
+workspace run.
 
 Tests include local HTTP, TLS, QUIC, and malformed-input fixtures. Some browser
 and release benchmarks are opt-in. See [hardening and Rust API migration](HARDENING.md),

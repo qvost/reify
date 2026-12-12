@@ -1,5 +1,24 @@
 # Performance audit
 
+The [December 2026 campaign](docs/performance/README.md) contains the latest
+performance results. Its [December 11 runtime measurement](docs/performance/measured-runtime-2026-12-11.md)
+compares a frozen current baseline with a document-formatting optimization,
+both identifying as v0.2.9. Five alternating pairs completed 32,000 useful calls
+with zero errors: 12,000 mixed calls and 20,000 cached large-document calls,
+covering JSON and SSE.
+
+On cached large documents, median gateway CPU fell from 0.345 to 0.285 ms per
+call, 17.4% lower. Pooled complete-call p50 fell from 0.625 to 0.550 ms, 12.0%
+lower. No general mixed-throughput or production speedup was demonstrated. Two
+original mixed-stratum guard signals and the separate 2,000-call paced
+investigation remain in the report. Control calls are excluded from the scored
+total. See the [paired analysis](docs/performance/evidence/measured-runtime-2026-12-11/result-analysis.json)
+for exact values.
+
+The dated audits below retain their original measurements and limitations.
+Their component timings and percentages describe separate workloads and must
+not be combined with the current result.
+
 ## Pending TCP establishment ownership (2026-11-27)
 
 The performance verdict is **inconclusive**: all four scopes' run-p50 ranges

@@ -1,3 +1,22 @@
+# Current workspace verification, December 11, 2026
+
+The [runtime verification receipt](docs/performance/evidence/measured-runtime-2026-12-11/final-verification.json)
+records 1,319 workspace tests passed, zero failures, and 34 ignored opt-in tests.
+Workspace all-target Clippy with warnings denied and formatting passed. Source
+fingerprints remained unchanged during each gate. The commands used locked
+offline dependencies and two build jobs.
+
+The ignored public-network and general browser suites were not executed by the
+workspace run. The [runtime measurement](docs/performance/measured-runtime-2026-12-11.md)
+separately exercised real loopback gateways and Chromium discovery, completing
+32,000 scored useful calls and a separate 2,000-call paced investigation with
+zero errors. Runner, distribution, evaluator, panic-guard and exact sanitizer
+checks are recorded separately in the report and receipt. These results do not
+establish production performance or execute every opt-in suite.
+
+The dated verification records below describe earlier revisions and environments.
+Their original test counts and restrictions remain historical.
+
 # Pending TCP establishment verification (2026-11-27)
 
 `cargo test --workspace --offline`: **418 passed**, zero failures, seventeen

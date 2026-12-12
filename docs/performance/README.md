@@ -15,7 +15,7 @@ Use the [documentation index](../README.md) for the other project guides. The [e
 | Workflow leaf reuse | Large local first-use median 495.292 to 146.435 ms. Larger fixtures improved in all pairs, with increased temporary leaf retention during synthesis. | [Synthesis](synthesis-2026-12-07.md) |
 | Synthesis ordering | Distinct-URL first-use median 2.278 to 1.502 ms; paired median fell 0.780 ms in five alternating pairs. Exact old ordering and duplicate identity were preserved. | [Round two](round-two-2026-12-08.md#synthesis-ordering) |
 | Expired cache validation | At eight concurrent expired reads, conditional requests fell from eight to one. Batch completion was lower in all five pairs for JSON and SSE, by paired medians of 0.347 and 0.351 ms. | [Round two](round-two-2026-12-08.md#expired-cache-validation) |
-| Document formatting | Cached large-document gateway CPU fell 17.4%, and pooled complete-call p50 fell 12.0% across five pairs. All 32,000 scored calls passed. Mixed throughput remained admission-limited. Two original stratum guard signals are retained with a separate 2,000-call paced investigation. | [Current runtime](measured-runtime-2026-12-11.md) |
+| Document formatting | Cached large-document median gateway CPU fell from 0.345 to 0.285 ms/call, 17.4% lower. Pooled complete-call p50 fell from 0.625 to 0.550 ms, 12.0% lower. Five pairs completed 12,000 mixed plus 20,000 cached JSON/SSE calls with zero errors. Mixed throughput remained admission-limited. Two original stratum guard signals are retained with a separate 2,000-call paced investigation. | [Current runtime](measured-runtime-2026-12-11.md) |
 
 Each result uses its own useful-work boundary. Percentages across rows must not be combined. Allocation diagnostics count requested sizes rather than RSS. Synthesis first use is a synchronous local composition, not an MCP or network call.
 
@@ -62,6 +62,13 @@ concurrency 32, admission wait accounts for 99.0% of summed RPC latency. The
 retained optimization removes document formatting allocations. Its supported
 CPU and latency benefit is specific to cached large documents. No mixed-workload
 or production-wide speedup is established.
+
+Both measured builds identify as v0.2.9. The comparison uses a frozen current
+baseline and a formatting candidate, rather than two public release tags. The
+[final verification receipt](evidence/measured-runtime-2026-12-11/final-verification.json)
+records 1,319 workspace tests passed, zero failures and 34 ignored opt-in tests,
+plus passing Clippy and formatting. Ignored suites were not executed by that
+workspace run.
 
 ## Rejected candidates
 

@@ -45,11 +45,12 @@ ownership, policy, and capacity decisions.
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | Checkout setup, focused contributions, and required checks |
 | [Public benchmark](../BENCHMARKS.md) | Reproduction commands, fixture contracts, timing boundaries, and recorded runs |
+| [Runtime measurement, December 11, 2026](performance/measured-runtime-2026-12-11.md) | 32,000 scored useful calls, zero errors; cached large-document gateway CPU 17.4% lower and pooled complete-call p50 12.0% lower |
 | [December 2026 performance campaign](performance/README.md) | Integrated changes, rejected candidates, evidence, and unmeasured capabilities |
 | [Performance evidence archive](performance/evidence/README.md) | Paired samples, frozen identities, verification receipts, and execution records |
 | [Public-site evaluation](../SITE_EVALUATION.md) | Opt-in read-only task checks against live services |
 | [Performance audit](../PERFORMANCE.md) | Earlier measurements and their scope and limitations |
-| [Validation record](../VALIDATION.md) | Earlier verification commands and results |
+| [Validation record](../VALIDATION.md) | Latest workspace receipt with 1,319 tests passed, 34 ignored, and dated verification history |
 | [Opt-in Chromium contracts](verification/browser-contracts.md) | Nine local browser correctness scenarios, exact test counts, evidence and cleanup limits |
 
 Measurement reports describe specific revisions, binaries, fixtures, and hosts.

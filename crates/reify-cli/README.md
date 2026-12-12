@@ -31,6 +31,14 @@ and `report.md` from the same measurement; its parent must exist. Run release
 builds for measurements. The [benchmark guide](../../BENCHMARKS.md) defines each
 baseline, timing boundary, schema corpus, and scope limitation.
 
+The separate [December 11 runtime measurement](../../docs/performance/measured-runtime-2026-12-11.md)
+compares frozen current baseline and formatting builds, both v0.2.9. Five pairs
+completed 32,000 useful calls with zero errors. On cached large documents,
+median gateway CPU fell from 0.345 to 0.285 ms/call, 17.4% lower, and pooled
+complete-call p50 fell from 0.625 to 0.550 ms, 12.0% lower. The report separates
+12,000 mixed calls, 20,000 cached JSON/SSE calls and a further 2,000 paced
+control calls. No general mixed-throughput or production speedup was demonstrated.
+
 ## Connect an AI agent
 
 ```sh

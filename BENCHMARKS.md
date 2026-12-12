@@ -1,5 +1,38 @@
 # Reproducible public benchmark
 
+## Latest runtime measurement, December 11, 2026
+
+The [runtime report](docs/performance/measured-runtime-2026-12-11.md) compares
+frozen current source with a document-formatting optimization. Both arms identify
+as v0.2.9; this is a source comparison within that version. Five alternating pairs
+completed 32,000 useful calls with zero errors: 12,000 mixed calls and 20,000
+cached large-document calls, with JSON and SSE represented.
+
+| Cached large-document metric | Current baseline | Formatting optimization | Reduction |
+| --- | ---: | ---: | ---: |
+| Median gateway CPU per useful call | 0.345 ms | 0.285 ms | 17.4% |
+| Pooled complete-call p50 | 0.625 ms | 0.550 ms | 12.0% |
+
+The CPU metric is the median of five per-run CPU/call values. The complete-call
+p50 pools 10,000 raw samples per arm. Each cached pair contains 2,000 calls per
+arm, half JSON and half SSE, with full output checks, HIT status, no new origin
+work and reused connections. See the [paired analysis](docs/performance/evidence/measured-runtime-2026-12-11/result-analysis.json).
+
+Mixed throughput remained admission-limited. Two original mixed-stratum guard
+signals remain in the report, alongside a separate 2,000-call paced
+investigation. Those control calls are excluded from the 32,000 scored calls.
+No general mixed-throughput, production speedup or sustainable offered-rate
+capacity was demonstrated. The report contains the reproduction commands,
+frozen build identities and remaining limits.
+
+The [performance campaign](docs/performance/README.md) indexes the other dated
+measurements. The Chromium benchmark below measures a different workload, and
+its historical results retain their original dates, boundaries and evidence.
+The [benchmark matrix](reify_benchmark_matrix.svg) and
+[paired latency chart](reify_tradeoff_curve.svg) summarize the December 11 report.
+
+## Reproduce the Chromium comparison
+
 `reify bench` runs a controlled local experiment against actual Chromium. It
 compares production MCP discovery and dispatch with scripted browser form
 submission, and emits JSON evidence or Markdown tables. It requires Chromium;

@@ -257,8 +257,19 @@ The warm-route test times five successful in-process bootstrap cache hits and
 checks a median below 10ms. It is a small-fixture smoke budget, not a universal
 latency guarantee or a production benchmark. See the root
 [performance audit](../../PERFORMANCE.md) for a larger-schema warm route fixture
-and [verification record](../../VALIDATION.md) for the TCP tests blocked by this
-environment.
+and [verification record](../../VALIDATION.md) for the latest workspace receipt
+and historical environment restrictions.
+
+The [December 11 runtime measurement](../../docs/performance/measured-runtime-2026-12-11.md)
+compares frozen current baseline and document-formatting builds, both v0.2.9.
+Five alternating pairs completed 32,000 useful calls with zero errors: 12,000
+mixed calls and 20,000 cached large-document JSON/SSE calls. On the cached
+workload, median gateway CPU fell from 0.345 to 0.285 ms/call, 17.4% lower, and
+pooled complete-call p50 fell from 0.625 to 0.550 ms, 12.0% lower. This is a
+complete gateway-call measurement, separate from the in-process warm-route
+fixture above. Mixed throughput remained admission-limited. Original
+mixed-stratum guard signals and a separate 2,000-call paced investigation remain
+in the report. No general mixed-throughput or production speedup was demonstrated.
 
 ## Proxy execution
 
