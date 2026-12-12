@@ -298,5 +298,70 @@
     "algolia_fresh_discovery": "FAIL retained",
     "full_site_suite_rerun": false
   },
-  "hosted_release_evidence": "Native platform archives, container and publication are verified separately by the CI and release workflows."
+  "hosted_release_evidence": "Native platform archives, container and publication are verified separately by the CI and release workflows.",
+  "windows_fixture_correction": {
+    "trigger_run": "https://github.com/qvost/reify/actions/runs/48918292353",
+    "trigger_source_commit": "dee77d1e60f0196805a9418976e22045bed37ff4",
+    "failure": "3 HTTP/3 tests exhausted the shared TCP/UDP port allocation attempts before reaching protocol assertions",
+    "source_path": "crates/reify-transport/src/tests.rs",
+    "source_sha256": "16c56ac54357c5553c48217b41b1bfd030c2ac838086b3425b5eb9f20e9fb5e4",
+    "protocol_assertions_changed": false,
+    "checks": [
+      {
+        "name": "windows-fixture-transport",
+        "command": [
+          "cargo",
+          "test",
+          "--locked",
+          "--offline",
+          "-p",
+          "reify-transport",
+          "--lib"
+        ],
+        "exit_code": 0,
+        "source_unchanged": true,
+        "elapsed_seconds": 24.471,
+        "log_sha256": "6518960f77eb7978b689da74c8809134dfe8b78ae10b769c6bf113f985fb60b2",
+        "rust_counts": {
+          "passed": 117,
+          "failed": 0,
+          "ignored": 5
+        }
+      },
+      {
+        "name": "windows-fixture-clippy",
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "--offline",
+          "-p",
+          "reify-transport",
+          "--all-targets",
+          "--",
+          "-D",
+          "warnings"
+        ],
+        "exit_code": 0,
+        "source_unchanged": true,
+        "elapsed_seconds": 12.449,
+        "log_sha256": "fc99d7e04c92dd0acc509aec3836588dbe71368552c98e75a14d971b2b06245e"
+      },
+      {
+        "name": "windows-fixture-fmt",
+        "command": [
+          "cargo",
+          "fmt",
+          "--all",
+          "--",
+          "--check"
+        ],
+        "exit_code": 0,
+        "source_unchanged": true,
+        "elapsed_seconds": 1.587,
+        "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "hosted_verification": "Required before tagging"
+  }
 }

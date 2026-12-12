@@ -459,31 +459,36 @@ impl Peer {
         origin.state.lock().await.session.take();
     }
 }
-// TCP and UDP ephemeral allocation are independent. Reserve both before making
-// any other endpoint. Windows can deny a TCP port selected by UDP; retry that
-// pair allocation too, without treating permission errors as IPv6 unavailability.
+// Select TCP first so its allocator excludes ports unavailable to TCP on Windows.
+// Keep rejected listeners reserved so retries cannot select the same port again.
 async fn fixture_sockets() -> (TcpListener, UdpSocket) {
     fixture_sockets_on(std::net::Ipv4Addr::LOCALHOST.into())
         .await
         .unwrap()
 }
 async fn fixture_sockets_on(ip: std::net::IpAddr) -> std::io::Result<(TcpListener, UdpSocket)> {
+    let mut rejected = Vec::new();
+    let mut last_collision = None;
     for _ in 0..64 {
-        let front = UdpSocket::bind(std::net::SocketAddr::new(ip, 0)).await?;
-        match TcpListener::bind(front.local_addr().unwrap()).await {
-            Ok(listener) => return Ok((listener, front)),
+        let listener = TcpListener::bind(std::net::SocketAddr::new(ip, 0)).await?;
+        let address = listener.local_addr()?;
+        match UdpSocket::bind(address).await {
+            Ok(front) => return Ok((listener, front)),
             Err(error)
                 if error.kind() == std::io::ErrorKind::AddrInUse
                     || cfg!(windows) && error.raw_os_error() == Some(10013) =>
             {
-                continue;
+                last_collision = Some((address, error));
+                rejected.push(listener);
             }
             Err(error) => return Err(error),
         }
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AddrInUse,
-        "could not reserve a shared fixture TCP/UDP port after 64 attempts",
+        format!(
+            "could not reserve a shared fixture TCP/UDP port after 64 attempts; last collision: {last_collision:?}"
+        ),
     ))
 }
 pub(crate) fn server_config(tls: rustls::ServerConfig) -> quinn::ServerConfig {

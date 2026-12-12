@@ -60,6 +60,15 @@ Local receipts, exact commands, source hashes and logs are retained under
 `target/reify-evidence/release-0.2.10/`. Each expensive local phase uses two
 Cargo jobs, the release target directory and the shared resource lock.
 
+The [first hosted CI run](https://github.com/qvost/reify/actions/runs/48918292353)
+passed the Linux and macOS workspace jobs. Windows exhausted 64 attempts to
+reserve a shared TCP/UDP fixture port in three HTTP/3 tests. The fixture now
+selects TCP first and retains rejected listeners until pair allocation finishes,
+so retries cannot select the same rejected port. Protocol assertions are
+unchanged. All 117 transport tests, focused Clippy and formatting passed locally
+after the correction. The receipt records these checks separately from the
+original 14 integrated gates.
+
 ## Support limits
 
 The historical public-site result remains 19 of 21. The two selected npm tasks
