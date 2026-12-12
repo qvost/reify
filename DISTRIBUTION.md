@@ -72,34 +72,34 @@ and select a published version. CLI archives and native binding packages are
 release assets. Homebrew tap and container registry publication require separate
 configuration.
 
-Each archive is named `reify-<version>-<target>.<extension>`. For version 0.2.0,
-the Linux x86-64 archive is `reify-0.2.0-x86_64-unknown-linux-musl.tar.gz`.
+Each archive is named `reify-<version>-<target>.<extension>`. For version 0.2.10,
+the Linux x86-64 archive is `reify-0.2.10-x86_64-unknown-linux-musl.tar.gz`.
 Download your archive and `SHA256SUMS` from the same release. Inspect the expected
 filename and compare its SHA-256 before extraction:
 
 ```sh
 # Linux. Compare the output with the matching line in SHA256SUMS.
-sha256sum reify-0.2.0-x86_64-unknown-linux-musl.tar.gz
+sha256sum reify-0.2.10-x86_64-unknown-linux-musl.tar.gz
 
 # macOS. Use your downloaded architecture's filename.
-shasum -a 256 reify-0.2.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 reify-0.2.10-aarch64-apple-darwin.tar.gz
 ```
 
 On Windows, use PowerShell:
 
 ```powershell
-Get-FileHash .\reify-0.2.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256
-Expand-Archive .\reify-0.2.0-x86_64-pc-windows-msvc.zip -DestinationPath .\reify-download
-.\reify-download\reify-0.2.0-x86_64-pc-windows-msvc\reify.exe --version
+Get-FileHash .\reify-0.2.10-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+Expand-Archive .\reify-0.2.10-x86_64-pc-windows-msvc.zip -DestinationPath .\reify-download
+.\reify-download\reify-0.2.10-x86_64-pc-windows-msvc\reify.exe --version
 ```
 
 On Linux or macOS, extract the matching archive and move the executable to a
 directory on your `PATH`:
 
 ```sh
-tar -xzf reify-0.2.0-x86_64-unknown-linux-musl.tar.gz
+tar -xzf reify-0.2.10-x86_64-unknown-linux-musl.tar.gz
 mkdir -p "$HOME/.local/bin"
-install -m 755 reify-0.2.0-x86_64-unknown-linux-musl/reify "$HOME/.local/bin/reify"
+install -m 755 reify-0.2.10-x86_64-unknown-linux-musl/reify "$HOME/.local/bin/reify"
 "$HOME/.local/bin/reify" --version
 ```
 
@@ -131,9 +131,9 @@ contain the native addon, loader, declarations, and package README. The release
 does not publish either package to PyPI or npm.
 
 For example, install a Linux x86-64 Python wheel with
-`python -m pip install ./shaligram_reify-0.2.0-cp310-abi3-manylinux_2_35_x86_64.whl`.
+`python -m pip install ./shaligram_reify-0.2.10-cp310-abi3-manylinux_2_35_x86_64.whl`.
 Install the Node package with
-`npm install ./reify-node-0.2.0-x86_64-unknown-linux-gnu.tgz`. Select the package
+`npm install ./reify-node-0.2.10-x86_64-unknown-linux-gnu.tgz`. Select the package
 for the current operating system and CPU architecture. `bindings.json` lists
 the target, filename, size, and SHA-256 for each binding artifact; `SHA256SUMS`
 covers the binding manifest and every release asset.
@@ -204,7 +204,7 @@ claim of reproducible compiler output.
 
 `smoke` validates both metadata copies and every checksum, then executes a
 temporary extracted binary. It checks the version, help, all 25 profiles and
-39 tools, installer dry-run behavior, the real loopback MCP route, profile
+40 tools, installer dry-run behavior, the real loopback MCP route, profile
 mounting, schemas, input rejection, resource/prompt lists, JSON/SSE equivalence,
 and shutdown. It points Chromium at a nonexistent path to prove profile mounting
 works without browser discovery. A local HTTP fixture also checks live document
@@ -228,21 +228,35 @@ dispatch, and reusable workflow calls. It checks formatting, the full workspace
 test suite, warning-denied Clippy, and distribution tests on Linux x86-64,
 macOS ARM64, and Windows x86-64. A separate Linux job builds a static release,
 checks the extracted package, builds the Dockerfile, and checks the container.
-It also builds and exercises the Python and Node binding packages. Opt-in browser
-benchmarks and package registry publication are outside this workflow.
+It also builds and exercises the Python and Node binding packages. Branch and
+pull-request runs omit the nine opt-in Chromium correctness scenarios. Manual
+dispatch and reusable callers can enable them with `browser_contracts: true`.
+Browser benchmarks and package registry publication are outside this workflow.
 
 [`release.yml`](.github/workflows/release.yml) accepts version tag pushes and
 manual dispatch. A tag must equal `v<workspace.package.version>`. It first runs
-the complete CI workflow, then builds and checks all five native targets.
+the complete CI workflow with `browser_contracts: true`, including the nine Linux
+Chromium correctness scenarios and their retained evidence. Only a passing
+quality workflow permits the five native CLI builds and binding jobs to start.
 Assembly rejects missing targets, mixed source commits, dirty checkouts,
 lockfile/compiler mismatches, malformed archives, and stale extra files. It also
 builds and installs platform-specific Python wheels and Node tarballs for Linux
 x86-64/ARM64, macOS Intel/Apple silicon, and Windows x86-64. Assembly validates
 each package's version and target, checks its per-target build manifest against
 the source commit and lockfile, and rejects missing, changed, or unexpected
-assets. It emits five CLI archives, five CLI manifests, ten binding packages,
-`bindings.json`, `reify.rb`, and `SHA256SUMS`. The checksum file has an entry for
-every other release asset and is verified before upload.
+assets. Intel macOS binding imports run on `macos-15-intel`; Apple silicon uses
+`macos-15`. Each binding job tests installed Python and Node packages when its
+host target matches the artifact target. Assembly emits five CLI archives, five
+CLI manifests, ten binding packages, `bindings.json`, `reify.rb`, and
+`SHA256SUMS`. Its 22 entries cover every other asset in the 23-file bundle and
+are verified before upload.
+
+The independent signed-publisher check in `scripts/verify-profiles.sh --release`
+is a separate local release check. CI runs its Rust test cases through the
+workspace suite, but does not invoke the full OpenSSL signing, CLI pull,
+idempotence, tamper-refusal and offline-catalog sequence. Installed MCP client
+compatibility checks also remain separate. Run these checks and record their
+results before tagging; a passing release workflow does not supply that evidence.
 
 Manual dispatch stores the complete `release-bundle` as a workflow artifact
 without publishing a release. A matching version tag creates a draft release,

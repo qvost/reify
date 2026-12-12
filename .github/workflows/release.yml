@@ -42,6 +42,8 @@ jobs:
   quality:
     needs: plan
     uses: ./.github/workflows/ci.yml
+    with:
+      browser_contracts: true
     permissions:
       contents: read
 
@@ -109,7 +111,7 @@ jobs:
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             manylinux: manylinux_2_35
-          - runner: macos-15
+          - runner: macos-15-intel
             target: x86_64-apple-darwin
             manylinux: ''
           - runner: macos-15

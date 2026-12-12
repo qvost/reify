@@ -1,6 +1,17 @@
 # Reify evolution progress
 
-Date: 2026-11-27. Work remains active under the continuous evolution objective.
+Updated 2026-12-12 for v0.2.10 release preparation.
+
+The six roadmap capabilities and subsequent fixes are implemented. Workspace,
+Node and Python package metadata now target 0.2.10. Release CI now requests the
+nine Chromium correctness scenarios and selects a native Intel runner for Intel
+macOS bindings. Packaging checks and remaining release requirements are recorded in
+[the v0.2.10 packaging report](docs/verification/release-0.2.10/packaging.md).
+Integrated validation, release publication and the installed CLI refresh remain
+separate acceptance steps recorded in `VALIDATION.md`.
+
+The implementation record below began on 2026-11-27. Its test counts and timings
+describe individual commits, not the current release suite.
 
 ## Verified implementation sequence
 
@@ -43,7 +54,8 @@ Every completed feature has run `cargo test --workspace` and
 been removed. Explicit release benchmarks are ignored in normal debug test runs.
 Run `scripts/verify-roadmap.sh` for the reproducible combined gate. Benchmark
 scope/results are documented in `PERFORMANCE.md`; tests are recorded in
-`VALIDATION.md`. Nothing has been pushed remotely.
+`VALIDATION.md`. The original local-only status applied to that checkpoint;
+it does not describe the current branch or published releases.
 
 ## Continuing improvements
 
