@@ -5,6 +5,8 @@ already prepares a native Chromium sandbox. Set the `browser_contracts` boolean
 when dispatching CI, or pass it to the reusable workflow, to run nine local
 correctness scenarios after workspace tests. The default is `false` for existing
 callers, pushes and pull requests. Evidence is uploaded even when a scenario fails.
+Release quality must pass `browser_contracts: true` to the reusable CI workflow
+before release packaging can proceed.
 
 Run the same selection locally with installed Chromium and cached Cargo dependencies:
 
@@ -19,8 +21,16 @@ The output directory must be new. The runner resolves executable symlinks, check
 Cargo's current artifact messages identify test executables and the CLI binary;
 the runner checks their source paths against this checkout and hashes the
 executables before use. Final source, browser and executable hashes are checked
-again after the scenarios. The runner requests the native sandbox; individual
-configuration cases override it to check precedence.
+again on exit, including after a scenario failure. The runner requests the native
+sandbox; individual configuration cases override it to check precedence.
+
+Chromium creates a Unix socket below `TMPDIR`. A deeply nested inherited value
+can exceed Linux's socket path limit and abort before a DevTools endpoint appears.
+The runner creates a private, shallow `/tmp/rbc.*` directory for temporary files.
+The builder and CLI configuration parents receive `/tmp` as their base because
+they create and check their own private directories. Even that base produces a
+107-byte Chromium socket path in the CLI fixture. The evidence output can remain
+inside a deeply nested worktree.
 
 Each scenario runs separately with `--ignored --exact --test-threads=1`, under a
 180-second process timeout. A successful Cargo exit with zero selected tests
@@ -54,7 +64,12 @@ Cleanup evidence comes from existing assertions. The renderer lifecycle test
 waits for managed browser reapers; configuration tests inspect temporary profiles
 and stop their fixtures. Other cases rely on their existing owner drops. A timed
 out or crashed process has unverified cleanup and must not be reported as clean.
-The runner retains logs and does not kill unrelated browser processes.
+The runner also records `cleanup.json`, waits up to five seconds for browser
+processes referencing its private temporary root, and removes that root when none
+remain. The receipt lists profiles removed by the runner separately from the
+fixture assertions. Remaining browser processes fail the lane and retain the
+temporary root for investigation. Final hash checks and cleanup run on failure.
+The runner does not kill unrelated browser processes.
 
 ## Other ignored tests
 
@@ -69,3 +84,26 @@ The normal `resource_tenant_bridge` parent similarly invokes `resource_bridge_ch
 Do not execute all ignored tests indiscriminately. Use `scripts/verify-roadmap.sh`
 for its separately documented manual timing scope, and explicitly select public
 smoke tests only when public-network checks are intended.
+
+Run the separate hydration and mounted API cases explicitly when checking those
+contracts. Use the same installed browser, native sandbox, cached Cargo target
+and serialized resource scope as the main lane:
+
+```sh
+export REIFY_CHROMIUM_PATH=/absolute/path/to/chrome
+export REIFY_RENDER_SEARCH=1 REIFY_CHROMIUM_SANDBOX=enabled
+export CARGO_BUILD_JOBS=2 TMPDIR=/tmp
+cargo test --offline --locked -p reify-server --test discovery_controls \
+  render_search_builder_policy_enables_real_hydration -- \
+  --ignored --exact --test-threads=1 --nocapture
+cargo test --offline --locked -p reify-server --test discovery_controls \
+  mounted_api_tools_execute_without_page_credentials -- \
+  --ignored --exact --test-threads=1 --nocapture
+cargo test --offline --locked -p reify-server --test resource_tenant_bridge \
+  resource_first_invocation_keeps_the_named_tenant_companion_identity -- \
+  --exact --test-threads=1 --nocapture
+```
+
+These three parent or scoped selections are separate from the nine-case lane.
+The [v0.2.10 browser report](release-0.2.10/browser.md) records their counts and
+additional policy checks.

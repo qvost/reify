@@ -9,8 +9,92 @@ fi
 mkdir -- "$1"
 output=$(realpath -- "$1")
 exec > >(tee "$output/runner.log") 2>&1
-trap 'printf "exit=%s\n" "$?" > "$output/exit.txt"' EXIT
+temporary=
+finish() {
+  local status=$?
+  trap - EXIT
+  if [[ -f "$output/source.sha256" && -f "$output/inputs.sha256" ]]; then
+    sha256sum --check "$output/source.sha256" "$output/inputs.sha256" > "$output/final-hashes.txt" || status=1
+    python3 - "$output" > "$output/final-artifacts.txt" <<'PY' || status=1
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+output = Path(sys.argv[1])
+for receipt in sorted(output.glob('*.artifacts.json')):
+    for item in json.loads(receipt.read_text()):
+        if hashlib.sha256(Path(item['path']).read_bytes()).hexdigest() != item['sha256']:
+            raise SystemExit(f"Artifact changed after verification: {item['path']}")
+print('Verified final artifact hashes')
+PY
+  fi
+  if [[ -n "$temporary" ]]; then
+    python3 - "$temporary" "$output/cleanup.json" <<'PY' || status=1
+import json
+import os
+from pathlib import Path
+import selectors
+import shutil
+import sys
+import time
+
+root, receipt = map(Path, sys.argv[1:])
+prefix = str(root) + '/'
+
+def owned_processes():
+    found = []
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            arguments = (entry / 'cmdline').read_bytes().split(b'\0')
+            if any(arg.decode(errors='replace').removeprefix('--user-data-dir=').startswith(prefix)
+                   for arg in arguments):
+                found.append(int(entry.name))
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            pass
+    return found
+
+before = owned_processes()
+deadline = time.monotonic() + 5
+with selectors.DefaultSelector() as pending:
+    for pid in before:
+        try:
+            descriptor = os.pidfd_open(pid)
+        except ProcessLookupError:
+            continue
+        pending.register(descriptor, selectors.EVENT_READ)
+    try:
+        while pending.get_map() and time.monotonic() < deadline:
+            for event, _ in pending.select(max(0, deadline - time.monotonic())):
+                pending.unregister(event.fd)
+                os.close(event.fd)
+    finally:
+        for descriptor in list(pending.get_map()):
+            os.close(descriptor)
+remaining = owned_processes()
+profiles = sorted(str(path.relative_to(root)) for path in root.rglob('reify-chromium-*') if path.is_dir())
+if not remaining:
+    shutil.rmtree(root)
+Path(receipt).write_text(json.dumps({
+    'temporary_root': str(root), 'owned_pids_before_wait': before,
+    'owned_pids_remaining': remaining, 'profiles_before_runner_cleanup': profiles,
+    'temporary_root_removed': not root.exists(),
+}, indent=2) + '\n')
+if remaining:
+    raise SystemExit('Owned browser processes remain; temporary root retained. See cleanup.json')
+print('Removed the runner temporary root; no live browser processes reference it')
+PY
+  fi
+  printf 'exit=%s\n' "$status" | tee "$output/exit.txt"
+  exit "$status"
+}
+trap finish EXIT
 [[ $(uname -s) == Linux ]] || { echo 'This opt-in lane requires Linux.'; exit 2; }
+# Chromium binds a Unix socket below TMPDIR, whose path has a small OS limit.
+temporary=$(mktemp -d /tmp/rbc.XXXXXXXX)
+export TMPDIR="$temporary"
 browser=$(realpath -e -- "${REIFY_CHROMIUM_PATH:?set REIFY_CHROMIUM_PATH to the installed Chromium executable}")
 [[ -f "$browser" && -x "$browser" ]] || { echo 'Chromium must be an executable regular file.'; exit 2; }
 export REIFY_CHROMIUM_PATH="$browser" REIFY_RENDER_SEARCH=1 REIFY_CHROMIUM_SANDBOX=enabled
@@ -36,7 +120,7 @@ printf 'case\tselected\tpassed\tfailed\tignored\texit\n' > "$output/results.tsv"
 failed=0
 
 run_case() {
-  local number=$1 package=$2 kind=$3 target=$4 name=$5 executable status=0
+  local number=$1 package=$2 kind=$3 target=$4 name=$5 executable status=0 case_temporary="$temporary"
   local stem="$output/$number-$target" args=(--lib)
   [[ "$kind" == lib ]] || args=(--test "$target")
   local build=(cargo test --offline --locked --color never -p "$package" "${args[@]}" --no-run --message-format=json)
@@ -81,9 +165,16 @@ PY
     return
   }
   local command=(timeout --kill-after=10s 180s "$executable" --ignored --exact "$name" --test-threads=1 --nocapture)
+  # These parents create and check their own private TMPDIR beneath this base.
+  # The CLI parent's resulting Chromium socket path already reaches 107 bytes.
+  if [[ "$name" == renderer_configuration::browser_builder_preserves_explicit_renderer_configuration ||
+        "$name" == search_renderer_configuration::explicit_chromium_completes_search_with_an_isolated_environment ]]; then
+    case_temporary=/tmp
+  fi
+  printf 'TMPDIR=%q ' "$case_temporary" >> "$stem.command.txt"
   printf '%q ' "${command[@]}" >> "$stem.command.txt"
   printf '\n' >> "$stem.command.txt"
-  "${command[@]}" > "$stem.test.log" 2>&1 || status=$?
+  TMPDIR="$case_temporary" "${command[@]}" > "$stem.test.log" 2>&1 || status=$?
   if ! python3 - "$stem.test.log" "$name" "$status" >> "$output/results.tsv" <<'PY'
 from pathlib import Path
 import re
@@ -115,20 +206,5 @@ run_case 06 reify-server test document_execution chromium_search_resource_limit_
 run_case 07 reify-server test document_execution renderer_configuration::browser_builder_preserves_explicit_renderer_configuration
 run_case 08 reify-cli test call search_renderer_configuration::explicit_chromium_completes_search_with_an_isolated_environment
 run_case 09 reify-probe test discovery_controls chromium_api_discovery_handles_preflight_and_keeps_page_credentials_private
-sha256sum --check "$output/source.sha256" "$output/inputs.sha256" > "$output/final-hashes.txt" || failed=1
-python3 - "$output" <<'PY' || failed=1
-import hashlib
-import json
-from pathlib import Path
-import sys
-
-output = Path(sys.argv[1])
-for receipt in sorted(output.glob('*.artifacts.json')):
-    for item in json.loads(receipt.read_text()):
-        if hashlib.sha256(Path(item['path']).read_bytes()).hexdigest() != item['sha256']:
-            raise SystemExit(f"Artifact changed after verification: {item['path']}")
-print('Verified final artifact hashes')
-PY
 cat "$output/results.tsv"
-printf 'exit=%s\n' "$failed" | tee "$output/exit.txt"
 exit "$failed"
