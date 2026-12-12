@@ -138,9 +138,9 @@ pub(crate) fn list(
     )
 }
 #[derive(Serialize)]
-struct Text {
+struct Text<'a> {
     r#type: &'static str,
-    text: &'static str,
+    text: &'a str,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,7 +153,7 @@ struct Mounted<'a> {
 #[serde(rename_all = "camelCase")]
 struct Bootstrap<'a> {
     result_type: &'static str,
-    content: [Text; 1],
+    content: [Text<'a>; 2],
     is_error: bool,
     structured_content: Mounted<'a>,
     #[serde(rename = "_meta")]
@@ -167,21 +167,33 @@ pub(crate) fn bootstrap(
     ttl: Duration,
     scope: CacheScope,
 ) -> Response {
+    let mounted = Mounted {
+        mount: token,
+        tools: Tools {
+            definitions,
+            root: false,
+        },
+        primary_tool_name: primary,
+    };
+    // Some clients forward only text content to the model, including OpenCode.
+    let text = match serde_json::to_string(&mounted) {
+        Ok(text) => text,
+        Err(_) => return invalid_cache(id.clone()),
+    };
     let result = Bootstrap {
         result_type: "complete",
-        content: [Text {
-            r#type: "text",
-            text: "Call reify_call with mount set to the returned token, tool set to primaryToolName or a returned tool name, and arguments matching that tool's inputSchema. Advanced clients can also use params._meta[\"reify/mount\"] on tools/list and direct tools/call requests.",
-        }],
-        is_error: false,
-        structured_content: Mounted {
-            mount: token,
-            tools: Tools {
-                definitions,
-                root: false,
+        content: [
+            Text {
+                r#type: "text",
+                text: "Call reify_call with mount set to the returned token, tool set to primaryToolName or a returned tool name, and arguments matching that tool's inputSchema. Advanced clients can also use params._meta[\"reify/mount\"] on tools/list and direct tools/call requests.",
             },
-            primary_tool_name: primary,
-        },
+            Text {
+                r#type: "text",
+                text: &text,
+            },
+        ],
+        is_error: false,
+        structured_content: mounted,
         meta: meta(ttl, scope),
     };
     finish(
@@ -367,5 +379,54 @@ mod tests {
             "domain"
         );
         assert_eq!(value["result"]["isError"], false);
+        let text = value["result"]["content"][1]["text"].as_str().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap(),
+            value["result"]["structuredContent"]
+        );
+    }
+    #[tokio::test]
+    async fn bootstrap_text_preserves_the_mount_and_schema_in_json_and_sse() {
+        let id = serde_json::json!("escaped \" 世界");
+        let definition = serde_json::json!({
+            "name":"read_世界",
+            "description":"Read \"quoted\" text",
+            "inputSchema":{"type":"object","required":["section"],"additionalProperties":false,
+                "properties":{"section":{"type":"string","enum":["methods","結果"]}}}
+        });
+        let definitions = vec![RawValue::from_string(definition.to_string()).unwrap()];
+        let ttl = Duration::from_millis(123);
+        let response = bootstrap(
+            &id,
+            &definitions,
+            "r1.test-token",
+            Some("read_世界"),
+            ttl,
+            CacheScope::Task,
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let json: Value = serde_json::from_slice(&bytes).unwrap();
+        let structured = &json["result"]["structuredContent"];
+        assert_eq!(
+            structured,
+            &serde_json::json!({
+                "mount":"r1.test-token","tools":[definition],"primaryToolName":"read_世界"
+            })
+        );
+        let text = json["result"]["content"][1]["text"].as_str().unwrap();
+        assert_eq!(&serde_json::from_str::<Value>(text).unwrap(), structured);
+        let sse = result_response(&id, &json["result"], ttl, CacheScope::Task, true).unwrap();
+        let bytes = axum::body::to_bytes(sse.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let wire = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(wire.matches("event: message").count(), 1);
+        let data = wire
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Value>(data).unwrap(), json);
     }
 }

@@ -33,7 +33,7 @@ def process_is_running(pid):
         try:
             # An orphan zombie is terminated even if the host has not reaped it.
             state = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             return False
         if state == "Z":
             return False
@@ -252,6 +252,7 @@ class ClientProcessTests(unittest.TestCase):
             return process
 
         with patch.object(verifier, "fixture_server", return_value=nullcontext("unused")), \
+                patch.object(verifier, "command", return_value={"stdout": "fixture"}), \
                 patch.object(verifier.subprocess, "check_output", return_value="fixture"), \
                 patch.object(verifier.subprocess, "Popen", side_effect=start):
             with self.assertRaisesRegex(ValueError, "gateway exited before readiness"):
@@ -266,6 +267,11 @@ class ClientGroupStateTests(unittest.TestCase):
     def setUp(self):
         self.process = Mock(pid=1_000_000_000)
         self.process.poll.return_value = 0
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux process state")
+    def test_process_exiting_during_stat_read_counts_as_stopped(self):
+        with patch("os.kill"), patch.object(Path, "read_text", side_effect=ProcessLookupError):
+            self.assertFalse(process_is_running(self.process.pid))
 
     def test_terminate_reaps_after_zombie_only_probe_permission_error(self):
         # Model a child exiting after poll but before macOS probes its group.
@@ -360,10 +366,17 @@ class ClientTransitionTests(unittest.TestCase):
         useful = {"type": "tool_result", "tool_use_id": "call_reify_dispatch", "content": [
             {"type": "text", "text": verifier.MARKER}]}
         blocks, reason = self.turn([self.bootstrap_result(), useful])
+        self.assertEqual(reason, "tool_use")
+        self.assertEqual(blocks[0]["id"], "call_reify_error")
+        self.assertEqual(blocks[0]["input"], {"mount": self.token, "tool": verifier.MISSING_TOOL, "arguments": {}})
+        error = {"type": "tool_result", "tool_use_id": "call_reify_error", "is_error": True,
+                 "content": verifier.ERROR_MESSAGE}
+        blocks, reason = self.turn([self.bootstrap_result(), useful, error])
         self.assertEqual(reason, "end_turn")
         self.assertIn(verifier.MARKER, blocks[0]["text"])
         self.assertTrue(self.evidence["useful_tool_result"])
-        self.assertEqual(self.evidence["model_requests"], 3)
+        self.assertTrue(self.evidence["controlled_error_seen"])
+        self.assertEqual(self.evidence["model_requests"], 4)
         self.assertNotIn(self.token, json.dumps(self.evidence))
         self.assertIn("<redacted-mount>", json.dumps(self.evidence))
         self.assertEqual(self.evidence["transitions"][1]["selected_definition"], self.definition)
@@ -374,6 +387,69 @@ class ClientTransitionTests(unittest.TestCase):
         self.assertEqual(reason, "end_turn")
         self.assertFalse(self.evidence["dispatch_requested"])
         self.assertNotIn(verifier.MARKER, blocks[0]["text"])
+
+    def test_error_requires_its_own_call_id_and_expected_rejection(self):
+        self.turn()
+        self.turn([self.bootstrap_result()])
+        useful = {"type": "tool_result", "tool_use_id": "call_reify_dispatch", "content": verifier.MARKER}
+        self.turn([self.bootstrap_result(), useful])
+        for result in ({"tool_use_id": "unrelated", "content": verifier.ERROR_MESSAGE},
+                       {"tool_use_id": "call_reify_error", "content": "Disconnected"}):
+            with self.subTest(result=result):
+                self.turn([{"type": "tool_result", **result}])
+                self.assertFalse(self.evidence["controlled_error_seen"])
+
+    def test_nested_mcp_error_cannot_count_as_useful_result(self):
+        self.turn()
+        error = {"type": "tool_result", "tool_use_id": "call_reify_dispatch", "content": json.dumps({
+            "isError": True, "content": [{"type": "text", "text": verifier.MARKER}]})}
+        self.turn([self.bootstrap_result(), error])
+        self.assertFalse(self.evidence["useful_tool_result"])
+
+    def test_provider_envelopes_preserve_results_and_correlation(self):
+        result = json.dumps({"structuredContent": self.mounted})
+        cases = {
+            "chat": {"tools": [{"type": "function", "function": {"name": "reify_reify"}}],
+                "messages": [{"role": "tool", "tool_call_id": "call_reify_bootstrap", "content": result}]},
+            "responses": {"tools": [{"type": "function", "name": "mcp__reify__reify"}],
+                "input": [{"type": "function_call_output", "call_id": "call_reify_bootstrap", "output": result}]}}
+        for protocol, message in cases.items():
+            with self.subTest(protocol=protocol):
+                normalized = verifier.normalized_message(message, protocol)
+                blocks = normalized["messages"][0]["content"]
+                self.assertEqual(blocks[0]["tool_use_id"], "call_reify_bootstrap")
+                self.assertEqual(blocks[0]["content"], result)
+                self.assertTrue(normalized["tools"][0]["name"].endswith("reify"))
+
+    def test_responses_namespace_and_client_text_formats_preserve_returned_data(self):
+        message = {"tools": [{"type": "namespace", "name": "mcp__reify",
+                              "tools": [{"type": "function", "name": "reify"}]}]}
+        normalized = verifier.normalized_message(message, "responses")
+        self.assertEqual(normalized["tools"], [{"name": "mcp__reify.reify"}])
+        mounted = json.dumps(self.mounted)
+        for content in ("Wall time: 0.001 seconds\nOutput:\n" + mounted,
+                        "Bootstrap instructions.\n" + mounted):
+            with self.subTest(content=content):
+                nodes = list(verifier.result_objects(content))
+                self.assertIn(self.mounted, nodes)
+        events = [json.loads(line[6:]) for line in verifier.responses_events([
+            {"type": "tool_use", "id": "call_reify_bootstrap", "name": "mcp__reify.reify",
+             "input": {"url": "http://127.0.0.1:12345/"}}])]
+        item = events[1]["item"]
+        self.assertEqual((item["namespace"], item["name"]), ("mcp__reify", "reify"))
+        self.assertEqual(json.loads(item["arguments"]), {"url": "http://127.0.0.1:12345/"})
+
+    def test_disposable_home_and_environment_exclude_other_provider_credentials(self):
+        with tempfile.TemporaryDirectory(prefix="reify-client-env-") as directory:
+            with patch.dict(os.environ, {"HOME": "/real/user", "GITHUB_TOKEN": "never-inherit",
+                    "AWS_SECRET_ACCESS_KEY": "never-inherit", "GOOGLE_API_KEY": "never-inherit",
+                    "OPENAI_API_KEY": "never-inherit", "HTTP_PROXY": "never-inherit"}):
+                environment = verifier.isolated_environment(Path(directory))
+            for key in ("GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "HTTP_PROXY"):
+                self.assertNotIn(key, environment)
+            for key in ("HOME", "USERPROFILE", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"):
+                self.assertTrue(Path(environment[key]).is_dir())
+                self.assertTrue(Path(environment[key]).is_relative_to(directory))
 
     def test_bootstrap_or_error_marker_cannot_count_as_useful_dispatch(self):
         self.turn()
