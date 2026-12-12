@@ -193,6 +193,17 @@ fn npm_version_manifest_has_a_distinct_endpoint_and_latest_default() {
         "https://registry.npmjs.org/{package}"
     );
     assert!(metadata.execution.path_parameter_defaults.is_empty());
+    assert_eq!(
+        metadata.definition.input_schema,
+        json!({
+            "$schema":"https://json-schema.org/draft/2020-12/schema",
+            "type":"object",
+            "properties":{"package":{"type":"string","description":"npm package name."}},
+            "required":["package"],
+            "additionalProperties":false
+        })
+    );
+    assert!(metadata.definition.output_schema.is_none());
 }
 
 #[test]

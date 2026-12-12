@@ -1,4 +1,6 @@
 //! POST dispatch and explicit per-request mount routing. No connection sessions.
+mod npm;
+
 use crate::{
     healing,
     proxy::{FieldProjection, UpstreamProxy},
@@ -750,6 +752,7 @@ pub(crate) async fn handle(
                     );
                 };
                 let tool = &cached.tools[index];
+                let npm_metadata = npm::is_metadata_projection(tool, call.arguments.get("_select"));
                 let projection = match call
                     .arguments
                     .remove("_select")
@@ -816,6 +819,7 @@ pub(crate) async fn handle(
                 };
                 let proxy = proxy.for_mount(&state, key, cached).await;
                 if stream_response
+                    && !npm_metadata
                     && matches!(
                         tool.execution_mode,
                         ToolKind::WireRpc
@@ -882,17 +886,23 @@ pub(crate) async fn handle(
                         cache_status,
                     );
                 }
-                let mut upstream = match proxy
-                    .execute_prepared_with_fallback(
-                        tool,
-                        renderer,
-                        &arguments,
-                        &cached.auth,
-                        auth_headers,
-                        cached.rendered_document.as_ref(),
-                    )
-                    .await
-                {
+                let execution = async {
+                    if npm_metadata {
+                        npm::execute(&proxy, tool, &arguments, &cached.auth).await
+                    } else {
+                        proxy
+                            .execute_prepared_with_fallback(
+                                tool,
+                                renderer,
+                                &arguments,
+                                &cached.auth,
+                                auth_headers,
+                                cached.rendered_document.as_ref(),
+                            )
+                            .await
+                    }
+                };
+                let mut upstream = match execution.await {
                     Ok(result) => result,
                     Err(ReifyError::SchemaValidationError(_)) => {
                         return invalid_tool_arguments(

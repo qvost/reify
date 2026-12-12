@@ -605,7 +605,7 @@ const NPM_TOOLS: &[PrewarmedTool] = &[
     },
     PrewarmedTool {
         name: "get_package",
-        description: "Fetch npm registry metadata for a package.",
+        description: "Fetch npm registry metadata. Select name, description and dist-tags for bounded reads using the latest tagged manifest; omit selection for full metadata.",
         method: "GET",
         endpoint: "https://registry.npmjs.org/{package}",
         path_parameters: &["package"],

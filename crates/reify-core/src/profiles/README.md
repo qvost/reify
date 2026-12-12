@@ -111,7 +111,25 @@ The paths in the table are relative to the matching API origin; inputs in
 parentheses are typed query parameters. The three supplemental profiles are
 GitLab, Open Library, and Stack Exchange.
 
-For npm, `get_package` returns full package metadata. The goal
+For npm, `get_package` returns full package metadata without field selection.
+An explicit `_select` containing only `name`, `description`, `dist-tags` or an
+individual tag such as `dist-tags.latest` uses two bounded reads instead. Reify
+fetches `GET /-/package/{package}/dist-tags`, then the exact version manifest
+named by `latest`. The result preserves all returned tags and takes `description`
+from that manifest, which can differ from the full document's most recently
+published description. A missing description stays absent. Tags can change
+between requests; Reify pins the second request to the version from the first
+and rejects mismatched responses. The combined result has no shared cache TTL.
+Both reads share a 20 second execution deadline. Each upstream response retains
+the 4,194,304 byte limit. The accepted tags and manifest together, and the final
+result separately, must fit within that size when serialized as JSON. These are
+byte limits, not a 4 MiB memory limit. Tags remain in memory during the second
+read, alongside its body buffer and parsed values. Proxy caches and serialization
+can retain additional copies.
+Other selections, including `versions`, `time` and `readme`, use the original
+full document and can exceed the unchanged 4 MiB response limit.
+
+The goal
 `get package version manifest` selects `get_package_version`, which requests one
 version manifest. Its optional `version` accepts a version or distribution tag
 and defaults to `latest`. This tag does not guarantee the highest semantic version

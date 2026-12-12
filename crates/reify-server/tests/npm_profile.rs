@@ -62,6 +62,7 @@ type UpstreamState = (Arc<Mutex<Vec<UpstreamCall>>>, StatusCode, Value);
 struct Fixture {
     server: ReifyServer,
     token: String,
+    tool_name: String,
     calls: Arc<Mutex<Vec<UpstreamCall>>>,
     shutdown: Option<oneshot::Sender<()>>,
     upstream: JoinHandle<()>,
@@ -75,6 +76,10 @@ impl Drop for Fixture {
 
 impl Fixture {
     async fn new(status: StatusCode, payload: Value) -> Self {
+        Self::with_tool(manifest_tool(), status, payload).await
+    }
+
+    async fn with_tool(embedded: CompiledTool, status: StatusCode, payload: Value) -> Self {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -97,14 +102,13 @@ impl Fixture {
             )
             .with_state((Arc::clone(&calls), status, payload));
 
-        let embedded = manifest_tool();
         let mut tool = embedded.clone();
         let path = tool
             .execution
             .upstream_url_template
             .strip_prefix("https://registry.npmjs.org")
             .unwrap();
-        assert_eq!(path, "/{package}/{version}");
+        assert!(matches!(path, "/{package}" | "/{package}/{version}"));
         // A redirected test copy needs ordinary preparation instead of immutable profile reuse.
         tool.execution.upstream_url_template = format!("{origin}{path}");
         let metadata = tool.definition.metadata.as_mut().unwrap();
@@ -146,6 +150,7 @@ impl Fixture {
         Self {
             server,
             token: mounted.token,
+            tool_name: embedded.definition.name,
             calls,
             shutdown: Some(shutdown),
             upstream,
@@ -153,29 +158,9 @@ impl Fixture {
     }
 
     async fn call(&self, arguments: Value) -> Value {
-        let body = json!({
-            "jsonrpc":"2.0", "id":1, "method":"tools/call",
-            "params":{
-                "name":"get_package_version", "arguments":arguments,
-                "_meta":{
-                    "reify/mount":self.token,
-                    "io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,
-                    "io.modelcontextprotocol/clientCapabilities":{}
-                }
-            }
-        });
-        let request = Request::post("/mcp")
-            .header("content-type", "application/json")
-            .header("accept", "application/json")
-            .header("mcp-protocol-version", PROTOCOL_VERSION)
-            .header("mcp-method", "tools/call")
-            .header("mcp-name", "get_package_version")
-            .body(Body::from(body.to_string()))
-            .unwrap();
-        let response = self.server.router().oneshot(request).await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-        let response: Value = serde_json::from_slice(&bytes).unwrap();
+        let (status, response) =
+            mcp_call(&self.server, &self.token, &self.tool_name, arguments, false).await;
+        assert_eq!(status, StatusCode::OK);
         assert!(response["result"].is_object(), "{response}");
         response["result"].clone()
     }
@@ -208,6 +193,68 @@ impl Fixture {
             .unwrap()
             .unwrap();
     }
+}
+
+async fn mcp_call(
+    server: &ReifyServer,
+    token: &str,
+    name: &str,
+    arguments: Value,
+    sse: bool,
+) -> (StatusCode, Value) {
+    let body = json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{
+            "name":name, "arguments":arguments,
+            "_meta":{
+                "reify/mount":token,
+                "io.modelcontextprotocol/protocolVersion":PROTOCOL_VERSION,
+                "io.modelcontextprotocol/clientCapabilities":{}
+            }
+        }
+    });
+    let request = Request::post("/mcp")
+        .header("content-type", "application/json")
+        .header(
+            "accept",
+            if sse {
+                "text/event-stream"
+            } else {
+                "application/json"
+            },
+        )
+        .header("mcp-protocol-version", PROTOCOL_VERSION)
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", name)
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let response = server.router().oneshot(request).await.unwrap();
+        let status = response.status();
+        let event_stream = response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/event-stream");
+        let bytes = to_bytes(response.into_body(), 5 * 1024 * 1024)
+            .await
+            .unwrap();
+        let response = if event_stream {
+            assert!(sse);
+            let wire = std::str::from_utf8(&bytes).unwrap();
+            assert_eq!(wire.matches("event: message").count(), 1);
+            serde_json::from_str(
+                wire.lines()
+                    .find_map(|line| line.strip_prefix("data: "))
+                    .unwrap(),
+            )
+            .unwrap()
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        (status, response)
+    })
+    .await
+    .unwrap()
 }
 
 fn json_content(result: &Value) -> Value {
@@ -371,4 +418,132 @@ async fn npm_version_mcp_enforces_the_response_cap_before_projection_without_fal
     assert!(result.get("structuredContent").is_none());
     fixture.assert_paths(&["/react/latest"]);
     fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn npm_full_metadata_and_other_plans_keep_full_document_fields() {
+    let profile = profiles::lookup_str("https://npmjs.com", None).unwrap();
+    let tool = profiles::compile_tools(profile, None)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .find(|tool| tool.definition.name == "get_package")
+        .unwrap();
+    let payload = json!({
+        "name":"fixture", "description":"Package metadata.",
+        "dist-tags":{"latest":"1.0.0", "next":"2.0.0-rc.1"},
+        "versions":{"1.0.0":{"name":"fixture", "version":"1.0.0"}},
+        "time":{"modified":"2026-12-12T00:00:00Z"}, "readme":"Full readme."
+    });
+    let fixture = Fixture::with_tool(tool, StatusCode::OK, payload.clone()).await;
+    for (arguments, expected) in [
+        (json!({"package":"fixture"}), payload.clone()),
+        (
+            json!({"package":"fixture", "_select":["name","versions","readme"]}),
+            json!({"name":"fixture", "versions":payload["versions"], "readme":"Full readme."}),
+        ),
+        (
+            json!({"package":"fixture", "_select":["name","dist-tags.latest","description"]}),
+            json!({"name":"fixture", "dist-tags":{"latest":"1.0.0"}, "description":"Package metadata."}),
+        ),
+    ] {
+        let result = fixture.call(arguments).await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert_eq!(json_content(&result), expected);
+    }
+    // The redirected plan is not the embedded plan, so all calls use the full document.
+    fixture.assert_paths(&["/fixture", "/fixture", "/fixture"]);
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn npm_metadata_schema_errors_are_equivalent_for_json_and_sse() {
+    let server = profile_server();
+    let mounted = server
+        .mount(Target::new("https://npmjs.com", None).unwrap())
+        .await
+        .unwrap();
+    for mut arguments in [
+        json!({}),
+        json!({"package":42}),
+        json!({"package":"react", "version":"1.2.3"}),
+    ] {
+        arguments["_select"] = json!(["name", "description", "dist-tags.latest"]);
+        let json = mcp_call(
+            &server,
+            &mounted.token,
+            "get_package",
+            arguments.clone(),
+            false,
+        )
+        .await;
+        let sse = mcp_call(&server, &mounted.token, "get_package", arguments, true).await;
+        assert_eq!(json, sse);
+        assert_eq!(json.0, StatusCode::BAD_REQUEST);
+        assert_eq!(json.1["error"]["code"], -32602);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires public npm registry access"]
+async fn live_npm_metadata_json_and_sse_are_equivalent_and_full_metadata_stays_capped() {
+    let server = profile_server();
+    let mounted = server
+        .mount(Target::new("https://npmjs.com", None).unwrap())
+        .await
+        .unwrap();
+    for package in ["react", "@types/react"] {
+        let arguments = json!({"package":package, "_select":["name","description","dist-tags"]});
+        let json = mcp_call(
+            &server,
+            &mounted.token,
+            "get_package",
+            arguments.clone(),
+            false,
+        )
+        .await;
+        let sse = mcp_call(&server, &mounted.token, "get_package", arguments, true).await;
+        assert_eq!(json.0, StatusCode::OK);
+        assert_eq!(sse.0, StatusCode::OK);
+        assert_eq!(json.1["result"]["isError"], false);
+        assert_eq!(sse.1["result"]["isError"], false);
+        let content = json_content(&json.1["result"]);
+        assert_eq!(content, json_content(&sse.1["result"]));
+        assert_eq!(content["name"], package);
+        assert!(
+            content["description"]
+                .as_str()
+                .is_some_and(|text| !text.is_empty())
+        );
+        assert!(
+            content["dist-tags"]["latest"]
+                .as_str()
+                .is_some_and(|tag| !tag.is_empty())
+        );
+        assert!(content["dist-tags"].as_object().unwrap().len() > 1);
+        assert_eq!(json.1["result"]["_meta"]["reify/cacheHint"]["ttlMs"], 0);
+    }
+    for arguments in [
+        json!({"package":"react"}),
+        json!({"package":"react", "_select":["name","versions"]}),
+    ] {
+        for sse in [false, true] {
+            let response = mcp_call(
+                &server,
+                &mounted.token,
+                "get_package",
+                arguments.clone(),
+                sse,
+            )
+            .await;
+            assert_eq!(response.0, StatusCode::OK);
+            assert_eq!(response.1["result"]["isError"], true);
+            assert!(
+                response.1["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("upstream response exceeds 4 MiB")
+            );
+        }
+    }
 }
