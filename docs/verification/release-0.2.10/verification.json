@@ -1,0 +1,302 @@
+{
+  "schema_version": 1,
+  "release_version": "0.2.10",
+  "verification_date": "2026-12-12",
+  "verified_source_commit": "a5a6632a33851b2e3408a3ac03e7cc172b97add2",
+  "status": "local release checks passed",
+  "build_jobs": 2,
+  "dependency_policy": "locked offline Cargo dependencies",
+  "checks": [
+    {
+      "name": "integrated-workspace",
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "--offline",
+        "--workspace"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 302.814,
+      "log_sha256": "6df2462c6145aa2e1f2e16b61bd7fef26d31edff035a39c34d61a6031b2a2805",
+      "rust_counts": {
+        "passed": 1331,
+        "failed": 0,
+        "ignored": 35
+      }
+    },
+    {
+      "name": "integrated-clippy",
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "--offline",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 277.722,
+      "log_sha256": "818f628112d9b475adb5f32ca652d5eeb923e9bc1022e3b599f520f3df2f485c"
+    },
+    {
+      "name": "integrated-fmt",
+      "command": [
+        "cargo",
+        "fmt",
+        "--all",
+        "--",
+        "--check"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 1.783,
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "name": "integrated-python-required",
+      "command": [
+        "python3",
+        "-c",
+        "import subprocess,sys\nfor name in [\"test_panic_guards.py\",\"test_dist.py\",\"test_eval_sites.py\"]:\n    subprocess.run([sys.executable,\"scripts/\"+name],check=True)"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 8.399,
+      "log_sha256": "38fb65147daaa0ef0aeb4778a5a72305cbae53ee0d7d14469ecec8af8236bb19"
+    },
+    {
+      "name": "integrated-python-harnesses",
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "scripts",
+        "-p",
+        "test_*clients.py"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 7.744,
+      "log_sha256": "b4a9678f7d4bac55f46ae887a579da3ab07e73fde8a7413e715c46933190002a"
+    },
+    {
+      "name": "integrated-browser",
+      "command": [
+        "env",
+        "REIFY_CHROMIUM_PATH=/absolute/path/to/chrome",
+        "bash",
+        "scripts/verify-browser-contracts.sh",
+        "target/reify-evidence/release-0.2.10/integrated-browser"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 89.091,
+      "log_sha256": "46b7de251f5a470a13ee48d1d854c7df434284dbe716039cb19f2e7a56c18eb2"
+    },
+    {
+      "name": "integrated-browser-extra",
+      "command": [
+        "env",
+        "REIFY_CHROMIUM_PATH=/absolute/path/to/chrome",
+        "REIFY_CHROMIUM_SANDBOX=enabled",
+        "REIFY_RENDER_SEARCH=1",
+        "TMPDIR=/tmp",
+        "python3",
+        "target/reify-evidence/release-0.2.10/run_browser_extra.py"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 2.933,
+      "log_sha256": "51c12433ca9579f14f76f9ddf8a5f94f9fccde3706c88210e30bd6500cb20ddf"
+    },
+    {
+      "name": "integrated-clients",
+      "command": [
+        "python3",
+        "scripts/verify_clients.py",
+        "--binary",
+        "$WORKSPACE/target/reify-release-build/debug/reify",
+        "--installed-clients",
+        "--output",
+        "target/reify-evidence/release-0.2.10/integrated-clients.json"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 5.746,
+      "log_sha256": "2ea961fa6f0dc9cde4e6e1d86ec796545c3ddb5c96005b6f45190846185575c3"
+    },
+    {
+      "name": "integrated-npm-cli",
+      "command": [
+        "python3",
+        "scripts/eval_sites.py",
+        "--binary",
+        "target/reify-release-build/debug/reify",
+        "--task",
+        "npm-react",
+        "--task",
+        "npm-react-version-manifest",
+        "--allow-network",
+        "--timeout",
+        "30",
+        "--output-dir",
+        "target/reify-evidence/release-0.2.10/integrated-npm-cli"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 1.429,
+      "log_sha256": "20fd7dc9b27be330b853bcd5e6991873cec9a5f17979cd579a202e658390b8f3"
+    },
+    {
+      "name": "integrated-cli-smoke",
+      "command": [
+        "python3",
+        "scripts/smoke_release.py",
+        "--binary",
+        "target/reify-release-build/debug/reify",
+        "--version",
+        "0.2.10"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 0.777,
+      "log_sha256": "46f71f0e20ab2703d15501f7a6a78215d2a093598087964602512aa2c3ba548b"
+    },
+    {
+      "name": "optimized-cli-smoke",
+      "command": [
+        "python3",
+        "scripts/smoke_release.py",
+        "--binary",
+        "target/reify-release-build/release/reify",
+        "--version",
+        "0.2.10"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 0.783,
+      "log_sha256": "46f71f0e20ab2703d15501f7a6a78215d2a093598087964602512aa2c3ba548b"
+    },
+    {
+      "name": "optimized-clients",
+      "command": [
+        "python3",
+        "scripts/verify_clients.py",
+        "--binary",
+        "target/reify-release-build/release/reify",
+        "--installed-clients",
+        "--output",
+        "target/reify-evidence/release-0.2.10/optimized-clients.json"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 7.995,
+      "log_sha256": "3e61b347ecb5c1a975f207070d2c0d04eb60366398436f5ab4f1d9054174924e"
+    },
+    {
+      "name": "integrated-profiles-release",
+      "command": [
+        "bash",
+        "scripts/verify-profiles.sh",
+        "--release"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 1517.127,
+      "log_sha256": "83b506239eae5a99960d1a569d9f43be6dfa83f26f2532b21f517471031ed635",
+      "rust_counts": {
+        "passed": 32,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    {
+      "name": "integrated-bindings-release",
+      "command": [
+        "bash",
+        "scripts/verify-bindings.sh",
+        "--release"
+      ],
+      "exit_code": 0,
+      "source_unchanged": true,
+      "elapsed_seconds": 977.229,
+      "log_sha256": "f4c401a1bd9b7e7f89d73603f5f3b0ee0ee7a5284b47c21342ea9bb6a9f01261",
+      "rust_counts": {
+        "passed": 29,
+        "failed": 0,
+        "ignored": 0
+      }
+    }
+  ],
+  "installed_clients": {
+    "claude": {
+      "version": "2.1.319 (Claude Code)",
+      "status": "pass",
+      "tool_driving_model_requests": 4,
+      "useful_result": true,
+      "controlled_error": true
+    },
+    "opencode": {
+      "version": "opencode v2.2.7",
+      "status": "pass",
+      "tool_driving_model_requests": 4,
+      "useful_result": true,
+      "controlled_error": true
+    },
+    "codex": {
+      "version": "codex-cli 0.172.0",
+      "status": "pass",
+      "tool_driving_model_requests": 4,
+      "useful_result": true,
+      "controlled_error": true
+    }
+  },
+  "optimized_binary": {
+    "version": "reify 0.2.10",
+    "sha256": "25e879088957c67739ade261b42df21a6d61c7591e801c35d42c61970fc05d36"
+  },
+  "browser_contracts": {
+    "selected": 9,
+    "passed": 9,
+    "failed": 0,
+    "ignored": 0,
+    "cases": [
+      "server::search_renderer::tests::real_mcp_queries_reuse_process_isolate_storage_and_cancel_retires",
+      "chromium_search_renderer_hydrates_and_blocks_cross_origin_credentials_and_mutations",
+      "chromium_search_renderer_waits_for_delayed_index_and_sphinx_completion",
+      "chromium_search_renderer_accepts_completed_compact_results_and_zero_matches",
+      "chromium_search_renderer_waits_for_pending_incremental_results_to_finish",
+      "chromium_search_resource_limit_returns_an_incomplete_tool_error",
+      "renderer_configuration::browser_builder_preserves_explicit_renderer_configuration",
+      "search_renderer_configuration::explicit_chromium_completes_search_with_an_isolated_environment",
+      "chromium_api_discovery_handles_preflight_and_keeps_page_credentials_private"
+    ],
+    "cleanup": true
+  },
+  "separate_browser_contracts": {
+    "selected": 5,
+    "passed": 5,
+    "failed": 0,
+    "ignored": 0
+  },
+  "historical_evidence": {
+    "entries_verified": 57,
+    "mismatches": 0,
+    "manifest_sha256": "bc5d586b62bfa1eadaa74f6cddbcae5bdf3bdd50015e72aae375822607eff28f"
+  },
+  "public_site_scope": {
+    "historical_score": "19/21 unchanged",
+    "integrated_npm_tasks": "2/2 passed",
+    "algolia_fresh_discovery": "FAIL retained",
+    "full_site_suite_rerun": false
+  },
+  "hosted_release_evidence": "Native platform archives, container and publication are verified separately by the CI and release workflows."
+}

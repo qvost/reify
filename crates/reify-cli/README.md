@@ -200,16 +200,22 @@ python3 scripts/verify_clients.py --binary ./target/debug/reify --client claude 
 
 The raw check uses a disposable gateway and document fixture. It preserves the
 advanced header lifecycle and also makes a useful `reify_call` without routing
-headers. `--installed-clients` checks available Claude Code and OpenCode through
-temporary configuration; `--client claude` selects only Claude. The Claude fixture
-starts with installer-generated unmounted config, bootstraps through `reify`,
-reads the returned token and schema, and calls the advertised `reify_call`.
-It requires the useful document marker in the final output, caps model requests
-at four, bounds output, and retains a redacted transition trace. The model
-fixture is local and deterministic and needs no provider account. This checks
-client integration, not model quality. Exit status 2 records an unavailable or
-unverified requested client. These checks do not establish Cursor, Windsurf,
-or Claude Desktop runtime compatibility.
+headers. `--installed-clients` exercises available Claude Code, OpenCode and Codex
+with temporary configuration. `--client claude`, `--client opencode` and
+`--client codex` select individual runtimes. Each client bootstraps through
+`reify`, reads the returned token and schema, calls `reify_call`, and receives
+a controlled error for a missing operation. The verifier requires the useful
+document marker in the client result, caps tool-driving model requests at four,
+bounds output, and retains a redacted transition trace.
+
+Claude Code and OpenCode use installer-generated unmounted configuration.
+OpenCode's verified native tool path requires `mcp.servers.reify.codemode = false`;
+its default Code Mode remains unverified. Codex uses manual HTTP MCP configuration
+because the installer has no Codex target. The local model fixtures need no
+provider account. Exit status 2 records an unavailable or unverified requested
+client. The [versioned client matrix](../../docs/verification/release-0.2.10/clients.md)
+records tested versions and limitations. Cursor, Windsurf and Claude Desktop
+runtime compatibility remains unverified.
 
 ## Gateway, probe, and call
 

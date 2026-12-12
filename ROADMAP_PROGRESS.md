@@ -1,14 +1,15 @@
 # Reify evolution progress
 
-Updated 2026-12-12 for v0.2.10 release preparation.
+Updated 2026-12-12 for v0.2.10.
 
 The six roadmap capabilities and subsequent fixes are implemented. Workspace,
 Node and Python package metadata now target 0.2.10. Release CI now requests the
 nine Chromium correctness scenarios and selects a native Intel runner for Intel
-macOS bindings. Packaging checks and remaining release requirements are recorded in
-[the v0.2.10 packaging report](docs/verification/release-0.2.10/packaging.md).
-Integrated validation, release publication and the installed CLI refresh remain
-separate acceptance steps recorded in `VALIDATION.md`.
+macOS bindings. The [release verification report](docs/verification/release-0.2.10/README.md)
+records all five investigations and the completed integrated checks, including
+1,331 workspace tests, the installed client matrix, Chromium correctness,
+signed profiles and native Python/Node packages. It also records Algolia's
+remaining discovery limitation and the separate hosted publication checks.
 
 The implementation record below began on 2026-11-27. Its test counts and timings
 describe individual commits, not the current release suite.

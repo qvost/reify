@@ -17,6 +17,8 @@ Upstream `404` / schema drift triggers passive background self-healing. Live API
 
 See the [documentation index](docs/README.md) for setup, API contracts,
 architecture, verification, and performance reports.
+The [0.2.10 release verification](docs/verification/release-0.2.10/README.md)
+records the release checks, client compatibility and current support limits.
 
 ## Start a local gateway
 

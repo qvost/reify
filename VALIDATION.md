@@ -1,4 +1,41 @@
-# Current workspace verification, December 11, 2026
+# Release 0.2.10 verification, December 12, 2026
+
+The [release verification report](docs/verification/release-0.2.10/README.md)
+and [receipt](docs/verification/release-0.2.10/verification.json) cover the
+integrated source through `a5a6632a`. The locked offline workspace suite passed
+1,331 tests with zero failures and 35 opt-in tests ignored. Workspace all-target
+Clippy with warnings denied, formatting, production panic guards, 29 distribution
+tests, 26 evaluator tests and 29 client-verifier tests passed.
+
+The separately invoked Chromium correctness lane passed nine of nine selections,
+and five additional hydration, credential and tenant selections passed. Source,
+browser and executable hashes matched. The runner removed its owned temporary
+root after confirming no browser process referenced it. Runner cleanup is
+recorded separately from each fixture's own cleanup assertions.
+
+Claude Code 2.1.319, OpenCode 2.2.7 native tools and manually configured Codex
+CLI 0.172.0 completed bootstrap, useful dispatch and a correlated controlled
+error with deterministic local providers. They passed on both the integrated
+debug binary and optimized production binary. Disposable configuration was
+removed and gateways and fixture workers exited. OpenCode default Code Mode,
+Cursor, Windsurf and Claude Desktop runtime compatibility remains unverified.
+
+The signed-profile release sequence passed 32 Rust tests and independent OpenSSL
+verification, real CLI pull, idempotence, tamper refusal and offline loading.
+Native binding verification passed 29 Rust tests, both 16-test installed Python
+runs and 15 installed Node tests, including declaration and TypeScript checks.
+The optimized CLI release smoke and both selected frozen npm tasks passed.
+The frozen Algolia task remains a failure; the historical 19/21 public-site score
+is unchanged. All 57 published performance evidence digests still match.
+
+The optimized local CLI reports `reify 0.2.10` and has SHA-256
+`25e879088957c67739ade261b42df21a6d61c7591e801c35d42c61970fc05d36`.
+Each gate retained exact commands, hashes and logs under
+`target/reify-evidence/release-0.2.10/`, with source fingerprints unchanged.
+Cargo phases used two jobs and the shared resource lock. Hosted native archives,
+container checks and publication are recorded by the CI and release workflows.
+
+# Workspace verification, December 11, 2026
 
 The [runtime verification receipt](docs/performance/evidence/measured-runtime-2026-12-11/final-verification.json)
 records 1,319 workspace tests passed, zero failures, and 34 ignored opt-in tests.
