@@ -2193,13 +2193,19 @@ fn pagination_fields<'a>(
 fn has_next_page(value: &Value) -> bool {
     let mut fields = Vec::new();
     pagination_fields(value, "", 0, &mut fields);
-    fields.iter().any(|(key, value)| {
-        matches!(
-            key.rsplit('.').next(),
-            Some("hasNextPage" | "nextCursor" | "next_cursor" | "nextPageToken" | "next")
-        ) && !value.is_null()
-            && value.as_str() != Some("")
-    })
+    fields
+        .into_iter()
+        .any(|(key, value)| match key.rsplit('.').next() {
+            Some("hasNextPage" | "hasMore" | "has_more") => value == true,
+            Some(
+                "nextCursor" | "next_cursor" | "nextPageToken" | "nextPage" | "next_page" | "next",
+            ) => {
+                value.is_number()
+                    || value == true
+                    || value.as_str().is_some_and(|s| !s.trim().is_empty())
+            }
+            _ => false,
+        })
 }
 fn pagination_hint(value: &Value) -> String {
     let mut fields = Vec::new();
@@ -3265,6 +3271,10 @@ mod wave_two_tests {
     fn small_nested_pagination_is_visible_without_changing_schema_bound_json() {
         for metadata in [
             json!({"pageInfo":{"endCursor":"opaque","hasNextPage":true}}),
+            json!({"pagination":{"has_more":true}}),
+            json!({"meta":{"hasMore":true}}),
+            json!({"nextPage":2}),
+            json!({"next_page":"/page/2"}),
             json!({"meta":{"pagination":{"nextCursor":"next","page":1}}}),
             json!({"links":{"next":"/page/2"}}),
             json!({"page":{"cursor":{"nextCursor":"nested"}}}),
@@ -3284,6 +3294,28 @@ mod wave_two_tests {
             assert!(
                 matches!(&result.content[1], ContentBlock::Text { text } if text.contains("Pagination:"))
             );
+        }
+    }
+    #[test]
+    fn last_pages_do_not_append_a_continuation_hint() {
+        for metadata in [
+            json!({"pageInfo":{"endCursor":"opaque","hasNextPage":false}}),
+            json!({"links":{"next":false}}),
+            json!({"has_more":false,"next_page":null}),
+            json!({"hasMore":"false","nextCursor":"  "}),
+        ] {
+            let mut result = result_with_content(
+                200,
+                ContentBlock::Json {
+                    json: metadata.clone(),
+                },
+            )
+            .result;
+            assert_eq!(
+                prepare_tool_content(&mut result, None, true),
+                Some(metadata)
+            );
+            assert_eq!(result.content.len(), 1);
         }
     }
     #[tokio::test]
