@@ -5,7 +5,7 @@ use moka::sync::Cache;
 use reify_core::cache::http::HttpCachePolicy;
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -21,6 +21,7 @@ pub(crate) struct Entry {
     pub headers: HeaderMap,
     pub policy: HttpCachePolicy,
     pub stored: Instant,
+    document_text: OnceLock<Box<str>>,
     refreshing: AtomicBool,
     validation: Mutex<()>,
     participants: Semaphore,
@@ -34,11 +35,25 @@ impl Entry {
             headers,
             policy,
             stored: Instant::now(),
+            document_text: OnceLock::new(),
             refreshing: AtomicBool::new(false),
             validation: Mutex::new(()),
             participants: Semaphore::new(8),
             #[cfg(test)]
             validation_body_started: AtomicBool::new(false),
+        }
+    }
+    // Moka weighs entries only on insertion. Reserve the maximum retained text
+    // up front, including room for the untrusted-content markers on small pages.
+    fn document_budget(&self) -> usize {
+        (self.bytes.len() + 64).min(64 * 1024)
+    }
+    pub fn document_text(&self) -> Option<&str> {
+        self.document_text.get().map(AsRef::as_ref)
+    }
+    pub fn remember_document(&self, text: &str) {
+        if text.len() <= self.document_budget() {
+            self.document_text.get_or_init(|| text.into());
         }
     }
     pub fn begin_refresh(self: &Arc<Self>) -> Option<RefreshGuard> {
@@ -91,7 +106,9 @@ impl ResponseCache {
                         .iter()
                         .map(|(k, v)| k.as_str().len() + v.len() + 64)
                         .sum();
+                    let document = if key.1 { entry.document_budget() } else { 0 };
                     (entry.bytes.len()
+                        + document
                         + headers
                         + key.2.len()
                         + 512

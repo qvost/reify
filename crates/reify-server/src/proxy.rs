@@ -2,6 +2,8 @@
 #[cfg(test)]
 mod cache_metadata_tests;
 #[cfg(test)]
+mod document_cache_tests;
+#[cfg(test)]
 #[path = "response_cache/expired_tests.rs"]
 mod expired_tests;
 #[cfg(test)]
@@ -713,9 +715,11 @@ impl UpstreamProxy {
             }
         });
         self.observe_response_cache(cacheable, cache_status);
+        let mut fresh_entry = None;
         let fetched = if let Some(entry) = &stored {
             let age = entry.stored.elapsed();
             if !entry.policy.remaining(age).is_zero() {
+                fresh_entry = Some(entry);
                 Fetched::stored(entry, CacheStatus::Hit, age)
             } else if entry.policy.allows_stale(age) {
                 if let Some(guard) = entry.begin_refresh() {
@@ -820,7 +824,19 @@ impl UpstreamProxy {
             cache_scope: CacheScope::Domain,
             revalidate_in_background: cache_status == CacheStatus::Stale,
         });
-        let mut result = if let Some(url) = document_url {
+        // A revalidated HIT can refer to a different representation. Only reuse
+        // text derived entirely from the exact entry selected above.
+        let whole_document = fresh_entry.filter(|_| {
+            tool.execution_mode == ToolKind::DocumentReader
+                && arguments.get("section").is_none()
+                && rendered_fallback.is_none()
+                && !search_shell
+        });
+        let mut result = if let Some(text) = whole_document.and_then(|entry| entry.document_text())
+        {
+            result_with_content(status, ContentBlock::Text { text: text.into() })
+        } else if let Some(url) = document_url {
+            let whole_document = whole_document.cloned();
             let kind = tool.execution_mode;
             let section = arguments
                 .get("section")
@@ -859,9 +875,14 @@ impl UpstreamProxy {
                     select_document(&bytes, &url, rendered_fallback.as_ref())?
                 };
                 let block = match kind {
-                    ToolKind::DocumentReader => ContentBlock::Text {
-                        text: untrusted_extraction_block(&document.markdown(section.as_deref())),
-                    },
+                    ToolKind::DocumentReader => {
+                        let text =
+                            untrusted_extraction_block(&document.markdown(section.as_deref()));
+                        if let Some(entry) = whole_document {
+                            entry.remember_document(&text);
+                        }
+                        ContentBlock::Text { text }
+                    }
                     ToolKind::LinkExtractor => ContentBlock::Json {
                         json: json!({"links": document.links()}),
                     },
