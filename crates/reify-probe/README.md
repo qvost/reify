@@ -13,9 +13,10 @@ println!("{} exchanges at {}", output.frames.len(), output.final_url);
 # }
 ```
 
-Each call first attempts a bounded HTTP GET to extract embedded SSR JSON or
-classify a static document. A hit returns without discovering or launching
-Chromium. A miss starts a separate Chromium with an isolated temporary profile. Executable
+Anonymous discovery first attempts a bounded HTTP GET to capture an API
+specification, extract embedded SSR JSON, or classify a static document.
+A hit returns without discovering or launching Chromium. A miss starts a separate
+Chromium with an isolated temporary profile. Executable
 selection checks `REIFY_CHROMIUM_PATH` first (an invalid override is an error), then
 Playwright's cache under HOME, then PATH. `with_chromium` overrides discovery.
 Linux Chromium and Playwright headless-shell layouts are supported. Profile
@@ -58,7 +59,7 @@ sandbox layer is active, especially for a custom executable or wrapper.
 ## Zero-browser SSR fast path
 
 `ssr::SsrProbe` reuses a cookie-free Reqwest connection pool with Rustls HTTPS.
-It requests uncompressed HTML and follows up to three first-party redirects,
+It requests uncompressed responses and follows up to three first-party redirects,
 rejecting HTTPS downgrades and URLs with credentials. A redirect that sets cookies
 falls back to Chromium so browser-managed authentication is preserved. Slow
 requests, unsuccessful statuses, unsupported encodings, malformed data, and
@@ -68,6 +69,13 @@ inspect those scripts concurrently, bounded to 128 KiB each; network, hydration,
 module, search-form, GET-form, or script-loading signals fall back to Chromium.
 SSR gets at most 500ms or one quarter of the caller's budget; both paths share
 one overall deadline.
+
+For a direct URL, the HTTP probe recognizes OpenAPI 3.x and Swagger 2.0 JSON
+with a `paths` object. The URL must stay on the original origin without a query
+or fragment. Responses must use `application/json` or
+`application/vnd.oai.openapi+json`, fit within 1 MiB, and set no cookies or CSRF
+tokens. The probe saves the actual JSON response as a frame for synthesis.
+It never calls operations described by the specification.
 
 `ssr::extract_states` recognizes eight hydration markers: `__NEXT_DATA__`,
 `__NUXT_DATA__`, `__remixContext`, `__INITIAL_STATE__`, `__reactRouterContext`,
@@ -97,7 +105,7 @@ and stream formats, external payloads, non-UTF-8 HTML, XHTML, and compressed
 responses are left to Chromium. HTML entities inside script JSON remain untouched;
 the optional page title decodes common named and numeric entities.
 
-Each returned frame uses the real final page URL, `GET`, and `ResourceType::Other`.
+Each hydration frame uses the real final page URL, `GET`, and `ResourceType::Other`.
 It is explicitly a **JSON projection of HTML**, with `content-type: application/json`,
 `x-reify-source-content-type` retaining the actual HTML type, and
 `x-reify-ssr-state` identifying its marker. These snapshots are usable by schema
@@ -319,6 +327,11 @@ checked for exact origin equality before following them, including scheme/port.
 Credential-bearing landing pages are not expanded; credential-setting child
 responses are not published. Successfully fetched URLs appear in
 `ProbeOutput.documents`; landing-page candidates remain in `document_links`.
+
+`with_deep(true)` limits discovery to three high-priority links at depth one.
+These can include same-origin links named `openapi.json` or `swagger.json`.
+Their JSON responses appear in `ProbeOutput.frames`. The probe skips these
+files during ordinary document crawls and for explicit goals such as `read page`.
 
 The HTTP server, CLI probe, CLI gateway, and watch compiler pass discovered pages
 into `SynthEngine::synthesize_with_documents`. Dedicated tools such as

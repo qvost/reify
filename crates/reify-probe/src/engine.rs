@@ -329,13 +329,18 @@ impl ProbeEngine {
                     .and_then(|remaining| remaining.checked_sub(Duration::from_millis(10)))
             {
                 output.documents = if self.deep {
-                    crate::crawl::discover_deep_with_hosts(
+                    let discovery = crate::crawl::discover_deep_with_hosts(
                         self.ssr.clone(),
                         &output,
                         budget,
-                        &target.allowed_api_hosts,
+                        target,
                     )
-                    .await
+                    .await;
+                    let remaining = MAX_FRAMES.saturating_sub(output.frames.len());
+                    output
+                        .frames
+                        .extend(discovery.specs.into_iter().take(remaining));
+                    discovery.documents
                 } else {
                     crate::crawl::discover_with_hosts(
                         self.ssr.clone(),

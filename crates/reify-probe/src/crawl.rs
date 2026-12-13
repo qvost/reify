@@ -1,6 +1,10 @@
 //! Deadline-bounded, same-origin static-document discovery with four workers.
 use crate::{engine::ProbeOutput, ssr::SsrProbe};
-use reify_core::{ReifyError, domain::Target, html::Document};
+use reify_core::{
+    ReifyError,
+    domain::{CapturedFrame, SiteType, Target},
+    html::Document,
+};
 use std::{
     collections::{BTreeSet, VecDeque},
     time::Duration,
@@ -49,7 +53,7 @@ pub(crate) fn links(bytes: &[u8], page: &Url) -> Result<Vec<Url>, ReifyError> {
 
 pub(crate) fn landing_candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec<Url> {
     let urls: Vec<_> = urls.into_iter().collect();
-    let mut selected = deep_candidates(base, urls.iter().cloned());
+    let mut selected = deep_candidates(base, urls.iter().cloned(), true);
     for url in candidates(base, urls) {
         if selected.len() == 32 {
             break;
@@ -131,7 +135,17 @@ pub(crate) fn candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec
     urls.into_iter().take(32).map(|(_, url)| url).collect()
 }
 
-fn deep_candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec<Url> {
+pub(crate) fn is_spec_path(path: &str) -> bool {
+    path.rsplit('/').next().is_some_and(|name| {
+        name.eq_ignore_ascii_case("openapi.json") || name.eq_ignore_ascii_case("swagger.json")
+    })
+}
+
+fn deep_candidates(
+    base: &Url,
+    urls: impl IntoIterator<Item = Url>,
+    include_specs: bool,
+) -> Vec<Url> {
     let base = canonical(base.clone());
     let mut urls: Vec<_> = urls
         .into_iter()
@@ -185,7 +199,11 @@ fn deep_candidates(base: &Url, urls: impl IntoIterator<Item = Url>) -> Vec<Url> 
                 })
                 .min()?;
             let last = path.rsplit('/').find(|segment| !segment.is_empty())?;
-            if last.contains('.') && !last.ends_with(".html") && !last.ends_with(".htm") {
+            if last.contains('.')
+                && !last.ends_with(".html")
+                && !last.ends_with(".htm")
+                && !(include_specs && is_spec_path(url.path()))
+            {
                 return None;
             }
             Some((rank, url))
@@ -275,17 +293,26 @@ pub(crate) async fn discover_with_hosts(
     .await
 }
 
+pub(crate) struct Discovery {
+    pub(crate) documents: Vec<Url>,
+    pub(crate) specs: Vec<CapturedFrame>,
+}
+
 pub(crate) async fn discover_deep_with_hosts(
     probe: SsrProbe,
     root: &ProbeOutput,
     budget: Duration,
-    allowed_api_hosts: &[String],
-) -> Vec<Url> {
-    let allowed_api_hosts = allowed_api_hosts.to_vec();
+    target: &Target,
+) -> Discovery {
+    let allowed_api_hosts = target.allowed_api_hosts.clone();
     discover_with_limits(
         root,
         budget,
-        deep_candidates(&root.final_url, root.document_links.clone()),
+        deep_candidates(
+            &root.final_url,
+            root.document_links.clone(),
+            !target.is_document_goal(),
+        ),
         DEEP_MAX_PAGES,
         1,
         move |url| {
@@ -320,6 +347,7 @@ where
         fetch,
     )
     .await
+    .documents
 }
 
 async fn discover_with_limits<F, Fut>(
@@ -329,7 +357,7 @@ async fn discover_with_limits<F, Fut>(
     max_pages: usize,
     max_depth: u8,
     mut fetch: F,
-) -> Vec<Url>
+) -> Discovery
 where
     F: FnMut(Url) -> Fut,
     Fut: std::future::Future<Output = Option<ProbeOutput>> + Send + 'static,
@@ -340,6 +368,7 @@ where
     rank_pending(&mut queue, base);
     let mut visited = BTreeSet::from([canonical(base.clone()).to_string()]);
     let mut found = BTreeSet::new();
+    let mut specs = Vec::new();
     let mut tasks = JoinSet::new();
     let mut scheduled = 0;
     loop {
@@ -375,6 +404,12 @@ where
         {
             continue;
         }
+        // The HTTP probe returns real exchanges only for JSON specifications.
+        // HTML hydration projections belong to their own page, never the root.
+        if output.site_type() == SiteType::DynamicApplication {
+            specs.extend(output.frames);
+            continue;
+        }
         let final_url = canonical(output.final_url);
         if final_url != canonical(base.clone()) {
             found.insert(final_url.to_string());
@@ -389,10 +424,12 @@ where
         }
     }
     // Dropping JoinSet aborts every unfinished fetch on deadline or cancellation.
-    found
+    let documents = found
         .into_iter()
         .filter_map(|url| Url::parse(&url).ok())
-        .collect()
+        .collect();
+    specs.sort_by(|a, b| a.url.as_str().cmp(b.url.as_str()));
+    Discovery { documents, specs }
 }
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,6 @@
-//! Bounded HTTP discovery of static pages and embedded hydration state.
+//! Bounded HTTP discovery of static pages, embedded state, and API specifications.
 //!
-//! Frames are JSON projections of the fetched HTML, identified by
+//! Hydration frames are JSON projections of the fetched HTML, identified by
 //! `x-reify-ssr-state`; their URL is the real page URL, not an invented API route.
 //! Supported Nuxt references are decoded with a bounded wire-format fallback.
 use crate::{
@@ -38,6 +38,7 @@ const MARKERS: [&str; 8] = [
     "__reactRouterContext.stream",
 ];
 const ACCEPT: &str = "text/html";
+const ACCEPT_SPEC: &str = "application/json, application/vnd.oai.openapi+json";
 
 /// One complete JSON state value, in document order (at most one per marker).
 #[derive(Debug)]
@@ -112,10 +113,16 @@ where
     F: std::future::Future<Output = Result<Response, reify_core::ReifyError>>,
 {
     let mut url = target.url.clone();
+    // Only a direct target or an explicitly linked specification can yield
+    // a schema. Ordinary document crawls never promote incidental JSON.
+    let eligible = !target.is_document_goal() && url.query().is_none() && url.fragment().is_none();
+    let spec_file = eligible && crate::crawl::is_spec_path(url.path());
+    let accept = if spec_file { ACCEPT_SPEC } else { ACCEPT };
+    let mut allow_spec = eligible && (!same_origin || spec_file);
     for redirects in 0..=3 {
         let request = client
             .get(url.clone())
-            .header(header::ACCEPT, ACCEPT)
+            .header(header::ACCEPT, accept)
             // Avoid a decompressor/decompression-bomb path. Unsupported
             // servers that ignore identity fall back to the browser.
             .header(header::ACCEPT_ENCODING, "identity")
@@ -131,15 +138,20 @@ where
             let next = url
                 .join(response.headers().get(header::LOCATION)?.to_str().ok()?)
                 .ok()?;
+            let same_scope = next.origin() == target.url.origin()
+                && next.query().is_none()
+                && next.fragment().is_none();
             if !redirect_allowed(&target.url, &url, &next)
                 || (same_origin && next.origin() != target.url.origin())
+                || (spec_file && !same_scope)
             {
                 return None;
             }
+            allow_spec &= same_scope;
             url = next;
             continue;
         }
-        return from_response(response, Some((client, deadline))).await;
+        return from_response(response, Some((client, deadline)), accept, allow_spec).await;
     }
     None
 }
@@ -149,34 +161,64 @@ fn redirect_allowed(target: &Url, previous: &Url, next: &Url) -> bool {
         && next.username().is_empty()
         && next.password().is_none()
 }
+
+// Match only the document envelope. Synthesis checks individual operations,
+// references, schemas, and the origin of every declared server.
+fn api_spec(bytes: &[u8]) -> Option<Value> {
+    let body = serde_json::from_slice::<Value>(bytes).ok()?;
+    body.get("paths")?.as_object()?;
+    let supported = match (body.get("openapi"), body.get("swagger")) {
+        (Some(Value::String(version)), None) => version
+            .strip_prefix("3.")
+            .and_then(|v| v.split_once('.'))
+            .is_some_and(|(minor, patch)| {
+                [minor, patch]
+                    .iter()
+                    .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            }),
+        (None, Some(version)) => version == "2.0",
+        _ => false,
+    };
+    supported.then_some(body)
+}
+
 async fn from_response(
     mut response: Response,
     client: Option<(&Client, tokio::time::Instant)>,
+    accept: &str,
+    allow_spec: bool,
 ) -> Option<ProbeOutput> {
-    if !response.status().is_success()
-        || response
-            .content_length()
-            .is_some_and(|n| n > MAX_HTML as u64)
-        || response
-            .headers()
-            .get(header::CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok())
-            .is_some_and(|n| n > MAX_HTML as u64)
-        || response
-            .headers()
-            .get(header::CONTENT_ENCODING)
-            .is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"))
-    {
-        return None;
-    }
     let content_type = response
         .headers()
         .get(header::CONTENT_TYPE)?
         .to_str()
         .ok()?;
     let mime = content_type.split(';').next()?.trim();
-    if !mime.eq_ignore_ascii_case("text/html") {
+    let html = mime.eq_ignore_ascii_case("text/html");
+    let limit = if html {
+        MAX_HTML
+    } else if allow_spec
+        && (mime.eq_ignore_ascii_case("application/json")
+            || mime.eq_ignore_ascii_case("application/vnd.oai.openapi+json"))
+        && !response.headers().contains_key(header::SET_COOKIE)
+    {
+        MAX_STATE
+    } else {
+        return None;
+    };
+    if !response.status().is_success()
+        || response.content_length().is_some_and(|n| n > limit as u64)
+        || response
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .is_some_and(|n| n > limit as u64)
+        || response
+            .headers()
+            .get(header::CONTENT_ENCODING)
+            .is_some_and(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"))
+    {
         return None;
     }
     // Only UTF-8/ASCII are parsed: replacing invalid bytes could silently change
@@ -195,25 +237,14 @@ async fn from_response(
         }
     }
     let mut bytes =
-        Vec::with_capacity(response.content_length().unwrap_or(0).min(MAX_HTML as u64) as usize);
+        Vec::with_capacity(response.content_length().unwrap_or(0).min(limit as u64) as usize);
     while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > MAX_HTML - bytes.len() {
+        if chunk.len() > limit - bytes.len() {
             return None;
         }
         bytes.extend_from_slice(&chunk);
     }
-    let html = std::str::from_utf8(&bytes).ok()?;
-    let PageScan {
-        states,
-        title,
-        scripts,
-        base,
-        needs_browser,
-    } = parse_html(html);
     let url = response.url().clone();
-    if needs_browser || !presentation_scripts(client, &url, base, scripts).await {
-        return None;
-    }
     let mut response_headers: HashMap<String, String> = response
         .headers()
         .iter()
@@ -228,7 +259,55 @@ async fn from_response(
     auth.observe_headers(&response_headers, false);
     auth.cookies(&url, response_cookies(&response, &url));
     let auth = auth.finish();
-    auth.to_headers().ok()?;
+    let anonymous = auth.to_headers().ok()?.is_empty();
+    let timestamp = Utc::now();
+    let capture = |headers, body| CapturedFrame {
+        id: uuid::Uuid::new_v4(),
+        url: url.clone(),
+        method: "GET".into(),
+        request_headers: HashMap::from([
+            ("accept".into(), accept.into()),
+            ("accept-encoding".into(), "identity".into()),
+        ]),
+        request_body: None,
+        status_code: response.status().as_u16(),
+        response_headers: headers,
+        response_body: Some(body),
+        timestamp,
+        resource_type: ResourceType::Other,
+    };
+    if !html {
+        if !anonymous {
+            return None;
+        }
+        // No server-supplied projection or transport markers belong to a spec.
+        response_headers.retain(|name, _| name == "content-type");
+        let frame = capture(response_headers, api_spec(&bytes)?);
+        if frame.is_ssr_projection() {
+            return None;
+        }
+        return Some(ProbeOutput {
+            document_links: Vec::new(),
+            documents: Vec::new(),
+            frames: vec![frame],
+            auth,
+            final_url: url,
+            page_title: None,
+            rendered_document: None,
+            duration_ms: 0,
+        });
+    }
+    let html = std::str::from_utf8(&bytes).ok()?;
+    let PageScan {
+        states,
+        title,
+        scripts,
+        base,
+        needs_browser,
+    } = parse_html(html);
+    if needs_browser || !presentation_scripts(client, &url, base, scripts).await {
+        return None;
+    }
     // Make the projection explicit while retaining the original HTTP metadata.
     // Synth's existing JSON admission check can consume these derived frames.
     if let Some(original) =
@@ -236,7 +315,6 @@ async fn from_response(
     {
         response_headers.insert("x-reify-source-content-type".into(), original);
     }
-    let timestamp = Utc::now();
     let count = states.len();
     let frames = states
         .into_iter()
@@ -248,24 +326,10 @@ async fn from_response(
                 response_headers.clone()
             };
             headers.insert("x-reify-ssr-state".into(), state.marker.into());
-            CapturedFrame {
-                id: uuid::Uuid::new_v4(),
-                url: url.clone(),
-                method: "GET".into(),
-                request_headers: HashMap::from([
-                    ("accept".into(), ACCEPT.into()),
-                    ("accept-encoding".into(), "identity".into()),
-                ]),
-                request_body: None,
-                status_code: response.status().as_u16(),
-                response_headers: headers,
-                response_body: Some(state.value),
-                timestamp,
-                resource_type: ResourceType::Other,
-            }
+            capture(headers, state.value)
         })
         .collect();
-    let document_links = if auth.to_headers().ok()?.is_empty() {
+    let document_links = if anonymous {
         let page = url.clone();
         tokio::task::spawn_blocking(move || crate::crawl::links(&bytes, &page))
             .await
@@ -1941,7 +2005,7 @@ mod tests {
     }
 
     async fn from_response(response: Response) -> Option<ProbeOutput> {
-        super::from_response(response, None).await
+        super::from_response(response, None, ACCEPT, true).await
     }
 
     #[tokio::test]
@@ -2258,6 +2322,47 @@ mod tests {
             futures_util::stream::iter(frames),
         )))
     }
+    #[tokio::test]
+    async fn json_discovery_requires_an_anonymous_bounded_specification() {
+        const SPEC: &str = r#"{"swagger":"2.0","paths":{"/items":{"get":{}}}}"#;
+        let json = |mut reply: Response| {
+            reply
+                .headers_mut()
+                .insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+            reply
+        };
+        for extra in [0, 1] {
+            let reply = json(streamed(vec![
+                Ok(bytes::Bytes::from_static(SPEC.as_bytes())),
+                Ok(vec![b' '; MAX_STATE - SPEC.len() + extra].into()),
+            ]));
+            assert_eq!(from_response(reply).await.is_some(), extra == 0);
+        }
+        for (name, value) in [
+            ("set-cookie", "guest=1"),
+            ("x-csrf-token", "guest"),
+            ("content-length", "1048577"),
+            ("content-encoding", "gzip"),
+            ("content-type", "application/json; charset=iso-8859-1"),
+        ] {
+            let mut reply = json(response(SPEC));
+            reply.headers_mut().insert(name, value.parse().unwrap());
+            assert!(from_response(reply).await.is_none(), "{name}");
+        }
+        for value in [
+            r#"{"items":[1]}"#,
+            r#"{"openapi":"3.0.3","paths":[]}"#,
+            r#"{"openapi":"3.x.y","paths":{}}"#,
+            r#"{"openapi":"3.0.3","swagger":"2.0","paths":{}}"#,
+            r#"{"swagger":"2.0","paths":{}} trailing"#,
+        ] {
+            assert!(
+                from_response(json(response(value))).await.is_none(),
+                "{value}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn reads_split_state_and_rejects_oversized_or_failed_streams() {
         let output = from_response(streamed(vec![
