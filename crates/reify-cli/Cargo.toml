@@ -33,6 +33,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json"] }
 jsonschema.workspace = true
 tiktoken-rs = "=0.12.1"
+toml_edit = "0.25"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

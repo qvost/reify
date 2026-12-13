@@ -47,15 +47,16 @@ reify install
 reify serve --port 8080
 ```
 
-`install` discovers Cursor, Claude Code, Claude Desktop, Windsurf, and OpenCode from existing
+`install` discovers Cursor, Claude Code, Claude Desktop, Codex, Windsurf, and OpenCode from existing
 configuration files, agent directories, or executables on PATH. It configures
-detected agents globally by default. Select `--agent cursor|claude|claude-desktop|windsurf|opencode`
+detected agents globally by default. Select `--agent cursor|claude|claude-desktop|codex|windsurf|opencode`
 to create a configuration even when discovery finds no installation.
 
 | Agent | Global configuration | Workspace configuration (`--local`) |
 | --- | --- | --- |
 | Cursor | `~/.cursor/mcp.json`, or an existing XDG `Cursor` configuration directory | `.cursor/mcp.json` |
 | Claude Code | `~/.claude.json`, or existing `~/.claude/config.json` | `.mcp.json` |
+| Codex | `$CODEX_HOME/config.toml`, defaulting to `~/.codex/config.toml` | `.codex/config.toml` in a trusted project |
 | Claude Desktop | Existing platform configuration, or `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%/Claude/claude_desktop_config.json` on Windows, `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json` on Linux | User scope only |
 | Windsurf | `~/.codeium/windsurf/mcp_config.json` | User scope only |
 | OpenCode v2 | `$XDG_CONFIG_HOME/opencode/opencode.json` (defaults to `~/.config/opencode/opencode.json`) | `opencode.json` |
@@ -63,14 +64,17 @@ to create a configuration even when discovery finds no installation.
 ```sh
 reify install --agent claude --port 8081
 reify install --agent cursor --local
+reify install --agent codex --local --dry-run
+reify install --agent codex --local
+codex mcp get reify
 reify install --agent opencode --global=false --dry-run
 reify install --uninstall
 ```
 
 The command updates only the `reify` server entry, preserves other servers and
-settings, and writes changed JSON through a temporary sibling file followed by
+settings, and writes changed JSON or TOML through a temporary sibling file followed by
 an atomic rename. Existing permissions and config-file symlinks are preserved.
-All target configs are parsed before any edit; malformed JSON or an incompatible
+Reify parses all target configs before any edit. Invalid syntax or an incompatible
 server-container type stops the operation. Repeated installs skip unchanged
 files. Uninstall preserves empty server maps and creates no missing files.
 `--dry-run` prints the planned Reify entry without writing files or directories.
@@ -89,6 +93,18 @@ header or post-bootstrap configuration change is needed. The generic dispatcher
 validates the selected schema at runtime; it does not give the client a separate
 statically typed definition for every compiled operation. `--mount-token` is an
 advanced option for listing and calling those definitions directly.
+
+For [Codex](https://developers.openai.com/codex/mcp/), Reify sets the URL under
+`[mcp_servers.reify]` and leaves project trust and tool approvals unchanged.
+Codex ignores project configuration until you trust the project. Use
+`--global` to configure the gateway across projects. To change the endpoint,
+uninstall with the original host, port and scope first. Reify stops if it finds
+a different URL, a command-based server or custom authentication settings.
+
+If you pass `--bearer-token` or set `REIFY_GATEWAY_TOKEN`, Reify writes only
+`bearer_token_env_var = "REIFY_GATEWAY_TOKEN"` for Codex. Export the token in
+the environment that starts Codex. The optional `--mount-token` value goes into
+`http_headers` on disk. Keep mounted configurations out of version control.
 
 The Windsurf entry uses `mcpServers.reify.serverUrl` in its legacy user
 configuration. `--local` is rejected because that path is not a workspace
@@ -172,8 +188,9 @@ in URL mode and local `call` uses `--timeout`, including synthesis and publicati
 It can exceed the HTTP bootstrap's separate 45-second cap. Remote calls use
 `--timeout` for each HTTP exchange, so bootstrap and execution have separate budgets.
 
-The printed Claude Code `.mcp.json`, Cursor `.cursor/mcp.json`, and OpenCode v2
-`opencode.json` configurations carry `Reify-Mount` in request headers so clients
+The printed Claude Code `.mcp.json`, Cursor `.cursor/mcp.json`, Codex
+`.codex/config.toml` and OpenCode v2 `opencode.json` configurations carry
+`Reify-Mount` in request headers so clients
 immediately discover the warmed tools. Every HTTP request remains independently
 scoped; no connection session is created. OpenCode's snippet explicitly selects
 protocol `2026-07-28`. Both `reify` and `reify_call` remain listed before the
@@ -208,10 +225,11 @@ a controlled error for a missing operation. The verifier requires the useful
 document marker in the client result, caps tool-driving model requests at four,
 bounds output, and retains a redacted transition trace.
 
-Claude Code and OpenCode use installer-generated unmounted configuration.
+Claude Code, OpenCode and Codex use installer-generated unmounted configuration.
 OpenCode's verified native tool path requires `mcp.servers.reify.codemode = false`;
-its default Code Mode remains unverified. Codex uses manual HTTP MCP configuration
-because the installer has no Codex target. The local model fixtures need no
+its default Code Mode remains unverified. The Codex check reads the gateway URL
+from a temporary `$CODEX_HOME/config.toml` and approves only the two Reify tools
+for the test session. The local model fixtures need no
 provider account. Exit status 2 records an unavailable or unverified requested
 client. The [versioned client matrix](../../docs/verification/release-0.2.10/clients.md)
 records tested versions and limitations. Cursor, Windsurf and Claude Desktop

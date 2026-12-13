@@ -354,6 +354,16 @@ class ClientTransitionTests(unittest.TestCase):
     def turn(self, results=(), names=None):
         return verifier.model_turn(self.message(results, names), self.evidence, "http://127.0.0.1:12345")
 
+    def test_codex_requires_an_isolated_home_before_running_any_command(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.object(verifier, "command") as command:
+            directory = Path(temporary)
+            environment = verifier.isolated_environment(directory)
+            environment["CODEX_HOME"] = str(directory / "other")
+            with self.assertRaisesRegex(ValueError, "disposable CODEX_HOME"):
+                verifier.exercise_client("codex", "codex", "reify", directory, environment,
+                                         "http://127.0.0.1:12345/mcp", "unused", self.token)
+            command.assert_not_called()
+
     def test_unmounted_bootstrap_then_actual_returned_token_name_and_useful_result(self):
         blocks, reason = self.turn()
         self.assertEqual(reason, "tool_use")

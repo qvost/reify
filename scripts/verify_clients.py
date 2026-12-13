@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.request
 
@@ -452,34 +453,40 @@ def source_hashes():
 
 def exercise_client(client, executable, binary, directory, environment, endpoint, document, token):
     """Use real client execution with a deterministic loopback model, never a cloud model."""
+    if client == "codex":
+        require(environment.get("CODEX_HOME") == str(directory / "CODEX_HOME"),
+                "Codex verification requires a disposable CODEX_HOME")
     port = endpoint.rsplit(":", 1)[1].split("/", 1)[0]
     client_env = dict(environment)
     client_result = {"version": command([executable, "--version"], directory, environment)["stdout"].strip(),
                      "config": "temporary workspace and home", "initial_mount_header": False,
                      "mount_routing": "bootstrap token in reify_call arguments"}
-    if client != "codex":
-        install_args = [str(binary), "install", "--agent", client, "--local", "--port", port]
-        if client == "opencode":
-            installation = command([*install_args, "--mount-token", token], directory, environment)
-            require(installation["exit_code"] == 0, "OpenCode mounted installation failed")
-            client_env["OPENCODE_CONFIG"] = str(directory / "opencode.json")
-            sources = command([executable, "debug", "config", "--standalone"], directory, client_env)
-            listed = command([executable, "mcp", "list", "--standalone"], directory, client_env)
-            client_result["mounted_config_discovery"] = {
-                "config_source_loaded": '"reify"' in sources["stdout"],
-                "health": listed["stdout"].strip(), "exit_code": listed["exit_code"],
-                "useful_document_call": False, "connection_verified": False}
-        installation = command(install_args, directory, environment)
-        require(installation["exit_code"] == 0, f"{client} installation failed")
+    scope = "--global" if client == "codex" else "--local"
+    install_args = [str(binary), "install", "--agent", client, scope, "--port", port]
+    if client == "opencode":
+        installation = command([*install_args, "--mount-token", token], directory, environment)
+        require(installation["exit_code"] == 0, "OpenCode mounted installation failed")
+        client_env["OPENCODE_CONFIG"] = str(directory / "opencode.json")
+        sources = command([executable, "debug", "config", "--standalone"], directory, client_env)
+        listed = command([executable, "mcp", "list", "--standalone"], directory, client_env)
+        client_result["mounted_config_discovery"] = {
+            "config_source_loaded": '"reify"' in sources["stdout"],
+            "health": listed["stdout"].strip(), "exit_code": listed["exit_code"],
+            "useful_document_call": False, "connection_verified": False}
+    installation = command(install_args, directory, environment)
+    require(installation["exit_code"] == 0, f"{client} installation failed")
+    if client == "codex":
+        config_path = Path(environment["CODEX_HOME"]) / "config.toml"
+        config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+        require(config.get("mcp_servers") == {"reify": {"url": endpoint}},
+                "Codex installer must supply only the unmounted Reify endpoint")
+        client_result["configuration_method"] = "reify install --agent codex --global in disposable CODEX_HOME"
+    else:
         config_path = directory / (".mcp.json" if client == "claude" else "opencode.json")
         config = json.loads(config_path.read_text())
         entry = config["mcpServers"]["reify"] if client == "claude" else config["mcp"]["servers"]["reify"]
         require(not entry.get("headers"), "ordinary client configuration must have no injected headers")
-        client_result["generated_config"] = redact(config)
-    else:
-        client_result["configuration_method"] = "manual HTTP MCP config; no Codex installer target"
-        client_result["generated_config"] = {"mcp_servers": {"reify": {"url": endpoint,
-            "enabled_tools": ["reify", "reify_call"], "default_tools_approval_mode": "approve"}}}
+    client_result["generated_config"] = redact(config)
     evidence = client_evidence()
     protocol = {"claude": "anthropic", "opencode": "chat", "codex": "responses"}[client]
     with fixture_server(model_handler(evidence, document + "/ordinary-" + client, protocol)) as model:
@@ -508,12 +515,19 @@ def exercise_client(client, executable, binary, directory, environment, endpoint
             arguments = [executable, "run", "--standalone", "--auto", "--model", "fixture/local-fixture",
                          "--format", "json", prompt]
         else:
-            arguments = [executable, "exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
+            # The headless fixture cannot answer approval prompts. Restrict this
+            # session to the two public gateway tools without replacing the URL.
+            client_result["runtime_config_overrides"] = {
+                "mcp_servers.reify.enabled_tools": ["reify", "reify_call"],
+                "mcp_servers.reify.default_tools_approval_mode": "approve"}
+            arguments = [executable, "exec", "--ephemeral", "--ignore-rules",
                 "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "--json",
                 "-c", 'approval_policy="never"', "-c", 'model_provider="fixture"', "-c", 'model="fixture"',
                 "-c", f'model_providers.fixture={{name="Local fixture",base_url="{model}/v1",wire_api="responses",requires_openai_auth=false,request_max_retries=0,stream_max_retries=0}}',
-                "-c", f'mcp_servers.reify={{url="{endpoint}",startup_timeout_sec=10,tool_timeout_sec=20,enabled_tools=["reify","reify_call"],default_tools_approval_mode="approve"}}',
-                "-c", 'features.responses_websockets_v2=false', "-c", 'web_search="disabled"', prompt]
+                "-c", 'features.responses_websockets_v2=false', "-c", 'web_search="disabled"']
+            for key, value in client_result["runtime_config_overrides"].items():
+                arguments.extend(["-c", f"{key}={json.dumps(value)}"])
+            arguments.append(prompt)
         run = command(arguments, directory, client_env)
     passed = (run["exit_code"] == 0 and not run["timed_out"]
               and all(evidence[key] for key in ("bootstrap_tool_advertised", "dispatch_tool_advertised",

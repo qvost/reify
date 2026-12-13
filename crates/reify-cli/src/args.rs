@@ -37,6 +37,8 @@ pub enum InstallAgent {
     Cursor,
     /// Claude Code.
     Claude,
+    /// OpenAI Codex. Project settings require a trusted project.
+    Codex,
     /// Windsurf editor.
     Windsurf,
     /// OpenCode v2.
@@ -143,7 +145,7 @@ pub struct InstallArgs {
     /// Mount to attach to every gateway request.
     #[arg(long, hide_env_values = true)]
     pub mount_token: Option<String>,
-    /// Gateway bearer identity. Prefer REIFY_GATEWAY_TOKEN to shell history.
+    /// Gateway bearer identity. Codex reads REIFY_GATEWAY_TOKEN at runtime.
     #[arg(long, env = "REIFY_GATEWAY_TOKEN", hide_env_values = true)]
     pub bearer_token: Option<String>,
 }

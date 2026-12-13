@@ -412,7 +412,13 @@ fn goals_can_contain_subcommand_words_and_scoped_configs_have_headers() {
     assert!(parsed.command.is_none());
     assert_eq!(parsed.goal, vec!["serve", "content"]);
     let config = ui::configuration_for_mount("http://127.0.0.1:8080/mcp", Some("mount-token"));
-    assert_eq!(config.matches("Reify-Mount").count(), 3);
+    assert_eq!(config.matches("Reify-Mount").count(), 4);
+    let (_, snippet) = config.split_once("Codex · .codex/config.toml\n").unwrap();
+    let codex = snippet.parse::<toml_edit::DocumentMut>().unwrap();
+    assert_eq!(
+        codex["mcp_servers"]["reify"]["http_headers"]["Reify-Mount"].as_str(),
+        Some("mount-token")
+    );
 }
 
 #[test]

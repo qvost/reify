@@ -1,9 +1,11 @@
-//! Discovery, non-destructive JSON edits, and atomic agent configuration writes.
+//! Discovery, JSON and TOML edits, and atomic agent configuration writes.
+mod codex;
 use crate::{
     CliError,
     args::{InstallAgent, InstallArgs},
     failure, ui,
 };
+pub(crate) use codex::snippet as codex_snippet;
 use colored::Colorize;
 use reify_core::mcp::PROTOCOL_VERSION;
 use serde_json::{Map, Value, json};
@@ -14,9 +16,10 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const AGENTS: [InstallAgent; 5] = [
+const AGENTS: [InstallAgent; 6] = [
     InstallAgent::Cursor,
     InstallAgent::Claude,
+    InstallAgent::Codex,
     InstallAgent::Windsurf,
     InstallAgent::Opencode,
     InstallAgent::ClaudeDesktop,
@@ -87,6 +90,7 @@ impl Environment {
             return self.workspace.join(match agent {
                 InstallAgent::Cursor => ".cursor/mcp.json",
                 InstallAgent::Claude => ".mcp.json",
+                InstallAgent::Codex => ".codex/config.toml",
                 InstallAgent::Windsurf => ".codeium/windsurf/mcp_config.json",
                 _ => "opencode.json",
             });
@@ -107,6 +111,11 @@ impl Environment {
                 self.home.join(".claude.json"),
                 self.home.join(".claude/config.json"),
             ]),
+            InstallAgent::Codex => env::var_os("CODEX_HOME")
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| self.home.join(".codex"))
+                .join("config.toml"),
             InstallAgent::Windsurf => self.home.join(".codeium/windsurf/mcp_config.json"),
             _ => self.config.join("opencode/opencode.json"),
         }
@@ -120,6 +129,12 @@ impl Environment {
         let directory = match agent {
             InstallAgent::Cursor => self.home.join(".cursor"),
             InstallAgent::Claude => self.home.join(".claude"),
+            InstallAgent::Codex => {
+                return [self.path(agent, true), self.path(agent, false)]
+                    .iter()
+                    .any(|path| existing(path) || path.parent().is_some_and(Path::is_dir))
+                    || binary_on_path("codex");
+            }
             InstallAgent::Windsurf => self.home.join(".codeium/windsurf"),
             _ => self.config.join("opencode"),
         };
@@ -175,6 +190,7 @@ fn binary_on_path(name: &str) -> bool {
 fn server_path(agent: InstallAgent) -> &'static [&'static str] {
     match agent {
         InstallAgent::Opencode => &["mcp", "servers"],
+        InstallAgent::Codex => &["mcp_servers"],
         _ => &["mcpServers"],
     }
 }
@@ -261,7 +277,6 @@ impl Edit {
         path: PathBuf,
         agent: InstallAgent,
         endpoint: &str,
-        uninstall: bool,
         options: &InstallArgs,
     ) -> Result<Self, CliError> {
         let destination = if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_symlink())
@@ -271,7 +286,33 @@ impl Edit {
             path.clone()
         };
         let original = read(&destination)?;
-        let mut value = match &original {
+        let updated = if agent == InstallAgent::Codex {
+            codex::edit(
+                &path,
+                original.as_deref().unwrap_or_default(),
+                endpoint,
+                options,
+            )?
+        } else {
+            Self::edit_json(&path, original.as_deref(), agent, endpoint, options)?
+        };
+        Ok(Self {
+            path,
+            destination,
+            original,
+            updated,
+            agent,
+        })
+    }
+
+    fn edit_json(
+        path: &Path,
+        original: Option<&[u8]>,
+        agent: InstallAgent,
+        endpoint: &str,
+        options: &InstallArgs,
+    ) -> Result<Option<Vec<u8>>, CliError> {
+        let mut value = match original {
             Some(bytes) => serde_json::from_slice(bytes).map_err(|error| {
                 failure(format!(
                     "{}: invalid JSON at line {}, column {}",
@@ -282,8 +323,8 @@ impl Edit {
             })?,
             None => json!({}),
         };
-        let changed = match servers(&mut value, server_path(agent), !uninstall, &path)? {
-            Some(servers) if uninstall => servers.remove("reify").is_some(),
+        let changed = match servers(&mut value, server_path(agent), !options.uninstall, path)? {
+            Some(servers) if options.uninstall => servers.remove("reify").is_some(),
             Some(servers) => {
                 let entry = entry(agent, endpoint, options, false);
                 if servers.get("reify") == Some(&entry) {
@@ -295,20 +336,13 @@ impl Edit {
             }
             None => false,
         };
-        let updated = if changed {
+        if changed {
             let mut bytes = serde_json::to_vec_pretty(&value)?;
             bytes.push(b'\n');
-            Some(bytes)
+            Ok(Some(bytes))
         } else {
-            None
-        };
-        Ok(Self {
-            path,
-            destination,
-            original,
-            updated,
-            agent,
-        })
+            Ok(None)
+        }
     }
 
     fn check_current(&self) -> Result<(), CliError> {
@@ -421,19 +455,11 @@ pub fn run(options: &InstallArgs, color: bool) -> Result<(), CliError> {
     };
     let edits = agents
         .into_iter()
-        .map(|agent| {
-            Edit::plan(
-                environment.path(agent, global),
-                agent,
-                &endpoint,
-                options.uninstall,
-                options,
-            )
-        })
+        .map(|agent| Edit::plan(environment.path(agent, global), agent, &endpoint, options))
         .collect::<Result<Vec<_>, _>>()?;
     if edits.is_empty() {
         return ui::write_stdout(
-            "No supported agent environments detected. Use --agent cursor, claude, claude-desktop, windsurf, or opencode to create a configuration.\n",
+            "No supported agent environments detected. Use --agent cursor, claude, claude-desktop, codex, windsurf, or opencode to create a configuration.\n",
         );
     }
     for edit in edits {
@@ -459,7 +485,23 @@ pub fn run(options: &InstallArgs, color: bool) -> Result<(), CliError> {
             "{mark} {message} {}\n",
             environment.display(&edit.path)
         ))?;
-        if options.dry_run && edit.updated.is_some() {
+        if edit.agent == InstallAgent::Codex && !options.uninstall {
+            if options.dry_run && edit.updated.is_some() {
+                ui::write_stdout(&codex_snippet(
+                    &endpoint,
+                    options.mount_token.as_ref().map(|_| "[redacted]"),
+                    options.bearer_token.is_some(),
+                ))?;
+            }
+            if !global {
+                ui::write_stdout("  Codex loads project settings only in trusted projects.\n")?;
+            }
+            if options.bearer_token.is_some() {
+                ui::write_stdout(
+                    "  Export REIFY_GATEWAY_TOKEN before starting Codex. The token stays out of config.toml.\n",
+                )?;
+            }
+        } else if options.dry_run && edit.updated.is_some() {
             let change = if options.uninstall {
                 "remove reify".into()
             } else {

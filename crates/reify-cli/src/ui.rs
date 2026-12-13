@@ -73,7 +73,7 @@ pub fn parameter_type(schema: &Value) -> String {
     }
     safe_terminal(&inner(schema, 0))
 }
-/// Configuration snippets for current Claude Code, Cursor, and OpenCode v2.
+/// Configuration snippets for Claude Code, Cursor, OpenCode v2, and Codex.
 pub fn configuration(endpoint: &str) -> String {
     configuration_for_mount(endpoint, None)
 }
@@ -88,8 +88,9 @@ pub fn configuration_for_mount(endpoint: &str, token: Option<&str>) -> String {
         cursor["mcpServers"]["reify"]["headers"] = headers.clone();
         opencode["mcp"]["servers"]["reify"]["headers"] = headers;
     }
+    let codex = crate::commands::install::codex_snippet(endpoint, token, false);
     format!(
-        "Claude Code · .mcp.json\n{claude:#}\n\nCursor · .cursor/mcp.json\n{cursor:#}\n\nOpenCode v2 · opencode.json\n{opencode:#}\n"
+        "Claude Code · .mcp.json\n{claude:#}\n\nCursor · .cursor/mcp.json\n{cursor:#}\n\nOpenCode v2 · opencode.json\n{opencode:#}\n\nCodex · .codex/config.toml\n{codex}"
     )
 }
 /// Gateway startup banner with an immediately usable endpoint.

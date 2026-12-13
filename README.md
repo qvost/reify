@@ -41,7 +41,9 @@ reify install --agent claude --local --dry-run
 reify install --agent claude --local
 ```
 
-Replace `claude` with `cursor` or `opencode` for those agents. Windsurf uses
+Replace `claude` with `codex`, `cursor` or `opencode` for those agents.
+Codex reads `.codex/config.toml` in trusted projects. To use the gateway
+across projects, run `reify install --agent codex --global`. Windsurf uses
 user-scoped configuration. Run `reify install --agent windsurf --global`.
 `install` updates the client configuration. Start the gateway separately with
 `reify serve`. The gateway supports MCP revisions `2026-07-28`, `2025-11-25`,

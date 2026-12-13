@@ -40,6 +40,8 @@ impl Fixture {
             .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
             .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env_remove("CODEX_HOME")
+            .env_remove("REIFY_GATEWAY_TOKEN")
             .env("PATH", self.root.join("bin"))
             .env("NO_COLOR", "1");
         command.args(["--color", "never", "install"]);
@@ -161,6 +163,134 @@ fn creates_each_agents_requested_schema_with_custom_endpoint() {
         assert!(bytes.ends_with('\n'));
         assert!(output.contains("Injected Reify MCP gateway"));
         assert!(output.contains("Start gateway: reify serve --host=localhost --port 9090"));
+    }
+}
+
+#[test]
+fn codex_project_install_preserves_settings_and_repeats_without_rewriting() {
+    let fixture = Fixture::new();
+    let path = fixture.workspace.join(".codex/config.toml");
+    let args = [
+        "--agent", "codex", "--local", "--host", "::1", "--port", "9090",
+    ];
+    let preview = fixture.success(&[args.as_slice(), &["--dry-run"]].concat());
+    assert!(preview.contains("[mcp_servers.reify]"));
+    assert!(preview.contains("http://[::1]:9090/mcp"));
+    assert!(!path.parent().unwrap().exists());
+    let original =
+        "# Keep this comment\nmodel = 'fixture'\n[mcp_servers.other]\ncommand = 'other'\n";
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, original).unwrap();
+    fixture.success(&args);
+    let installed = fs::read_to_string(&path).unwrap();
+    assert!(installed.contains(original));
+    let config = installed.parse::<toml_edit::DocumentMut>().unwrap();
+    assert_eq!(
+        config["mcp_servers"]["reify"]["url"].as_str(),
+        Some("http://[::1]:9090/mcp")
+    );
+    let modified = path.metadata().unwrap().modified().unwrap();
+    assert!(fixture.success(&args).contains("already configured"));
+    assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
+    fixture.success(&[args.as_slice(), &["--uninstall"]].concat());
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+    assert!(!fixture.home.join(".codex").exists());
+}
+
+#[test]
+fn codex_discovery_uses_codex_home_and_keeps_bearer_values_out_of_toml() {
+    let fixture = Fixture::new();
+    let home = fixture.root.join("custom-codex");
+    fs::create_dir(&home).unwrap();
+    let run = |extra: &[&str]| {
+        let output = fixture
+            .command()
+            .env("CODEX_HOME", &home)
+            .env("REIFY_GATEWAY_TOKEN", "private-bearer")
+            .args(["--mount-token", "private-mount"])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stdout.contains("private-bearer"));
+        assert!(!stdout.contains("private-mount"));
+        stdout
+    };
+    let before = snapshot(&fixture.root);
+    let preview = run(&["--dry-run"]);
+    assert!(preview.contains("[redacted]"));
+    assert_eq!(before, snapshot(&fixture.root));
+    run(&[]);
+    let installed = fs::read_to_string(home.join("config.toml")).unwrap();
+    assert!(!installed.contains("private-bearer"));
+    let config = installed.parse::<toml_edit::DocumentMut>().unwrap();
+    let entry = &config["mcp_servers"]["reify"];
+    assert_eq!(
+        entry["bearer_token_env_var"].as_str(),
+        Some("REIFY_GATEWAY_TOKEN")
+    );
+    assert_eq!(
+        entry["http_headers"]["Reify-Mount"].as_str(),
+        Some("private-mount")
+    );
+    assert!(!fixture.home.join(".codex").exists());
+}
+
+#[test]
+fn codex_conflicts_stop_all_edits_without_exposing_config() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.home.join(".cursor")).unwrap();
+    let home = fixture.home.join(".codex");
+    fs::create_dir(&home).unwrap();
+    for input in [
+        "private-config = [bad",
+        "mcp_servers = []",
+        "[mcp_servers]\nreify = 'private-config'",
+        "[mcp_servers.reify]\ncommand = 'private-config'",
+        "[mcp_servers.reify]\nurl = 'http://private-config/mcp'",
+        "[mcp_servers.reify]\nurl = 'http://127.0.0.1:8080/mcp'\nhttp_headers = { Custom = 'private-config' }",
+    ] {
+        fs::write(home.join("config.toml"), input).unwrap();
+        let original = snapshot(&fixture.root);
+        for args in [&[][..], &["--uninstall"]] {
+            let output = fixture.run(args);
+            assert!(!output.status.success());
+            assert!(!String::from_utf8_lossy(&output.stderr).contains("private-config"));
+            assert_eq!(snapshot(&fixture.root), original);
+        }
+    }
+}
+
+#[test]
+fn codex_mount_changes_preserve_inline_tool_settings() {
+    let fixture = Fixture::new();
+    let home = fixture.home.join(".codex");
+    fs::create_dir(&home).unwrap();
+    let path = home.join("config.toml");
+    fs::write(&path, "mcp_servers = { reify = { url = 'http://127.0.0.1:8080/mcp', enabled_tools = ['reify'] } }\n").unwrap();
+    for mount in [Some("first"), Some("second"), None] {
+        let mut args = vec!["--agent", "codex"];
+        if let Some(mount) = mount {
+            args.extend(["--mount-token", mount]);
+        }
+        fixture.success(&args);
+        let config = fs::read_to_string(&path)
+            .unwrap()
+            .parse::<toml_edit::DocumentMut>()
+            .unwrap();
+        let entry = &config["mcp_servers"]["reify"];
+        assert_eq!(entry["enabled_tools"][0].as_str(), Some("reify"));
+        assert_eq!(
+            entry
+                .get("http_headers")
+                .map(|headers| headers["Reify-Mount"].as_str().unwrap()),
+            mount
+        );
     }
 }
 
