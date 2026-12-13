@@ -1,0 +1,70 @@
+{
+  "sha256": "25e879088957c67739ade261b42df21a6d61c7591e801c35d42c61970fc05d36",
+  "passed": 0,
+  "cases": [
+    {
+      "case": "direct-scalar",
+      "status": "BLOCKED",
+      "reason": "chromium_unavailable",
+      "requests": [
+        "/openapi.json"
+      ]
+    },
+    {
+      "case": "direct-nullable",
+      "status": "BLOCKED",
+      "reason": "chromium_unavailable",
+      "requests": [
+        "/openapi.json"
+      ]
+    },
+    {
+      "case": "direct-union",
+      "status": "BLOCKED",
+      "reason": "chromium_unavailable",
+      "requests": [
+        "/openapi.json"
+      ]
+    },
+    {
+      "case": "direct-array",
+      "status": "BLOCKED",
+      "reason": "chromium_unavailable",
+      "requests": [
+        "/openapi.json"
+      ]
+    },
+    {
+      "case": "linked-scalar",
+      "status": "FAIL",
+      "reason": "expected_tool_missing_or_ambiguous",
+      "requests": [
+        "/"
+      ]
+    },
+    {
+      "case": "linked-nullable",
+      "status": "FAIL",
+      "reason": "expected_tool_missing_or_ambiguous",
+      "requests": [
+        "/"
+      ]
+    },
+    {
+      "case": "linked-union",
+      "status": "FAIL",
+      "reason": "expected_tool_missing_or_ambiguous",
+      "requests": [
+        "/"
+      ]
+    },
+    {
+      "case": "linked-array",
+      "status": "FAIL",
+      "reason": "expected_tool_missing_or_ambiguous",
+      "requests": [
+        "/"
+      ]
+    }
+  ]
+}

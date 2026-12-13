@@ -1,0 +1,94 @@
+{
+  "sha256": "dc838b3cc23330f5e62b0e6f746554b235a1584582bd220292067d329d8c8a93",
+  "passed": 8,
+  "cases": [
+    {
+      "case": "direct-scalar",
+      "status": "PASS",
+      "reason": "assertions_passed",
+      "requests": [
+        "/openapi.json",
+        "/openapi.json",
+        "/items?q=a+%26+b"
+      ]
+    },
+    {
+      "case": "direct-nullable",
+      "status": "PASS",
+      "reason": "assertions_passed",
+      "requests": [
+        "/openapi.json",
+        "/openapi.json",
+        "/items?q=a+%26+b"
+      ]
+    },
+    {
+      "case": "direct-union",
+      "status": "PASS",
+      "reason": "assertions_passed",
+      "requests": [
+        "/openapi.json",
+        "/openapi.json",
+        "/items?q=42"
+      ]
+    },
+    {
+      "case": "direct-array",
+      "status": "PASS",
+      "reason": "assertions_passed",
+      "requests": [
+        "/openapi.json",
+        "/openapi.json",
+        "/items?q=a+b&q=c%26d"
+      ]
+    },
+    {
+      "case": "linked-scalar",
+      "status": "PASS",
+      "reason": "assertions_passed",
+      "requests": [
+        "/",
+        "/openapi.json",
+        "/",
+        "/openapi.json",
+        "/items?q=a+%26+b"
+      ]
+    },
+    {
+      "case": "linked-nullable",
+      "status": "PASS",
+      "reason": "assertions_passed",
+      "requests": [
+        "/",
+        "/openapi.json",
+        "/",
+        "/openapi.json",
+        "/items?q=a+%26+b"
+      ]
+    },
+    {
+      "case": "linked-union",
+      "status": "PASS",
+      "reason": "assertions_passed",
+      "requests": [
+        "/",
+        "/openapi.json",
+        "/",
+        "/openapi.json",
+        "/items?q=42"
+      ]
+    },
+    {
+      "case": "linked-array",
+      "status": "PASS",
+      "reason": "assertions_passed",
+      "requests": [
+        "/",
+        "/openapi.json",
+        "/",
+        "/openapi.json",
+        "/items?q=a+b&q=c%26d"
+      ]
+    }
+  ]
+}

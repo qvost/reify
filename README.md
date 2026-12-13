@@ -1,13 +1,15 @@
 # Reify
 
-**Compile live websites into typed MCP tools — no brittle CSS selectors, no DOM bloat.**
+**Reify turns websites and API specifications into typed MCP tools.**
 
-Most web agents burn tens of thousands of tokens clicking through rendered HTML. Reify inspects network traffic, hydration state, OpenAPI specs, and GraphQL schemas to synthesize strict JSON-Schema MCP tools, then executes them directly over bounded HTTP/2 and HTTP/3 from a local Rust gateway.
+Give Reify a URL and a goal, such as `search stories`. Its local Rust gateway
+describes the available tools with JSON Schema, validates each call and returns
+the result. Once Reify knows the API, it can call it directly over HTTP.
 
-**How discovery works (3 tiers):**
-1. **Instant embedded profiles:** 25 curated profiles (40 read operations) mount with zero browser or network overhead.
-2. **Zero-browser SSR & schema synthesis:** Extracts Next.js, Nuxt, and Remix hydration payloads plus same-origin OpenAPI 3.x / Swagger 2.0 specs without launching a browser.
-3. **Managed Chromium CDP capture:** Falls back to headless Chromium for debounced SPA inputs, GraphQL, SSE, WebSockets, shadow DOM, and multi-step `workflow_*` macro synthesis.
+Reify first checks 25 embedded profiles covering 40 read operations. These
+profiles load offline. For other sites, it looks for an API specification,
+server-rendered content or embedded data. When a site needs JavaScript, Reify
+can launch Chromium to observe requests and discover multi-step workflows.
 
 Document text and non-JSON response text are framed in `<untrusted-upstream-content>`.
 Credentials remain in tenant-scoped process memory, separate from tool schemas.
@@ -95,7 +97,27 @@ or grant API access. See the [embedded profile catalog](crates/reify-core/src/pr
 
 ## Discover a live site
 
-Install Chrome or Chromium separately and select its executable when necessary:
+If you have a public OpenAPI 3.x or Swagger 2.0 JSON URL, set `SPEC_URL` to it.
+To start from a page that links to `openapi.json` or `swagger.json`, set
+`PAGE_URL` and use `--deep`. These commands list tools without executing them.
+
+```sh
+reify --fresh call "$SPEC_URL" --goal 'list items' --list
+reify --fresh --deep call "$PAGE_URL" --goal 'list items' --list
+```
+
+The [HTTP probe](crates/reify-probe/README.md#zero-browser-ssr-fast-path)
+can read anonymous, same-origin specifications up to 1 MiB without Chromium.
+Use a URL without a query or fragment. Linked specifications count toward the
+three-link limit. For [nullable filters](crates/reify-synth/README.md#openapi-contracts),
+omit optional values and send concrete values for required fields.
+
+The [discovery benchmark](scripts/benchmark-openapi-discovery.py) runs eight
+local cases with Chromium unavailable. It checks the tool listing, exact HTTP
+requests and returned data for both commands.
+
+For sites that need browser discovery, install Chrome or Chromium separately
+and select its executable when necessary.
 
 ```sh
 reify --chromium /absolute/path/to/chromium --fresh https://example.com 'read page'
