@@ -521,14 +521,49 @@ fn primitive(schema: &Value, path: bool) -> bool {
         |kind: &str| matches!(kind, "string" | "integer" | "number") || !path && kind == "boolean";
     match &schema["type"] {
         Value::String(kind) => allowed(kind),
-        Value::Array(kinds) if !path => {
-            kinds.iter().all(|kind| {
-                kind.as_str()
-                    .is_some_and(|kind| kind == "null" || allowed(kind))
-            }) && kinds.iter().any(|kind| kind != "null")
-        }
+        Value::Array(kinds) if !path => kinds.iter().all(|kind| kind.as_str().is_some_and(allowed)),
         _ => false,
     }
+}
+
+// Query strings have no JSON null representation. Omission is controlled by
+// Parameter.required. Narrow only the supplied value, preserving sibling constraints.
+fn query_value_schema(schema: &mut Value) -> Option<&mut Value> {
+    if schema.get("type").is_none() {
+        let keyword = ["anyOf", "oneOf"]
+            .into_iter()
+            .find(|key| schema.get(key).is_some())?;
+        let alternatives = schema.get(keyword)?.as_array()?;
+        if alternatives.len() != 2 {
+            return None;
+        }
+        let null = alternatives
+            .iter()
+            .position(|branch| branch["type"] == "null")?;
+        if schema.as_object()?.len() == 1 {
+            *schema = schema
+                .get_mut(keyword)?
+                .as_array_mut()?
+                .swap_remove(1 - null);
+            return query_value_schema(schema);
+        }
+        let alternatives = schema.get_mut(keyword)?.as_array_mut()?;
+        alternatives.swap_remove(null);
+        return query_value_schema(alternatives.first_mut()?);
+    }
+    let kind = schema.get_mut("type")?;
+    if let Some(kinds) = kind.as_array_mut()
+        && kinds.iter().any(|kind| kind == "null")
+    {
+        kinds.retain(|kind| kind != "null");
+        if kinds.is_empty() {
+            return None;
+        }
+        if kinds.len() == 1 {
+            *kind = kinds.pop()?;
+        }
+    }
+    Some(schema)
 }
 
 fn parameter_examples(parameter: &Value, schema: &Value) -> Vec<Value> {
@@ -886,8 +921,15 @@ fn candidate(
             }
             "query" => {
                 let mut schema = parameter_schema(&mut resolver, parameter, swagger)?;
-                let array = schema["type"] == "array" && primitive(&schema["items"], false);
-                if !(primitive(&schema, false) || array)
+                let Some(value) = query_value_schema(&mut schema) else {
+                    return Ok(None);
+                };
+                let array = value["type"] == "array"
+                    && value
+                        .get_mut("items")
+                        .and_then(query_value_schema)
+                        .is_some_and(|item| primitive(item, false));
+                if !(primitive(value, false) || array)
                     || (!swagger
                         && (parameter.get("style").is_some_and(|s| s != "form")
                             || (array && parameter.get("explode") == Some(&Value::Bool(false)))))
@@ -896,8 +938,8 @@ fn candidate(
                     return Ok(None);
                 }
                 // Repeated-key serialization emits no query parameter for an empty array.
-                if mandatory && array && schema["minItems"].as_f64().is_none_or(|min| min < 1.0) {
-                    schema["minItems"] = json!(1);
+                if mandatory && array && value["minItems"].as_f64().is_none_or(|min| min < 1.0) {
+                    value["minItems"] = json!(1);
                 }
                 let examples = parameter_examples(parameter, &parameter["schema"]);
                 if !examples.is_empty() {

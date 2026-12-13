@@ -586,6 +586,95 @@ fn openapi_generates_five_methods_with_typed_path_query_and_json_body_inputs() {
 }
 
 #[test]
+fn nullable_query_filters_are_omittable_and_preserve_constraints() {
+    for (version, filter, excluded) in [
+        (
+            "3.0.3",
+            json!({"type":"integer","minimum":1,"nullable":true}),
+            0,
+        ),
+        (
+            "3.1.0",
+            json!({"anyOf":[{"$ref":"#/components/schemas/Page"},{"type":"null"}],"maximum":10}),
+            11,
+        ),
+        (
+            "3.1.0",
+            json!({"oneOf":[{"type":"null"},{"type":"integer","minimum":1}]}),
+            0,
+        ),
+        (
+            "3.1.0",
+            json!({"type":["integer","null"],"minimum":1,"not":{"const":8}}),
+            8,
+        ),
+    ] {
+        let document = json!({"openapi":version,
+        "components":{"schemas":{"Page":{"type":"integer","minimum":1}}},
+        "paths":{"/lookup":{"get":{"parameters":[
+            {"in":"query","name":"pageNumber","schema":filter}
+        ]}}}});
+        let catalog = tools(&[spec(document)], Some("page number")).unwrap();
+        let selected = rest(&catalog);
+        assert_eq!(selected.len(), 1, "{filter}");
+        let prepared = reify_synth::compiler::PreparedTool::new(selected[0]).unwrap();
+        let wire = selected[0].definition.to_mcp_value().unwrap();
+        for (args, expected) in [
+            (json!({}), "https://example.com/lookup"),
+            (
+                json!({"page_number":2}),
+                "https://example.com/lookup?pageNumber=2",
+            ),
+        ] {
+            assert!(jsonschema::is_valid(&wire["inputSchema"], &args));
+            assert_eq!(prepared.render(&args).unwrap().url.as_str(), expected);
+        }
+        for value in [
+            json!(null),
+            json!(excluded),
+            json!(-1),
+            json!("2"),
+            json!({}),
+        ] {
+            let args = json!({"page_number":value});
+            assert!(!jsonschema::is_valid(&wire["inputSchema"], &args));
+            assert!(
+                prepared.validate_arguments(&args).is_err(),
+                "{filter}: {value}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nullable_query_arrays_require_renderable_repeated_values() {
+    let document = json!({"openapi":"3.1.0","paths":{"/books":{"get":{"parameters":[
+        {"in":"query","name":"tags","required":true,"schema":{"anyOf":[
+            {"type":"null"},
+            {"type":"array","items":{"anyOf":[{"type":"string","minLength":1},{"type":"null"}]}}
+        ]}}
+    ]}}}});
+    let catalog = tools(&[spec(document)], None).unwrap();
+    let selected = rest(&catalog);
+    assert_eq!(selected.len(), 1);
+    let prepared = reify_synth::compiler::PreparedTool::new(selected[0]).unwrap();
+    let args = json!({"tags":["a b", "c&d"]});
+    assert_eq!(
+        prepared.render(&args).unwrap().url.query(),
+        Some("tags=a+b&tags=c%26d")
+    );
+    for args in [
+        json!({}),
+        json!({"tags":null}),
+        json!({"tags":[]}),
+        json!({"tags":[null]}),
+        json!({"tags":[""]}),
+    ] {
+        assert!(prepared.validate_arguments(&args).is_err(), "{args}");
+    }
+}
+
+#[test]
 fn required_query_arrays_reject_empty_values_before_request_rendering() {
     let document = json!({"openapi":"3.0.3","paths":{"/pets":{"get":{"parameters":[
         {"in":"query","name":"tags","required":true,"schema":{"type":"array","items":{"type":"string"}}},
@@ -1006,6 +1095,8 @@ fn unsupported_encodings_and_query_serializations_are_skipped() {
     for operation in [
         json!({"requestBody":{"content":{"multipart/form-data":{"schema":{"type":"object"}}}}}),
         json!({"parameters":[{"in":"query","name":"filter","schema":{"type":"object"}}]}),
+        json!({"parameters":[{"in":"query","name":"filter","schema":{"anyOf":[{"type":"object"},{"type":"null"}]}}]}),
+        json!({"parameters":[{"in":"query","name":"filter","schema":{"oneOf":[{"type":"string"},{"type":"object"}]}}]}),
         json!({"parameters":[{"in":"query","name":"tags","explode":false,"schema":{"type":"array","items":{"type":"string"}}}]}),
         json!({"parameters":[{"in":"header","name":"x-required","required":true,"schema":{"type":"string"}}]}),
     ] {
@@ -1146,7 +1237,7 @@ fn openapi_retains_only_safe_examples_and_compiles_declared_output_schema() {
     );
     assert_eq!(
         tool.definition.input_schema["properties"]["nullable"]["type"],
-        json!(["string", "null"])
+        "string"
     );
     assert!(
         tool.definition

@@ -234,6 +234,13 @@ URL-encoded request bodies produce typed inputs; safe declared examples remain
 annotations. A valid JSON schema under `responses["200"]` becomes the tool's
 `outputSchema`. Server templates resolve only to an allowed origin.
 
+For nullable query parameters, omit optional values and supply a concrete value
+for each required parameter. Reify accepts OpenAPI 3.0 `nullable` and 3.1 type
+lists or two-branch `anyOf` and `oneOf` unions with null. It keeps the declared
+constraints on scalar values and repeated query keys. Explicit null has no
+query encoding, so the tool schema rejects it. JSON body fields keep their
+declared nullability.
+
 ## Typed gRPC-Web and GraphQL operations
 
 Observed gRPC-Web requests compile to POST tools with a required `body`.
